@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """
-Genetic-programming search for cache-aware LLMServingSim request-routing scores.
+Genetic-programming search for multi-SLO goodput-optimal LLMServingSim routing.
 
-The router must accept the environment variable ROUTING_EXPR and evaluate it
-for each candidate replica with terminals P and BS, choosing argmin(score).
+Default feature set (non-oracle, tier-count agnostic):
+    P, BS, N_stricter, N_same, N_looser
 
 Example:
     python scripts/search_router_gp.py \
-      --cluster-config configs/cluster/single_node_qwen4_instance.json \
-      --dataset workloads/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl \
-      --num-reqs 10 \
-      --population 8 \
-      --generations 4 \
+      --cluster-config configs/cluster/A40_4_instances.json \
+      --dataset workloads/qwen_coder_slo.jsonl \
+      --num-reqs 1200 \
+      --warmup-reqs 200 \
+      --population 16 \
+      --generations 10 \
       --workers 8 \
-      --timeout 600 \
-      --objective balanced
+      --objective smooth_goodput
 """
 
 from __future__ import annotations
@@ -76,6 +76,14 @@ def absval(x):
     return abs(x)
 
 
+def _sigmoid(x: float) -> float:
+    if x >= 0.0:
+        z = math.exp(-min(x, 60.0))
+        return 1.0 / (1.0 + z)
+    z = math.exp(max(x, -60.0))
+    return z / (1.0 + z)
+
+
 class SimulatorEvaluator:
     def __init__(self, args):
         self.args = args
@@ -83,13 +91,20 @@ class SimulatorEvaluator:
         self.workdir = (self.repo_root / args.workdir).resolve()
         self.workdir.mkdir(parents=True, exist_ok=True)
 
-        # Cache fingerprints are computed once per search. This makes cache keys
-        # change when the cluster config or workload contents change, even if
-        # their filenames stay the same.
         self.cluster_config_path = (self.repo_root / args.cluster_config).resolve()
         self.dataset_path = (self.repo_root / args.dataset).resolve()
         self.cluster_config_sha256 = self._file_fingerprint(self.cluster_config_path)
         self.dataset_sha256 = self._file_fingerprint(self.dataset_path)
+
+        self.router_path = self.repo_root / "serving" / "core" / "router.py"
+        self.router_sha256 = (
+            self._file_fingerprint(self.router_path)
+            if self.router_path.exists()
+            else "missing"
+        )
+
+        # Load per-request SLO targets once from dataset JSONL
+        self.req_slos = self._load_dataset_slos(self.dataset_path, args.num_reqs)
 
         self.cache_path = self.workdir / "evaluations.jsonl"
         self.cache = {}
@@ -98,8 +113,27 @@ class SimulatorEvaluator:
         self._load_cache()
 
     @staticmethod
+    def _load_dataset_slos(path: Path, num_reqs: int) -> dict[int, dict]:
+        slos: dict[int, dict] = {}
+        with path.open("r", encoding="utf-8") as f:
+            for idx, line in enumerate(f):
+                if num_reqs > 0 and idx >= num_reqs:
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+                row = json.loads(line)
+                rid = int(row.get("request_id", idx))
+                slos[rid] = {
+                    "slo_tier": int(row.get("slo_tier", 2)),
+                    "ttft_slo_ms": float(row.get("ttft_slo_ms", 2000.0)),
+                    "tpot_slo_ms": float(row.get("tpot_slo_ms", 100.0)),
+                    "arrival_time_ns": int(row.get("arrival_time_ns", 0)),
+                }
+        return slos
+
+    @staticmethod
     def _file_fingerprint(path: Path) -> str:
-        """Hash file contents so cache entries follow config/workload changes."""
         h = hashlib.sha256()
         with path.open("rb") as f:
             for chunk in iter(lambda: f.read(1024 * 1024), b""):
@@ -116,6 +150,11 @@ class SimulatorEvaluator:
             "dtype": self.args.dtype,
             "block_size": self.args.block_size,
             "num_reqs": self.args.num_reqs,
+            "warmup_reqs": self.args.warmup_reqs,
+            "slo_sigmoid_k": self.args.slo_sigmoid_k,
+            "xp_alpha": self.args.xp_alpha,
+            "xp_prefix_tokens": self.args.xp_prefix_tokens,
+            "router_sha256": self.router_sha256,
         }
         return json.dumps(payload, sort_keys=True)
 
@@ -131,25 +170,20 @@ class SimulatorEvaluator:
                     continue
 
     def _append_cache(self, record):
-        # Multiple simulator evaluations may finish at the same time.
-        # Protect both the in-memory cache and JSONL append.
         with self._cache_lock:
             self.cache[record["signature"]] = record
             with self.cache_path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(record, sort_keys=True) + "\n")
 
     def _print(self, *args, **kwargs):
-        # Keep output from concurrent evaluations readable.
         kwargs.setdefault("flush", True)
         with self._print_lock:
             print(*args, **kwargs)
 
     @staticmethod
     def _stop_process_group(proc: subprocess.Popen, grace_s: float = 5.0):
-        """Stop a simulator and any children it may have spawned."""
         if proc.poll() is not None:
             return
-
         if os.name == "posix":
             try:
                 os.killpg(proc.pid, signal.SIGTERM)
@@ -157,13 +191,11 @@ class SimulatorEvaluator:
                 return
         else:
             proc.terminate()
-
         try:
             proc.wait(timeout=grace_s)
             return
         except subprocess.TimeoutExpired:
             pass
-
         if os.name == "posix":
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
@@ -171,7 +203,6 @@ class SimulatorEvaluator:
                 return
         else:
             proc.kill()
-
         try:
             proc.wait(timeout=grace_s)
         except subprocess.TimeoutExpired:
@@ -183,6 +214,14 @@ class SimulatorEvaluator:
             "expression": expr,
             "sim_wall_s": wall_s,
             "requests": 0,
+            "scored_requests": 0,
+            "slo_attainment_pct": 0.0,
+            "ttft_attainment_pct": 0.0,
+            "tpot_attainment_pct": 0.0,
+            "smooth_goodput": 0.0,
+            "mean_log_violation": 100.0,
+            "goodput_rps": 0.0,
+            "tier_attainment_pct": {},
             "mean_ttft_ms": self.args.failure_penalty,
             "median_ttft_ms": self.args.failure_penalty,
             "p99_ttft_ms": self.args.failure_penalty,
@@ -196,37 +235,125 @@ class SimulatorEvaluator:
         }
 
     @staticmethod
-    def _read_request_csv(path: Path):
-        ttft_ms = []
-        tpot_ms = []
-        latency_ms = []
+    def _parse_csv_req_id(row: dict, fallback_idx: int) -> int:
+        for key in ("request_id", "req_id", "id", "index", "Request ID"):
+            if key in row and row[key] != "":
+                raw = str(row[key]).strip()
+                try:
+                    return int(raw)
+                except ValueError:
+                    digits = re.findall(r"\d+", raw)
+                    if digits:
+                        return int(digits[-1])
+        return fallback_idx
+
+    def _read_request_csv(self, path: Path):
+        ttft_ms_all = []
+        tpot_ms_all = []
+        latency_ms_all = []
+
+        scored_ttft_ok = []
+        scored_tpot_ok = []
+        scored_both_ok = []
+        scored_smooth = []
+        scored_log_viol = []
+        tier_hits: dict[str, list[int]] = {}
+        scored_arrivals_ns = []
+        scored_completions_ns = []
+
+        k = float(self.args.slo_sigmoid_k)
+        warmup = int(self.args.warmup_reqs)
 
         with path.open("r", newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
-            for row in reader:
+            for row_idx, row in enumerate(reader):
                 ttft_ns = float(row["TTFT"])
                 tpot_ns = float(row["TPOT"])
                 latency_ns = float(row["latency"])
 
-                if ttft_ns >= 0:
-                    ttft_ms.append(ttft_ns / 1_000_000.0)
-                if tpot_ns >= 0:
-                    tpot_ms.append(tpot_ns / 1_000_000.0)
-                if latency_ns >= 0:
-                    latency_ms.append(latency_ns / 1_000_000.0)
+                if ttft_ns < 0 or tpot_ns < 0:
+                    continue
 
-        if not ttft_ms or not tpot_ms:
-            raise RuntimeError(f"No valid TTFT/TPOT rows found in {path}")
+                ttft_ms = ttft_ns / 1_000_000.0
+                tpot_ms = tpot_ns / 1_000_000.0
+                lat_ms = latency_ns / 1_000_000.0
+
+                rid = self._parse_csv_req_id(row, row_idx)
+                if rid < warmup:
+                    continue
+
+                ttft_ms_all.append(ttft_ms)
+                tpot_ms_all.append(tpot_ms)
+                if latency_ns >= 0:
+                    latency_ms_all.append(lat_ms)
+
+                slo = self.req_slos.get(
+                    rid,
+                    {"slo_tier": 2, "ttft_slo_ms": 2000.0, "tpot_slo_ms": 100.0, "arrival_time_ns": 0},
+                )
+                ttft_slo = max(1e-6, slo["ttft_slo_ms"])
+                tpot_slo = max(1e-6, slo["tpot_slo_ms"])
+
+                t_ok = int(ttft_ms <= ttft_slo)
+                d_ok = int(tpot_ms <= tpot_slo)
+                b_ok = int(t_ok and d_ok)
+
+                scored_ttft_ok.append(t_ok)
+                scored_tpot_ok.append(d_ok)
+                scored_both_ok.append(b_ok)
+
+                tier_key = str(slo["slo_tier"])
+                tier_hits.setdefault(tier_key, []).append(b_ok)
+
+                # Normalized signed SLO margins (>0 means met, <0 means violated)
+                m_ttft = (ttft_slo - ttft_ms) / ttft_slo
+                m_tpot = (tpot_slo - tpot_ms) / tpot_slo
+                scored_smooth.append(_sigmoid(k * m_ttft) * _sigmoid(k * m_tpot))
+
+                excess = max(0.0, -m_ttft) + max(0.0, -m_tpot)
+                scored_log_viol.append(math.log1p(excess))
+
+                arr_ns = slo.get("arrival_time_ns", 0)
+                scored_arrivals_ns.append(arr_ns)
+                if latency_ns >= 0:
+                    scored_completions_ns.append(arr_ns + latency_ns)
+
+        if not ttft_ms_all or not tpot_ms_all:
+            raise RuntimeError(
+                f"No valid post-warmup TTFT/TPOT rows found in {path} (warmup={warmup})"
+            )
+
+        if scored_arrivals_ns and scored_completions_ns:
+            window_s = max(
+                1e-6,
+                (max(scored_completions_ns) - min(scored_arrivals_ns)) / 1e9,
+            )
+            goodput_rps = float(sum(scored_both_ok)) / window_s
+        else:
+            goodput_rps = 0.0
+
+        tier_attainment_pct = {
+            t: round(100.0 * float(np.mean(vals)), 2)
+            for t, vals in sorted(tier_hits.items())
+        }
 
         return {
-            "requests": len(ttft_ms),
-            "mean_ttft_ms": float(np.mean(ttft_ms)),
-            "median_ttft_ms": float(np.median(ttft_ms)),
-            "p99_ttft_ms": float(np.percentile(ttft_ms, 99)),
-            "mean_tpot_ms": float(np.mean(tpot_ms)),
-            "median_tpot_ms": float(np.median(tpot_ms)),
-            "p99_tpot_ms": float(np.percentile(tpot_ms, 99)),
-            "mean_request_latency_ms": float(np.mean(latency_ms)) if latency_ms else math.nan,
+            "requests": len(ttft_ms_all) + warmup,
+            "scored_requests": len(scored_both_ok),
+            "slo_attainment_pct": 100.0 * float(np.mean(scored_both_ok)),
+            "ttft_attainment_pct": 100.0 * float(np.mean(scored_ttft_ok)),
+            "tpot_attainment_pct": 100.0 * float(np.mean(scored_tpot_ok)),
+            "smooth_goodput": float(np.mean(scored_smooth)),
+            "mean_log_violation": float(np.mean(scored_log_viol)),
+            "goodput_rps": goodput_rps,
+            "tier_attainment_pct": tier_attainment_pct,
+            "mean_ttft_ms": float(np.mean(ttft_ms_all)),
+            "median_ttft_ms": float(np.median(ttft_ms_all)),
+            "p99_ttft_ms": float(np.percentile(ttft_ms_all, 99)),
+            "mean_tpot_ms": float(np.mean(tpot_ms_all)),
+            "median_tpot_ms": float(np.median(tpot_ms_all)),
+            "p99_tpot_ms": float(np.percentile(tpot_ms_all, 99)),
+            "mean_request_latency_ms": float(np.mean(latency_ms_all)) if latency_ms_all else math.nan,
         }
 
     def run_expression(self, expr: str):
@@ -245,17 +372,14 @@ class SimulatorEvaluator:
 
         env = os.environ.copy()
         env["ROUTING_EXPR"] = expr
-
-        # Each candidate is already a separate OS process. Keep numerical
-        # libraries inside that simulator from spawning extra thread pools and
-        # oversubscribing the machine when many candidates run concurrently.
+        env["XP_ALPHA"] = str(self.args.xp_alpha)
+        env["XP_PREFIX_TOKENS"] = str(self.args.xp_prefix_tokens)
         env["OMP_NUM_THREADS"] = "1"
         env["MKL_NUM_THREADS"] = "1"
         env["OPENBLAS_NUM_THREADS"] = "1"
         env["NUMEXPR_NUM_THREADS"] = "1"
 
         run_id = f"gp_{digest}_{os.getpid()}_{int(time.time() * 1000)}"
-
         cmd = [
             sys.executable,
             "-m",
@@ -279,7 +403,6 @@ class SimulatorEvaluator:
             "--log-interval",
             "1000000",
         ]
-
         if self.args.num_reqs > 0:
             cmd.extend(["--num-reqs", str(self.args.num_reqs)])
 
@@ -303,7 +426,6 @@ class SimulatorEvaluator:
             except subprocess.TimeoutExpired:
                 wall_s = time.monotonic() - start
                 self._stop_process_group(proc)
-                # Drain any remaining captured output after termination.
                 try:
                     stdout, stderr = proc.communicate(timeout=1)
                 except subprocess.TimeoutExpired:
@@ -314,18 +436,12 @@ class SimulatorEvaluator:
                     f"STDOUT:\n{stdout or ''}\nSTDERR:\n{stderr or ''}"
                 )
                 fail_log.write_text(error, encoding="utf-8")
-                metrics = self._penalty_metrics(
-                    expr, wall_s, "timeout", error
-                )
+                metrics = self._penalty_metrics(expr, wall_s, "timeout", error)
                 self._print(
-                    f"[TIMEOUT] pid={proc.pid:<7} wall={wall_s:8.2f}s "
-                    f"expr={expr}\n"
-                    f"          penalty={self.args.failure_penalty:g}; "
-                    f"details={fail_log.name}"
+                    f"[TIMEOUT] pid={proc.pid:<7} wall={wall_s:8.2f}s expr={expr}"
                 )
             else:
                 wall_s = time.monotonic() - start
-
                 if proc.returncode != 0:
                     raise RuntimeError(
                         f"Simulator returned {proc.returncode}\n"
@@ -340,30 +456,47 @@ class SimulatorEvaluator:
                 prefix_match = re.search(
                     r"Total prefix hit ratio \(%\):\s+([0-9.]+)", stdout
                 )
-
-                metrics.update(
-                    {
-                        "status": "ok",
-                        "expression": expr,
-                        "sim_wall_s": wall_s,
-                        "total_latency_s": (
-                            float(total_latency_match.group(1))
-                            if total_latency_match
-                            else math.nan
-                        ),
-                        "prefix_hit_ratio_pct": (
-                            float(prefix_match.group(1))
-                            if prefix_match
-                            else math.nan
-                        ),
-                    }
+                telemetry_match = re.search(
+                    r"^HOTSPOT_TELEMETRY\s+(\{.*\})$",
+                    stdout,
+                    re.MULTILINE,
+                )
+                hotspot_telemetry = (
+                    json.loads(telemetry_match.group(1))
+                    if telemetry_match
+                    else {}
                 )
 
+                metrics.update({
+                    "status": "ok",
+                    "expression": expr,
+                    "sim_wall_s": wall_s,
+                    "total_latency_s": (
+                        float(total_latency_match.group(1))
+                        if total_latency_match
+                        else math.nan
+                    ),
+                    "prefix_hit_ratio_pct": (
+                        float(prefix_match.group(1))
+                        if prefix_match
+                        else math.nan
+                    ),
+                    "hotspot_telemetry": hotspot_telemetry,
+                })
+
+                tiers_str = " ".join(
+                    f"T{k}={v:.1f}%" for k, v in metrics["tier_attainment_pct"].items()
+                )
                 self._print(
-                    f"[DONE ] pid={proc.pid:<7} wall={wall_s:8.2f}s expr={expr}\n"
-                    f"       TTFT={metrics['mean_ttft_ms']:.3f} ms, "
-                    f"P99-TTFT={metrics['p99_ttft_ms']:.3f} ms, "
-                    f"TPOT={metrics['mean_tpot_ms']:.3f} ms, "
+                    f"[DONE ] pid={proc.pid:<7} wall={wall_s:7.2f}s expr={expr}\n"
+                    f"       SLO={metrics['slo_attainment_pct']:.2f}% "
+                    f"(TTFT={metrics['ttft_attainment_pct']:.1f}%, "
+                    f"TPOT={metrics['tpot_attainment_pct']:.1f}%, {tiers_str}) "
+                    f"smooth={metrics['smooth_goodput']:.4f} "
+                    f"goodput={metrics['goodput_rps']:.2f} req/s\n"
+                    f"       meanTTFT={metrics['mean_ttft_ms']:.1f}ms, "
+                    f"P99TTFT={metrics['p99_ttft_ms']:.1f}ms, "
+                    f"meanTPOT={metrics['mean_tpot_ms']:.1f}ms, "
                     f"prefix={metrics['prefix_hit_ratio_pct']:.2f}%"
                 )
 
@@ -374,31 +507,45 @@ class SimulatorEvaluator:
             wall_s = time.monotonic() - start
             if proc is not None and proc.poll() is None:
                 self._stop_process_group(proc)
-
             error = str(exc)
             fail_log.write_text(error, encoding="utf-8")
             metrics = self._penalty_metrics(expr, wall_s, "failed", error)
             pid_text = str(proc.pid) if proc is not None else "n/a"
             self._print(
-                f"[FAIL ] pid={pid_text:<7} wall={wall_s:8.2f}s expr={expr}\n"
-                f"        penalty={self.args.failure_penalty:g}; "
-                f"details={fail_log.name}"
+                f"[FAIL ] pid={pid_text:<7} wall={wall_s:7.2f}s expr={expr}\n"
+                f"        details={fail_log.name}"
             )
 
         if metrics["status"] != "ok" and not self.args.keep_csv:
             output_csv.unlink(missing_ok=True)
 
-        record = {
-            "signature": signature,
-            **metrics,
-        }
+        record = {"signature": signature, **metrics}
         self._append_cache(record)
         return record
 
 
-def make_pset():
-    pset = gp.PrimitiveSet("ROUTER_SCORE", 2)
-    pset.renameArguments(ARG0="P", ARG1="BS")
+def make_pset(feature_set: str):
+    if feature_set == "slo":
+        pset = gp.PrimitiveSet("ROUTER_SCORE", 5)
+        pset.renameArguments(
+            ARG0="P",
+            ARG1="BS",
+            ARG2="N_stricter",
+            ARG3="N_same",
+            ARG4="N_looser",
+        )
+    elif feature_set == "slo_kv":
+        pset = gp.PrimitiveSet("ROUTER_SCORE", 6)
+        pset.renameArguments(
+            ARG0="P",
+            ARG1="BS",
+            ARG2="N_stricter",
+            ARG3="N_same",
+            ARG4="N_looser",
+            ARG5="M",
+        )
+    else:
+        raise ValueError(f"Unknown feature_set: {feature_set}")
 
     pset.addPrimitive(add, 2, name="add")
     pset.addPrimitive(sub, 2, name="sub")
@@ -412,27 +559,46 @@ def make_pset():
 
     pset.addEphemeralConstant(
         "c",
-        functools.partial(random.uniform, -2.0, 2.0),
+        functools.partial(random.uniform, 0.0, 4.0),
     )
     return pset
 
 
-def metric_to_fitness(metrics, baseline, objective):
+def metric_to_fitness(metrics, baseline, args, num_nodes: int = 0) -> float:
     if metrics["status"] != "ok":
-        return float(metrics["mean_ttft_ms"])
+        return float(args.failure_penalty)
 
-    if objective == "ttft":
-        return metrics["mean_ttft_ms"]
+    parsimony = args.parsimony_alpha * float(num_nodes)
 
-    if objective == "p99_ttft":
-        return metrics["p99_ttft_ms"]
+    if args.objective == "smooth_goodput":
+        # Lower is better: minimize (1 - smooth_goodput) + violation penalty + tree size
+        return (
+            (1.0 - metrics["smooth_goodput"])
+            + args.violation_beta * metrics["mean_log_violation"]
+            + parsimony
+        )
 
-    if objective == "balanced":
+    if args.objective == "goodput":
+        # Exact binary SLO miss rate + small violation tie-breaker + parsimony
+        miss_rate = 1.0 - (metrics["slo_attainment_pct"] / 100.0)
+        return (
+            miss_rate
+            + 0.01 * metrics["mean_log_violation"]
+            + parsimony
+        )
+
+    if args.objective == "ttft":
+        return metrics["mean_ttft_ms"] + parsimony
+
+    if args.objective == "p99_ttft":
+        return metrics["p99_ttft_ms"] + parsimony
+
+    if args.objective == "balanced":
         ttft_ratio = metrics["mean_ttft_ms"] / baseline["mean_ttft_ms"]
         tpot_ratio = metrics["mean_tpot_ms"] / baseline["mean_tpot_ms"]
-        return ttft_ratio * tpot_ratio
+        return ttft_ratio * tpot_ratio + parsimony
 
-    raise ValueError(f"Unknown objective: {objective}")
+    raise ValueError(f"Unknown objective: {args.objective}")
 
 
 def main():
@@ -440,18 +606,57 @@ def main():
     parser.add_argument("--repo-root", default=".")
     parser.add_argument(
         "--cluster-config",
-        default="configs/cluster/single_node_qwen4_instance.json",
+        default="configs/cluster/A40_4_instances.json",
     )
     parser.add_argument(
         "--dataset",
-        default="workloads/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl",
+        default="workloads/qwen_coder_slo.jsonl",
     )
     parser.add_argument("--dtype", default="bfloat16")
     parser.add_argument("--block-size", type=int, default=16)
-    parser.add_argument("--num-reqs", type=int, default=10)
+    parser.add_argument("--num-reqs", type=int, default=1200)
+    parser.add_argument(
+        "--warmup-reqs",
+        type=int,
+        default=200,
+        help="Initial requests excluded from goodput/SLO fitness (default: 200)",
+    )
+    parser.add_argument(
+        "--feature-set",
+        choices=["slo", "slo_kv"],
+        default="slo",
+        help="slo=(P,BS,N_stricter,N_same,N_looser); slo_kv adds KV pressure M",
+    )
+    parser.add_argument("--xp-alpha", type=float, default=0.05)
+    parser.add_argument("--xp-prefix-tokens", type=int, default=256)
 
-    parser.add_argument("--population", type=int, default=8)
-    parser.add_argument("--generations", type=int, default=4)
+    # SLO fitness shaping hyperparameters
+    parser.add_argument(
+        "--objective",
+        choices=["smooth_goodput", "goodput", "balanced", "ttft", "p99_ttft"],
+        default="smooth_goodput",
+    )
+    parser.add_argument(
+        "--slo-sigmoid-k",
+        type=float,
+        default=5.0,
+        help="Sharpness of smooth goodput sigmoid around SLO boundary",
+    )
+    parser.add_argument(
+        "--violation-beta",
+        type=float,
+        default=0.05,
+        help="Weight on mean log(1 + excess_SLO_violation) to avoid flat zero plateaus",
+    )
+    parser.add_argument(
+        "--parsimony-alpha",
+        type=float,
+        default=0.0005,
+        help="Small complexity penalty per AST node",
+    )
+
+    parser.add_argument("--population", type=int, default=16)
+    parser.add_argument("--generations", type=int, default=10)
     parser.add_argument("--elite", type=int, default=2)
     parser.add_argument("--cxpb", type=float, default=0.6)
     parser.add_argument("--mutpb", type=float, default=0.4)
@@ -463,43 +668,17 @@ def main():
         "--workers",
         type=int,
         default=min(8, os.cpu_count() or 1),
-        help=(
-            "Number of candidate LLMServingSim processes to evaluate in "
-            "parallel (default: min(8, logical CPU count))"
-        ),
     )
-
-    parser.add_argument(
-        "--objective",
-        choices=["ttft", "p99_ttft", "balanced"],
-        default="balanced",
-        help=(
-            "balanced minimizes "
-            "(mean_TTFT / LMETRIC_mean_TTFT) * "
-            "(mean_TPOT / LMETRIC_mean_TPOT)"
-        ),
-    )
-
-    parser.add_argument(
-        "--timeout",
-        type=int,
-        default=600,
-        help=(
-            "Per-candidate wall-clock timeout in seconds. A timeout is a search "
-            "guard, not simulated time (default: 600)."
-        ),
-    )
+    parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--failure-penalty", type=float, default=1e9)
-    parser.add_argument("--workdir", default="outputs/gp_router_search")
+    parser.add_argument("--workdir", default="outputs/gp_slo_router_search")
     parser.add_argument("--keep-csv", action="store_true")
     args = parser.parse_args()
 
     if args.elite < 0 or args.elite >= args.population:
         parser.error("--elite must be >= 0 and < --population")
-    if args.workers < 1:
-        parser.error("--workers must be >= 1")
-    if args.timeout < 1:
-        parser.error("--timeout must be >= 1 second")
+    if args.num_reqs > 0 and args.warmup_reqs >= args.num_reqs:
+        parser.error("--warmup-reqs must be < --num-reqs")
 
     random.seed(args.seed)
     np.random.seed(args.seed)
@@ -512,12 +691,16 @@ def main():
         raise RuntimeError("LMETRIC baseline failed; inspect the .failed.log file")
 
     print(
-        "\nLMETRIC-via-CUSTOM baseline: "
-        f"mean TTFT={baseline['mean_ttft_ms']:.3f} ms, "
-        f"mean TPOT={baseline['mean_tpot_ms']:.3f} ms"
+        "\nLMETRIC-via-CUSTOM baseline:\n"
+        f"  SLO attainment: {baseline['slo_attainment_pct']:.2f}% "
+        f"(tiers={baseline['tier_attainment_pct']})\n"
+        f"  smooth goodput: {baseline['smooth_goodput']:.4f}, "
+        f"goodput={baseline['goodput_rps']:.2f} req/s\n"
+        f"  mean TTFT={baseline['mean_ttft_ms']:.2f} ms, "
+        f"mean TPOT={baseline['mean_tpot_ms']:.2f} ms"
     )
 
-    pset = make_pset()
+    pset = make_pset(args.feature_set)
 
     if not hasattr(creator, "RoutingFitnessMin"):
         creator.create("RoutingFitnessMin", base.Fitness, weights=(-1.0,))
@@ -529,13 +712,7 @@ def main():
         )
 
     toolbox = base.Toolbox()
-    toolbox.register(
-        "expr",
-        gp.genHalfAndHalf,
-        pset=pset,
-        min_=1,
-        max_=3,
-    )
+    toolbox.register("expr", gp.genHalfAndHalf, pset=pset, min_=1, max_=3)
     toolbox.register(
         "individual",
         tools.initIterate,
@@ -545,23 +722,15 @@ def main():
     toolbox.register("population", tools.initRepeat, list, toolbox.individual)
 
     def evaluate_individual(individual):
-        expr = str(individual)
-        metrics = evaluator.run_expression(expr)
-        fitness = metric_to_fitness(metrics, baseline, args.objective)
-        return (fitness,)
+        metrics = evaluator.run_expression(str(individual))
+        return (metric_to_fitness(metrics, baseline, args, len(individual)),)
 
     def evaluate_invalid(individuals):
-        """Evaluate invalid individuals, running unique expressions in parallel.
-
-        DEAP can produce the same expression more than once. Group duplicates so
-        only one simulator process is launched for each unique expression; copy
-        the resulting fitness to every equivalent individual.
-        """
         invalid = [ind for ind in individuals if not ind.fitness.valid]
         if not invalid:
             return
 
-        groups = {}
+        groups: dict[str, list] = {}
         for ind in invalid:
             groups.setdefault(str(ind), []).append(ind)
 
@@ -574,75 +743,57 @@ def main():
             flush=True,
         )
 
-        def evaluate_expr(expr):
-            metrics = evaluator.run_expression(expr)
-            fitness = metric_to_fitness(metrics, baseline, args.objective)
-            return expr, fitness
-
         if args.workers == 1 or len(expressions) == 1:
-            results = [evaluate_expr(expr) for expr in expressions]
+            results = [(expr, evaluator.run_expression(expr)) for expr in expressions]
         else:
             results = []
             with ThreadPoolExecutor(max_workers=max_workers) as pool:
                 futures = {
-                    pool.submit(evaluate_expr, expr): expr
+                    pool.submit(evaluator.run_expression, expr): expr
                     for expr in expressions
                 }
                 for future in as_completed(futures):
-                    results.append(future.result())
+                    expr = futures[future]
+                    results.append((expr, future.result()))
 
-        for expr, fitness in results:
+        for expr, metrics in results:
             for ind in groups[expr]:
-                ind.fitness.values = (fitness,)
+                fit = metric_to_fitness(metrics, baseline, args, len(ind))
+                ind.fitness.values = (fit,)
 
-        batch_wall_s = time.monotonic() - batch_start
         print(
             f"[BATCH DONE] {len(expressions)} unique candidate(s) "
-            f"in {batch_wall_s:.2f}s",
+            f"in {time.monotonic() - batch_start:.2f}s",
             flush=True,
         )
 
     toolbox.register("evaluate", evaluate_individual)
-    toolbox.register(
-        "select",
-        tools.selTournament,
-        tournsize=args.tournament_size,
-    )
+    toolbox.register("select", tools.selTournament, tournsize=args.tournament_size)
     toolbox.register("mate", gp.cxOnePoint)
-    toolbox.register("mutate", gp.mutNodeReplacement, pset=pset)
+    toolbox.register("expr_mut", gp.genFull, min_=0, max_=2)
+    toolbox.register("mutate", gp.mutUniform, expr=toolbox.expr_mut, pset=pset)
 
-    toolbox.decorate(
-        "mate",
-        gp.staticLimit(
-            key=operator.attrgetter("height"),
-            max_value=args.max_height,
-        ),
-    )
-    toolbox.decorate(
-        "mutate",
-        gp.staticLimit(
-            key=operator.attrgetter("height"),
-            max_value=args.max_height,
-        ),
-    )
-    toolbox.decorate(
-        "mate",
-        gp.staticLimit(key=len, max_value=args.max_nodes),
-    )
-    toolbox.decorate(
-        "mutate",
-        gp.staticLimit(key=len, max_value=args.max_nodes),
-    )
+    for op in ("mate", "mutate"):
+        toolbox.decorate(
+            op, gp.staticLimit(key=operator.attrgetter("height"), max_value=args.max_height)
+        )
+        toolbox.decorate(op, gp.staticLimit(key=len, max_value=args.max_nodes))
 
+    # Warm-start with LMetric + interpretable multi-SLO hypotheses
     seed_exprs = [
+        # Exact LMetric baseline
         "mul(P, BS)",
-        "P",
-        "BS",
-        "mul(P, sqrtabs(BS))",
-        "mul(sqrtabs(P), BS)",
-        "add(P, BS)",
-        "pdiv(P, BS)",
-        "mul(P, square(BS))",
+        # Protect stricter active tenants on candidate replica
+        "mul(P, add(BS, N_stricter))",
+        "mul(P, add(BS, mul(2.0, N_stricter)))",
+        "mul(P, add(BS, mul(4.0, N_stricter)))",
+        # Soft lane isolation: avoid stricter & looser, pack same-tier
+        "mul(P, add(add(mul(3.0, N_stricter), N_same), mul(2.0, N_looser)))",
+        "mul(P, add(BS, mul(2.0, add(N_stricter, N_looser))))",
+        # Multiplicative strict-tenant shield
+        "mul(mul(P, BS), add(1.0, N_stricter))",
+        # Log-damped isolation
+        "mul(mul(P, BS), add(1.0, logabs(add(mul(2.0, N_stricter), N_looser))))",
     ]
 
     population = []
@@ -651,101 +802,78 @@ def main():
         population.append(creator.RoutingIndividual(tree))
 
     if len(population) < args.population:
-        population.extend(
-            toolbox.population(n=args.population - len(population))
-        )
+        population.extend(toolbox.population(n=args.population - len(population)))
 
     hall = tools.HallOfFame(maxsize=20)
-
     evaluate_invalid(population)
     hall.update(population)
 
     def print_generation(gen, pop):
         best = tools.selBest(pop, 1)[0]
-        metrics = evaluator.run_expression(str(best))
+        m = evaluator.run_expression(str(best))
+        delta_slo = m["slo_attainment_pct"] - baseline["slo_attainment_pct"]
         print(
             f"\n=== Generation {gen} ===\n"
-            f"best expr: {best}\n"
-            f"fitness:   {best.fitness.values[0]:.6f}\n"
-            f"TTFT:      {metrics['mean_ttft_ms']:.3f} ms\n"
-            f"P99 TTFT:  {metrics['p99_ttft_ms']:.3f} ms\n"
-            f"TPOT:      {metrics['mean_tpot_ms']:.3f} ms\n"
-            f"prefix:    {metrics['prefix_hit_ratio_pct']:.2f}%\n"
-            f"nodes:     {len(best)}, height={best.height}"
+            f"best expr:  {best}\n"
+            f"fitness:    {best.fitness.values[0]:.6f}\n"
+            f"SLO attain: {m['slo_attainment_pct']:.2f}% ({delta_slo:+.2f} pp vs LMetric)\n"
+            f"per-tier:   {m['tier_attainment_pct']}\n"
+            f"goodput:    {m['goodput_rps']:.2f} req/s (smooth={m['smooth_goodput']:.4f})\n"
+            f"TTFT/TPOT:  {m['mean_ttft_ms']:.1f} ms / {m['mean_tpot_ms']:.1f} ms\n"
+            f"nodes:      {len(best)}, height={best.height}"
         )
 
     print_generation(0, population)
 
     for gen in range(1, args.generations + 1):
         elites = list(map(toolbox.clone, tools.selBest(population, args.elite)))
-
-        parents = toolbox.select(
-            population,
-            args.population - args.elite,
-        )
-        parents = list(map(toolbox.clone, parents))
-
-        offspring = algorithms.varAnd(
-            parents,
-            toolbox,
-            cxpb=args.cxpb,
-            mutpb=args.mutpb,
-        )
+        parents = list(map(toolbox.clone, toolbox.select(population, args.population - args.elite)))
+        offspring = algorithms.varAnd(parents, toolbox, cxpb=args.cxpb, mutpb=args.mutpb)
 
         evaluate_invalid(offspring)
-
         population = elites + offspring
         hall.update(population)
         print_generation(gen, population)
 
     ranked = sorted(hall, key=lambda ind: ind.fitness.values[0])
-
     summary = []
     print("\n\n================ FINAL HALL OF FAME ================")
     for rank, ind in enumerate(ranked[:10], start=1):
-        metrics = evaluator.run_expression(str(ind))
+        m = evaluator.run_expression(str(ind))
         record = {
             "rank": rank,
             "expression": str(ind),
             "fitness": ind.fitness.values[0],
             "nodes": len(ind),
             "height": ind.height,
-            "mean_ttft_ms": metrics["mean_ttft_ms"],
-            "p99_ttft_ms": metrics["p99_ttft_ms"],
-            "mean_tpot_ms": metrics["mean_tpot_ms"],
-            "p99_tpot_ms": metrics["p99_tpot_ms"],
-            "prefix_hit_ratio_pct": metrics["prefix_hit_ratio_pct"],
-            "total_latency_s": metrics["total_latency_s"],
+            "slo_attainment_pct": m["slo_attainment_pct"],
+            "ttft_attainment_pct": m["ttft_attainment_pct"],
+            "tpot_attainment_pct": m["tpot_attainment_pct"],
+            "tier_attainment_pct": m["tier_attainment_pct"],
+            "smooth_goodput": m["smooth_goodput"],
+            "goodput_rps": m["goodput_rps"],
+            "mean_ttft_ms": m["mean_ttft_ms"],
+            "p99_ttft_ms": m["p99_ttft_ms"],
+            "mean_tpot_ms": m["mean_tpot_ms"],
+            "p99_tpot_ms": m["p99_tpot_ms"],
+            "prefix_hit_ratio_pct": m["prefix_hit_ratio_pct"],
+            "total_latency_s": m["total_latency_s"],
         }
         summary.append(record)
-
         print(
-            f"{rank:2d}. fitness={record['fitness']:.6f} "
-            f"TTFT={record['mean_ttft_ms']:.3f} "
-            f"TPOT={record['mean_tpot_ms']:.3f} "
+            f"{rank:2d}. SLO={record['slo_attainment_pct']:5.2f}% "
+            f"goodput={record['goodput_rps']:5.2f} "
+            f"fit={record['fitness']:.5f} "
             f"nodes={record['nodes']:2d} :: {record['expression']}"
         )
 
-    summary_path = evaluator.workdir / "hall_of_fame.json"
-    summary_path.write_text(
-        json.dumps(summary, indent=2),
-        encoding="utf-8",
+    (evaluator.workdir / "hall_of_fame.json").write_text(
+        json.dumps(summary, indent=2), encoding="utf-8"
     )
-
-    best_expr_path = evaluator.workdir / "best_expression.txt"
-    best_expr_path.write_text(str(ranked[0]) + "\n", encoding="utf-8")
-
-    print(f"\nSaved hall of fame: {summary_path}")
-    print(f"Saved best expression: {best_expr_path}")
-    print(
-        "\nFull-trace validation:\n"
-        f"  ROUTING_EXPR='{ranked[0]}' python -m serving \\\n"
-        f"    --cluster-config {args.cluster_config} \\\n"
-        f"    --dtype {args.dtype} --block-size {args.block_size} \\\n"
-        f"    --request-routing-policy CUSTOM \\\n"
-        f"    --dataset {args.dataset} \\\n"
-        f"    --output outputs/swebench_qwen4_SYMBOLIC.csv"
+    (evaluator.workdir / "best_expression.txt").write_text(
+        str(ranked[0]) + "\n", encoding="utf-8"
     )
+    print(f"\nSaved hall of fame: {evaluator.workdir / 'hall_of_fame.json'}")
 
 
 if __name__ == "__main__":

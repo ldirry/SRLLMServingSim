@@ -1231,6 +1231,22 @@ def main():
         else:
             print_markup("NPU prefix hit ratio (%):                                           N/A (no requests tracked)")
         print_rule()
+    if hasattr(router, "get_hotspot_telemetry"):
+        print(
+            "HOTSPOT_TELEMETRY "
+            + json.dumps(
+                router.get_hotspot_telemetry(),
+                sort_keys=True,
+            ),
+            flush=True,
+        )
+    if hasattr(router, "get_whale_trace"):
+        for row in router.get_whale_trace():
+            print(
+                "WHALE_TRACE "
+                + json.dumps(row, sort_keys=True),
+                flush=True,
+            )
     if power_modeling:
         print_rule("[sim.tagline]Power Modeling Results[/]")
         total_energy = power_model.get_final_energy(current)

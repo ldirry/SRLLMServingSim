@@ -1,0 +1,73 @@
+======================================================================
+ALL REQUESTS
+======================================================================
+Metric                     P*BS        Gated    Improvement
+TTFT_mean               81.889      72.951        +10.92%
+TTFT_p50                56.394      56.160         +0.41%
+TTFT_p95               210.426     162.709        +22.68%
+TTFT_p99               267.746     187.804        +29.86%
+TPOT_mean               41.553      38.410         +7.56%
+TPOT_p50                31.093      31.097         -0.01%
+TPOT_p95                75.548      59.131        +21.73%
+TPOT_p99                76.271      60.198        +21.07%
+Latency_mean          5359.180    4951.018         +7.62%
+Latency_p99           9786.708    7724.718        +21.07%
+requests: 1000
+
+======================================================================
+WHALE BURST ONLY (request IDs 251-550)
+======================================================================
+Metric                     P*BS        Gated    Improvement
+TTFT_mean              131.278     103.201        +21.39%
+TTFT_p50               116.882      96.249        +17.65%
+TTFT_p95               255.727     177.607        +30.55%
+TTFT_p99               284.657     195.948        +31.16%
+TPOT_mean               65.724      55.381        +15.74%
+TPOT_p50                72.023      56.403        +21.69%
+TPOT_p95                76.227      60.145        +21.10%
+TPOT_p99                76.305      60.429        +20.81%
+Latency_mean          8478.259    7136.641        +15.82%
+Latency_p99           9805.110    7751.615        +20.94%
+requests: 300
+root@f25f125dc5d6:/app/LLMServingSim# python - <<'PY'
+import json
+import pandas as pd
+
+workload = "workloads/quiet_gap_prefix1024_suffix16.jsonl"
+lmetric_path = "outputs/prefix1024_suffix16_lmetric.csv"
+gated_path   = "outputs/prefix1024_suffix16_gated.csv"
+
+whale_ids = set()
+
+with open(workload) as f:
+    for i, line in enumerate(f):
+        r = json.loads(line)
+        if r.get("prefix_id") == "whale_0":
+            whale_ids.add(i)
+
+def load(path):
+    df = pd.read_csv(path)
+    df["TTFT_ms"] = df["TTFT"] / 1e6
+    df["TPOT_ms"] = df["TPOT"] / 1e6
+    return df[df["request id"].isin(whale_ids)].copy()
+
+L = load(lmetric_path)
+G = load(gated_path)
+
+print(f"Whale requests: P*BS={len(L)}, Gated={len(G)}")
+print()
+print(f"{'Metric':<14} {'P*BS':>12} {'Gated':>12} {'Improvement':>14}")
+
+for col in ["TTFT_ms", "TPOT_ms"]:
+PY      print(f"{name:<14} {a:>11.3f} {b:>11.3f} {imp:>+13.2f}%")("p99", .99)]:
+Whale requests: P*BS=301, Gated=301
+
+Metric                 P*BS        Gated    Improvement
+TTFT_mean          124.038      96.439        +22.25%
+TTFT_p50           103.855      84.664        +18.48%
+TTFT_p95           255.501     176.528        +30.91%
+TTFT_p99           284.534     195.559        +31.27%
+TPOT_mean           62.464      51.909        +16.90%
+TPOT_p50            70.469      55.983        +20.56%
+TPOT_p95            76.199      60.079        +21.15%
+TPOT_p99            76.304      60.429        +20.80%

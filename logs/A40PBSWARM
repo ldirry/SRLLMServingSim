@@ -1,0 +1,177 @@
+root@f25f125dc5d6:/app/LLMServingSim# python scripts/search_router_gp.py --num-reqs=50 --workers=2
+[START] pid=2849    expr=mul(P, BS)
+[DONE ] pid=2849    wall=   90.15s expr=mul(P, BS)
+       TTFT=145.679 ms, P99-TTFT=608.444 ms, TPOT=37.278 ms, prefix=89.21%
+       hotspot=3, partial=715, diff-LMETRIC=0
+
+LMETRIC-via-CUSTOM baseline: mean TTFT=145.679 ms, mean TPOT=37.278 ms
+
+[BATCH] 8 unique candidate(s), up to 2 parallel simulator(s)
+[START] pid=2854    expr=mul(P, add(BS, mul(WARM, sub(pdiv(XP, RPN), 1))))
+[START] pid=2855    expr=mul(mul(P, BS), add(1, mul(WARM, pdiv(XP, RPN))))
+[DONE ] pid=2855    wall=   93.88s expr=mul(mul(P, BS), add(1, mul(WARM, pdiv(XP, RPN))))
+       TTFT=145.679 ms, P99-TTFT=608.444 ms, TPOT=37.278 ms, prefix=89.21%
+       hotspot=3, partial=715, diff-LMETRIC=0
+[START] pid=2860    expr=mul(P, add(BS, mul(WARM, XP)))
+[DONE ] pid=2854    wall=   94.90s expr=mul(P, add(BS, mul(WARM, sub(pdiv(XP, RPN), 1))))
+       TTFT=142.196 ms, P99-TTFT=579.052 ms, TPOT=37.285 ms, prefix=89.37%
+       hotspot=3, partial=715, diff-LMETRIC=1
+[START] pid=2863    expr=mul(P, sqrtabs(BS))
+[DONE ] pid=2863    wall=   93.41s expr=mul(P, sqrtabs(BS))
+       TTFT=142.196 ms, P99-TTFT=579.052 ms, TPOT=37.285 ms, prefix=89.37%
+       hotspot=3, partial=715, diff-LMETRIC=1
+[START] pid=2866    expr=P
+[DONE ] pid=2860    wall=   94.86s expr=mul(P, add(BS, mul(WARM, XP)))
+       TTFT=145.679 ms, P99-TTFT=608.444 ms, TPOT=37.278 ms, prefix=89.21%
+       hotspot=3, partial=715, diff-LMETRIC=0
+[START] pid=2867    expr=BS
+[DONE ] pid=2866    wall=   39.04s expr=P
+       TTFT=236.503 ms, P99-TTFT=825.483 ms, TPOT=69.103 ms, prefix=89.31%
+       hotspot=8, partial=715, diff-LMETRIC=429
+[START] pid=2872    expr=add(P, BS)
+[DONE ] pid=2872    wall=   38.36s expr=add(P, BS)
+       TTFT=224.805 ms, P99-TTFT=770.467 ms, TPOT=63.820 ms, prefix=89.31%
+       hotspot=3, partial=715, diff-LMETRIC=418
+[DONE ] pid=2867    wall=   97.33s expr=BS
+       TTFT=314.380 ms, P99-TTFT=1583.410 ms, TPOT=41.199 ms, prefix=70.84%
+       hotspot=1, partial=502, diff-LMETRIC=290
+[BATCH DONE] 8 unique candidate(s) in 286.11s
+
+=== Generation 0 ===
+best expr: mul(P, add(BS, mul(WARM, sub(pdiv(XP, RPN), 1))))
+fitness:   0.976288
+TTFT:      142.196 ms
+P99 TTFT:  579.052 ms
+TPOT:      37.285 ms
+prefix:    89.37%
+nodes:     11, height=5
+
+[BATCH] 4 unique candidate(s), up to 2 parallel simulator(s)
+[START] pid=2877    expr=mul(add(BS, mul(WARM, XP)), XP)
+[START] pid=2878    expr=mul(P, P)
+[DONE ] pid=2878    wall=   38.04s expr=mul(P, P)
+       TTFT=236.503 ms, P99-TTFT=825.483 ms, TPOT=69.103 ms, prefix=89.31%
+       hotspot=8, partial=715, diff-LMETRIC=429
+[START] pid=2883    expr=mul(P, add(add(BS, mul(WARM, XP)), mul(WARM, XP)))
+[DONE ] pid=2877    wall=   96.32s expr=mul(add(BS, mul(WARM, XP)), XP)
+       TTFT=318.068 ms, P99-TTFT=1524.179 ms, TPOT=41.414 ms, prefix=69.75%
+       hotspot=1, partial=375, diff-LMETRIC=349
+[DONE ] pid=2883    wall=   90.62s expr=mul(P, add(add(BS, mul(WARM, XP)), mul(WARM, XP)))
+       TTFT=145.679 ms, P99-TTFT=608.444 ms, TPOT=37.278 ms, prefix=89.21%
+       hotspot=3, partial=715, diff-LMETRIC=0
+[BATCH DONE] 4 unique candidate(s) in 128.68s
+
+=== Generation 1 ===
+best expr: mul(P, add(BS, mul(WARM, sub(pdiv(XP, RPN), 1))))
+fitness:   0.976288
+TTFT:      142.196 ms
+P99 TTFT:  579.052 ms
+TPOT:      37.285 ms
+prefix:    89.37%
+nodes:     11, height=5
+
+[BATCH] 6 unique candidate(s), up to 2 parallel simulator(s)
+[START] pid=2888    expr=square(XP)
+[START] pid=2889    expr=mul(P, logabs(pdiv(-0.003074962030890749, -0.1645925896504048)))
+[DONE ] pid=2889    wall=   36.79s expr=mul(P, logabs(pdiv(-0.003074962030890749, -0.1645925896504048)))
+       TTFT=236.503 ms, P99-TTFT=825.483 ms, TPOT=69.103 ms, prefix=89.31%
+       hotspot=8, partial=715, diff-LMETRIC=429
+[START] pid=2894    expr=mul(P, add(sqrtabs(square(WARM)), mul(WARM, sub(pdiv(XP, RPN), 1))))
+[DONE ] pid=2894    wall=   88.00s expr=mul(P, add(sqrtabs(square(WARM)), mul(WARM, sub(pdiv(XP, RPN), 1))))
+       TTFT=201.862 ms, P99-TTFT=875.553 ms, TPOT=39.928 ms, prefix=82.86%
+       hotspot=1, partial=150, diff-LMETRIC=202
+[START] pid=2897    expr=WARM
+[DONE ] pid=2897    wall=   90.48s expr=WARM
+       TTFT=352.540 ms, P99-TTFT=1710.258 ms, TPOT=43.446 ms, prefix=65.61%
+       hotspot=1, partial=161, diff-LMETRIC=563
+[START] pid=2900    expr=mul(P, add(BS, mul(WARM, P)))
+[DONE ] pid=2900    wall=   65.49s expr=mul(P, add(BS, mul(WARM, P)))
+       TTFT=295.851 ms, P99-TTFT=1358.978 ms, TPOT=64.295 ms, prefix=82.30%
+       hotspot=1, partial=158, diff-LMETRIC=463
+[START] pid=2903    expr=mul(sub(pdiv(XP, RPN), 1), add(BS, mul(WARM, sub(pdiv(XP, RPN), 1))))
+[DONE ] pid=2903    wall=   34.34s expr=mul(sub(pdiv(XP, RPN), 1), add(BS, mul(WARM, sub(pdiv(XP, RPN), 1))))
+       TTFT=685.672 ms, P99-TTFT=7297.252 ms, TPOT=105.891 ms, prefix=80.07%
+       hotspot=1, partial=715, diff-LMETRIC=597
+[TIMEOUT] pid=2888    wall=  600.05s expr=square(XP)
+          penalty=1e+09; details=candidate_99b9cd4416b8.failed.log
+[BATCH DONE] 6 unique candidate(s) in 600.32s
+
+=== Generation 2 ===
+best expr: mul(P, add(BS, mul(WARM, sub(pdiv(XP, RPN), 1))))
+fitness:   0.976288
+TTFT:      142.196 ms
+P99 TTFT:  579.052 ms
+TPOT:      37.285 ms
+prefix:    89.37%
+nodes:     11, height=5
+
+[BATCH] 4 unique candidate(s), up to 2 parallel simulator(s)
+[START] pid=2908    expr=mul(P, sqrtabs(P))
+[START] pid=2909    expr=mul(BS, WARM)
+[DONE ] pid=2908    wall=   36.72s expr=mul(P, sqrtabs(P))
+       TTFT=236.503 ms, P99-TTFT=825.483 ms, TPOT=69.103 ms, prefix=89.31%
+       hotspot=8, partial=715, diff-LMETRIC=429
+[START] pid=2914    expr=mul(P, add(sqrtabs(square(WARM)), mul(WARM, sub(pdiv(XP, WARM), 1))))
+[DONE ] pid=2914    wall=   88.77s expr=mul(P, add(sqrtabs(square(WARM)), mul(WARM, sub(pdiv(XP, WARM), 1))))
+       TTFT=201.862 ms, P99-TTFT=875.553 ms, TPOT=39.928 ms, prefix=82.86%
+       hotspot=1, partial=150, diff-LMETRIC=202
+[START] pid=2917    expr=mul(P, add(BS, mul(RPN, sub(pdiv(XP, RPN), 1))))
+[DONE ] pid=2917    wall=   87.93s expr=mul(P, add(BS, mul(RPN, sub(pdiv(XP, RPN), 1))))
+       TTFT=145.679 ms, P99-TTFT=608.444 ms, TPOT=37.278 ms, prefix=89.21%
+       hotspot=3, partial=715, diff-LMETRIC=0
+[TIMEOUT] pid=2909    wall=  600.10s expr=mul(BS, WARM)
+          penalty=1e+09; details=candidate_0bbc361fbc9e.failed.log
+[BATCH DONE] 4 unique candidate(s) in 600.37s
+
+=== Generation 3 ===
+best expr: mul(P, add(BS, mul(WARM, sub(pdiv(XP, RPN), 1))))
+fitness:   0.976288
+TTFT:      142.196 ms
+P99 TTFT:  579.052 ms
+TPOT:      37.285 ms
+prefix:    89.37%
+nodes:     11, height=5
+
+[BATCH] 3 unique candidate(s), up to 2 parallel simulator(s)
+[START] pid=2922    expr=mul(pdiv(add(P, 0.5244118290803956), pdiv(P, P)), sqrtabs(P))
+[START] pid=2923    expr=mul(XP, sqrtabs(BS))
+[DONE ] pid=2922    wall=   39.07s expr=mul(pdiv(add(P, 0.5244118290803956), pdiv(P, P)), sqrtabs(P))
+       TTFT=236.503 ms, P99-TTFT=825.483 ms, TPOT=69.103 ms, prefix=89.31%
+       hotspot=8, partial=715, diff-LMETRIC=429
+[DONE ] pid=2923    wall=   92.94s expr=mul(XP, sqrtabs(BS))
+       TTFT=322.596 ms, P99-TTFT=1709.881 ms, TPOT=41.425 ms, prefix=69.63%
+       hotspot=1, partial=451, diff-LMETRIC=318
+[BATCH DONE] 3 unique candidate(s) in 92.95s
+
+=== Generation 4 ===
+best expr: mul(P, add(BS, mul(WARM, sub(pdiv(XP, RPN), 1))))
+fitness:   0.976288
+TTFT:      142.196 ms
+P99 TTFT:  579.052 ms
+TPOT:      37.285 ms
+prefix:    89.37%
+nodes:     11, height=5
+
+
+================ FINAL HALL OF FAME ================
+ 1. fitness=0.976288 TTFT=142.196 TPOT=37.285 nodes= 4 :: mul(P, sqrtabs(BS))
+ 2. fitness=0.976288 TTFT=142.196 TPOT=37.285 nodes=11 :: mul(P, add(BS, mul(WARM, sub(pdiv(XP, RPN), 1))))
+ 3. fitness=1.000000 TTFT=145.679 TPOT=37.278 nodes=11 :: mul(P, add(BS, mul(RPN, sub(pdiv(XP, RPN), 1))))
+ 4. fitness=1.000000 TTFT=145.679 TPOT=37.278 nodes=11 :: mul(P, add(add(BS, mul(WARM, XP)), mul(WARM, XP)))
+ 5. fitness=1.000000 TTFT=145.679 TPOT=37.278 nodes= 7 :: mul(P, add(BS, mul(WARM, XP)))
+ 6. fitness=1.000000 TTFT=145.679 TPOT=37.278 nodes=11 :: mul(mul(P, BS), add(1, mul(WARM, pdiv(XP, RPN))))
+ 7. fitness=1.000000 TTFT=145.679 TPOT=37.278 nodes= 3 :: mul(P, BS)
+ 8. fitness=1.484161 TTFT=201.862 TPOT=39.928 nodes=13 :: mul(P, add(sqrtabs(square(WARM)), mul(WARM, sub(pdiv(XP, WARM), 1))))
+ 9. fitness=1.484161 TTFT=201.862 TPOT=39.928 nodes=13 :: mul(P, add(sqrtabs(square(WARM)), mul(WARM, sub(pdiv(XP, RPN), 1))))
+10. fitness=2.385012 TTFT=314.380 TPOT=41.199 nodes= 1 :: BS
+
+Saved hall of fame: /app/LLMServingSim/outputs/gp_router_search/hall_of_fame.json
+Saved best expression: /app/LLMServingSim/outputs/gp_router_search/best_expression.txt
+
+Full-trace validation:
+  ROUTING_EXPR='mul(P, sqrtabs(BS))' python -m serving \
+    --cluster-config configs/cluster/A40_4_instances.json \
+    --dtype bfloat16 --block-size 16 \
+    --request-routing-policy CUSTOM \
+    --dataset workloads/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl \
+    --output outputs/swebench_qwen4_SYMBOLIC.csv

@@ -2,7 +2,7 @@
 
 ROUTING_EXPR='mul(P, BS)' \
 python -m serving \
-  --cluster-config configs/cluster/single_node_qwen4_instance.json \
+  --cluster-config configs/cluster/A40_4_instances.json \
   --dtype bfloat16 \
   --block-size 16 \
   --request-routing-policy CUSTOM \

@@ -1,0 +1,141 @@
+root@f25f125dc5d6:/app/LLMServingSim# python scripts/search_router_gp.py --num-reqs=50 --workers=16
+[START] pid=1927    expr=mul(P, BS)
+[DONE ] pid=1927    wall=   91.35s expr=mul(P, BS)
+       TTFT=145.679 ms, P99-TTFT=608.444 ms, TPOT=37.278 ms, prefix=89.21%
+
+LMETRIC-via-CUSTOM baseline: mean TTFT=145.679 ms, mean TPOT=37.278 ms
+
+[BATCH] 8 unique candidate(s), up to 8 parallel simulator(s)
+[START] pid=1934    expr=BS
+[START] pid=1936    expr=P
+[START] pid=1935    expr=mul(P, sqrtabs(BS))
+[START] pid=1940    expr=mul(sqrtabs(P), BS)
+[START] pid=1941    expr=add(P, BS)
+[START] pid=1942    expr=pdiv(P, BS)
+[START] pid=1943    expr=mul(P, square(BS))
+[DONE ] pid=1942    wall=   29.45s expr=pdiv(P, BS)
+       TTFT=651.449 ms, P99-TTFT=6657.949 ms, TPOT=106.546 ms, prefix=83.79%
+[DONE ] pid=1936    wall=   44.19s expr=P
+       TTFT=236.503 ms, P99-TTFT=825.483 ms, TPOT=69.103 ms, prefix=89.31%
+[DONE ] pid=1943    wall=  104.16s expr=mul(P, square(BS))
+       TTFT=145.178 ms, P99-TTFT=600.840 ms, TPOT=37.273 ms, prefix=89.16%
+[DONE ] pid=1940    wall=  104.90s expr=mul(sqrtabs(P), BS)
+       TTFT=145.178 ms, P99-TTFT=600.840 ms, TPOT=37.273 ms, prefix=89.16%
+[DONE ] pid=1935    wall=  105.08s expr=mul(P, sqrtabs(BS))
+       TTFT=142.196 ms, P99-TTFT=579.052 ms, TPOT=37.285 ms, prefix=89.37%
+[DONE ] pid=1934    wall=  109.32s expr=BS
+       TTFT=314.380 ms, P99-TTFT=1583.410 ms, TPOT=41.199 ms, prefix=70.84%
+[TIMEOUT] pid=1941    wall=  600.10s expr=add(P, BS)
+          penalty=1e+09; details=candidate_21602ed6c2e7.failed.log
+[BATCH DONE] 8 unique candidate(s) in 600.37s
+
+=== Generation 0 ===
+best expr: mul(P, sqrtabs(BS))
+fitness:   0.976288
+TTFT:      142.196 ms
+P99 TTFT:  579.052 ms
+TPOT:      37.285 ms
+prefix:    89.37%
+nodes:     4, height=2
+
+[BATCH] 3 unique candidate(s), up to 3 parallel simulator(s)
+[START] pid=1960    expr=mul(P, P)
+[START] pid=1962    expr=mul(sqrtabs(P), square(BS))
+[START] pid=1963    expr=mul(sqrtabs(BS), sqrtabs(BS))
+[DONE ] pid=1960    wall=   41.37s expr=mul(P, P)
+       TTFT=236.503 ms, P99-TTFT=825.483 ms, TPOT=69.103 ms, prefix=89.31%
+[DONE ] pid=1962    wall=   95.49s expr=mul(sqrtabs(P), square(BS))
+       TTFT=151.204 ms, P99-TTFT=600.938 ms, TPOT=37.387 ms, prefix=88.93%
+[DONE ] pid=1963    wall=   97.89s expr=mul(sqrtabs(BS), sqrtabs(BS))
+       TTFT=314.380 ms, P99-TTFT=1583.410 ms, TPOT=41.199 ms, prefix=70.84%
+[BATCH DONE] 3 unique candidate(s) in 97.90s
+
+=== Generation 1 ===
+best expr: mul(P, sqrtabs(BS))
+fitness:   0.976288
+TTFT:      142.196 ms
+P99 TTFT:  579.052 ms
+TPOT:      37.285 ms
+prefix:    89.37%
+nodes:     4, height=2
+
+[BATCH] 2 unique candidate(s), up to 2 parallel simulator(s)
+[START] pid=1972    expr=mul(sqrtabs(P), P)
+[START] pid=1973    expr=mul(sqrtabs(BS), BS)
+[DONE ] pid=1972    wall=   38.77s expr=mul(sqrtabs(P), P)
+       TTFT=236.503 ms, P99-TTFT=825.483 ms, TPOT=69.103 ms, prefix=89.31%
+[DONE ] pid=1973    wall=   93.00s expr=mul(sqrtabs(BS), BS)
+       TTFT=314.380 ms, P99-TTFT=1583.410 ms, TPOT=41.199 ms, prefix=70.84%
+[BATCH DONE] 2 unique candidate(s) in 93.01s
+
+=== Generation 2 ===
+best expr: mul(P, sqrtabs(BS))
+fitness:   0.976288
+TTFT:      142.196 ms
+P99 TTFT:  579.052 ms
+TPOT:      37.285 ms
+prefix:    89.37%
+nodes:     4, height=2
+
+[BATCH] 4 unique candidate(s), up to 4 parallel simulator(s)
+[START] pid=1980    expr=mul(-0.31136013280126384, BS)
+[START] pid=1981    expr=mul(P, absval(BS))
+[DONE ] pid=1980    wall=   24.31s expr=mul(-0.31136013280126384, BS)
+       TTFT=607.701 ms, P99-TTFT=6465.236 ms, TPOT=104.820 ms, prefix=83.85%
+[DONE ] pid=1981    wall=   90.34s expr=mul(P, absval(BS))
+       TTFT=145.679 ms, P99-TTFT=608.444 ms, TPOT=37.278 ms, prefix=89.21%
+[BATCH DONE] 4 unique candidate(s) in 90.35s
+
+=== Generation 3 ===
+best expr: mul(P, sqrtabs(BS))
+fitness:   0.976288
+TTFT:      142.196 ms
+P99 TTFT:  579.052 ms
+TPOT:      37.285 ms
+prefix:    89.37%
+nodes:     4, height=2
+
+[BATCH] 5 unique candidate(s), up to 5 parallel simulator(s)
+[START] pid=1988    expr=mul(P, sqrtabs(sqrtabs(P)))
+[START] pid=1990    expr=mul(P, sqrtabs(P))
+[START] pid=1991    expr=mul(BS, sqrtabs(-0.30744823919645237))
+[DONE ] pid=1988    wall=   37.07s expr=mul(P, sqrtabs(sqrtabs(P)))
+       TTFT=236.503 ms, P99-TTFT=825.483 ms, TPOT=69.103 ms, prefix=89.31%
+[TIMEOUT] pid=1991    wall=  600.10s expr=mul(BS, sqrtabs(-0.30744823919645237))
+          penalty=1e+09; details=candidate_3c15b1c231a6.failed.log
+[TIMEOUT] pid=1990    wall=  600.10s expr=mul(P, sqrtabs(P))
+          penalty=1e+09; details=candidate_b7378e807b60.failed.log
+[BATCH DONE] 5 unique candidate(s) in 600.37s
+
+=== Generation 4 ===
+best expr: mul(P, sqrtabs(BS))
+fitness:   0.976288
+TTFT:      142.196 ms
+P99 TTFT:  579.052 ms
+TPOT:      37.285 ms
+prefix:    89.37%
+nodes:     4, height=2
+
+
+================ FINAL HALL OF FAME ================
+ 1. fitness=0.976288 TTFT=142.196 TPOT=37.285 nodes= 4 :: mul(P, sqrtabs(BS))
+ 2. fitness=0.996435 TTFT=145.178 TPOT=37.273 nodes= 4 :: mul(P, square(BS))
+ 3. fitness=0.996435 TTFT=145.178 TPOT=37.273 nodes= 4 :: mul(sqrtabs(P), BS)
+ 4. fitness=1.000000 TTFT=145.679 TPOT=37.278 nodes= 4 :: mul(P, absval(BS))
+ 5. fitness=1.000000 TTFT=145.679 TPOT=37.278 nodes= 3 :: mul(P, BS)
+ 6. fitness=1.040980 TTFT=151.204 TPOT=37.387 nodes= 5 :: mul(sqrtabs(P), square(BS))
+ 7. fitness=2.385012 TTFT=314.380 TPOT=41.199 nodes= 4 :: mul(sqrtabs(BS), BS)
+ 8. fitness=2.385012 TTFT=314.380 TPOT=41.199 nodes= 5 :: mul(sqrtabs(BS), sqrtabs(BS))
+ 9. fitness=2.385012 TTFT=314.380 TPOT=41.199 nodes= 1 :: BS
+10. fitness=3.009440 TTFT=236.503 TPOT=69.103 nodes= 5 :: mul(P, sqrtabs(sqrtabs(P)))
+
+Saved hall of fame: /app/LLMServingSim/outputs/gp_router_search/hall_of_fame.json
+Saved best expression: /app/LLMServingSim/outputs/gp_router_search/best_expression.txt
+
+Full-trace validation:
+  ROUTING_EXPR='mul(P, sqrtabs(BS))' python -m serving \
+    --cluster-config configs/cluster/A40_4_instances.json \
+    --dtype bfloat16 --block-size 16 \
+    --request-routing-policy CUSTOM \
+    --dataset workloads/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl \
+    --output outputs/swebench_qwen4_SYMBOLIC.csv
