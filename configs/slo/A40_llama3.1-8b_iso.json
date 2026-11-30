@@ -1,0 +1,28 @@
+{
+  "ttft_ms": {
+    "a": 22.466729755970245,
+    "b_per_new_tok": 0.1117560382379247,
+    "c_per_new_x_kctx": 0.0035786894265370127,
+    "g_per_kctx": 1.1907055448915407
+  },
+  "tpot_ms": {
+    "d": 28.15658373441223,
+    "e_per_kctx": 0.23005203643283975
+  },
+  "fit": {
+    "n_points": 34,
+    "dropped_outliers_new_ctx": [
+      [
+        64,
+        1152
+      ]
+    ],
+    "ttft_max_rel_err": 0.17955564262754597,
+    "ttft_mean_rel_err": 0.050386501348382066,
+    "tpot_max_rel_err": 0.006956587572467093
+  },
+  "source": {
+    "dataset": "workloads/slo/iso_probe.jsonl",
+    "csv": "outputs/slo/iso_probe.csv"
+  }
+}

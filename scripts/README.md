@@ -10,6 +10,8 @@ live with their module — only setup and build helpers are here.
 | --- | --- |
 | `docker-vllm.sh`  | Launch the vLLM Docker container (profiler + bench + workloads.generators). Mounts repo root as `/workspace`, uses official `vllm/vllm-openai:v0.19.0` image, and pre-installs `datasets` + `matplotlib` on first start. |
 | `docker-sim.sh`   | Launch the simulator Docker container (ASTRA-Sim + sim Python deps). |
+| `docker-sim.ps1`  | Windows (PowerShell) counterpart of `docker-sim.sh`; see "Windows" below. |
+| `Dockerfile.sim`  | Simulator image used by `docker-sim.ps1` (base image + sim pip deps baked in). |
 | `install-vllm.sh` | Bare-metal vLLM install via `uv venv` for environments without Docker. Brings in vLLM 0.19.0 plus `datasets` and `matplotlib`. |
 | `compile.sh`      | Build ASTRA-Sim's analytical backend and install the Chakra trace converter. Rerun it after any change under `astra-sim/`, including `llm_converter.py`, which is installed into site-packages rather than imported from the tree. |
 
@@ -22,6 +24,24 @@ Inside Docker (recommended):
 ./scripts/docker-sim.sh    # for simulation
 ./scripts/compile.sh       # one-time ASTRA-Sim + Chakra build (inside docker-sim)
 ```
+
+Windows (Docker Desktop, PowerShell) — simulator only:
+
+```powershell
+.\scripts\docker-sim.ps1 compile   # builds image + container, then Chakra + ASTRA-Sim (one-time)
+.\scripts\docker-sim.ps1 run       # serving/run.sh (example simulation)
+.\scripts\docker-sim.ps1           # interactive bash inside the container
+.\scripts\docker-sim.ps1 exec python -m serving --help
+.\scripts\docker-sim.ps1 rm        # drop the container; the compiled ASTRA-Sim volume is kept
+```
+
+If script execution is blocked, run it as
+`powershell -ExecutionPolicy Bypass -File .\scripts\docker-sim.ps1 <action>`.
+Differences from `docker-sim.sh`: the image is built from `Dockerfile.sim`
+(pip deps baked in), the container persists (`servingsim_docker`), the
+ASTRA-Sim build dir sits on the named volume `llmservingsim-astra-build`
+(symlinks + speed on NTFS mounts), and CRLF line endings from
+`core.autocrlf=true` are stripped from `*.sh` before `compile`/`run`.
 
 Bare metal (vLLM side only):
 

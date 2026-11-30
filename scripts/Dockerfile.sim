@@ -1,0 +1,19 @@
+# Simulator image (ASTRA-Sim build toolchain + Python deps of serving/ and bench/).
+#
+# Same base image and packages as scripts/docker-sim.sh, but the pip install is
+# baked in so container restarts are instant. Used by scripts/docker-sim.ps1
+# (Windows); works on Linux too:
+#   docker build -t llmservingsim-sim -f scripts/Dockerfile.sim scripts
+FROM astrasim/tutorial-micro2024
+
+#   pyyaml        profiler meta.yaml and the architecture catalogs
+#   pyinstrument  serving/__main__.py
+#   rich          serving/ and bench/ loggers
+#   pandas        scheduler, trace_generator, pim_model
+#   numpy         scheduler
+#   matplotlib    bench/core/plots.py, reached by `python -m bench validate`
+RUN pip3 install --no-cache-dir pyyaml pyinstrument rich \
+        pandas==1.5.3 numpy==1.23.5 matplotlib==3.5.3
+
+WORKDIR /app/LLMServingSim
+CMD ["sleep", "infinity"]

@@ -843,13 +843,11 @@ class Router:
         tool_duration_ns = int(sub_reqs[completed_idx].get("tool_duration_ns", 0))
         release_time_ns = completion_time_ns + tool_duration_ns
 
-        next_tier = int(next_sub.get("slo_tier", session_tier))
-        next_tpot_slo = float(next_sub.get("tpot_slo_ms", session_tpot_slo))
-        
         if next_idx < len(sub_reqs):
             next_sub = sub_reqs[next_idx]
             next_id = base_id + next_idx
             next_tier = int(next_sub.get("slo_tier", session_tier))
+            next_tpot_slo = float(next_sub.get("tpot_slo_ms", session_tpot_slo))
             self._request_slo_tier[next_id] = next_tier
 
             req_data = {

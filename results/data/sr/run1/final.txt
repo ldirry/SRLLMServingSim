@@ -1,0 +1,17 @@
+Held-out evaluation (seeds never seen by the search)
+
+policy       SLO%       dLM pp   mix-L1-s3 mix-L1.5-s3   mix-L2-s3   mix-L1-s4 mix-L1.5-s4   mix-L2-s4  chatT1% agentT2%  TTFTms  TPOTms  gput/s
+LMETRIC      75.9   +0.0±0.0         81.0        76.4        69.4        80.4        77.1        71.4     13.3     96.9     217    61.5   3.138
+mixsym       76.2   +0.2±12.1        96.3        72.4        58.8        95.7        74.0        59.9     49.1     84.8     276    69.8   2.731
+avoid        77.1   +1.2±10.2        92.2        77.3        60.2        93.9        79.3        59.9     32.1     91.9     233    63.6   2.951
+sr#5         77.4   +1.5±9.2         90.5        77.5        61.3        93.9        79.7        61.7     30.8     92.8     231    63.4   3.025
+sr#8         76.4   +0.4±8.6         84.4        77.5        61.6        93.9        79.8        61.1     28.1     92.4     234    63.2   2.930
+sr#20        77.1   +1.2±9.6         90.7        76.6        60.3        93.9        80.1        61.1     31.3     92.2     240    63.4   2.968
+
+Expressions:
+  LMETRIC: P*BS (builtin)
+  mixsym: mul(P, add(BS, mul(4, add(N_stricter, N_looser))))
+  avoid: mul(P, add(BS, mul(4, N_looser)))
+  sr#5: mul(P, add(BS, mul(8, N_looser)))
+  sr#8: mul(mul(P, BS), add(1, N_looser))
+  sr#20: mul(P, add(BS, mul(add(BS, mul(4, N_looser)), N_looser)))

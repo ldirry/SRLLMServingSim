@@ -1,0 +1,5 @@
+# Shell scripts run inside Linux containers; a CRLF checkout (Windows,
+# core.autocrlf=true) breaks them with "$'\r': command not found".
+*.sh   text eol=lf
+# PowerShell launchers stay native on Windows.
+*.ps1  text eol=crlf

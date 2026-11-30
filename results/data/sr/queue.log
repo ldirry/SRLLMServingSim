@@ -1,0 +1,7 @@
+22:56:17 QUEUE start run4_mix3_seeded
+00:05:36 QUEUE done run4_mix3_seeded rc=0
+00:05:36 QUEUE start run5_mix3_tierfree
+00:59:57 QUEUE done run5_mix3_tierfree rc=0
+00:59:57 QUEUE start run6_mix3_unseeded
+02:05:22 QUEUE done run6_mix3_unseeded rc=0
+02:05:22 QUEUE all done
