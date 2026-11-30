@@ -1,0 +1,104 @@
+[16:02:54] run dir /home/ldirry/sr_real/runs/20261130-160254-10615 on kcs-cc-202; policies: load lmetric srtier; loads: 1 1.25; seeds: 3
+index, name, memory.total [MiB]
+0, NVIDIA A40, 46068 MiB
+1, NVIDIA A40, 46068 MiB
+2, NVIDIA A40, 46068 MiB
+3, NVIDIA A40, 46068 MiB
+[16:02:55] calibration: isolated-latency probe on the real GPUs (LMETRIC)
+[16:02:55] == lmetric on iso_probe.jsonl
+[16:07:26]    4 engines up (271s)
+[16:07:28]    router-lmetric up
+wrote /home/ldirry/sr_real/runs/20261130-160254-10615/iso_probe.csv: 35 requests, 0 failed/unfinished, wall 140s
+{
+  "ttft_ms": {
+    "a": 35.31090074237151,
+    "b_per_new_tok": 0.13980215177585983,
+    "c_per_new_x_kctx": 0.0028893037242329624,
+    "g_per_kctx": 5.771177616960228
+  },
+  "tpot_ms": {
+    "d": 29.466231277100743,
+    "e_per_kctx": 0.22547249725830643
+  },
+  "fit": {
+    "n_points": 18,
+    "dropped_outliers_new_ctx": [
+      [
+        32,
+        32
+      ],
+      [
+        1024,
+wrote /home/ldirry/sr_real/runs/20261130-160254-10615/workloads_realslo/mix-L1-s3.jsonl: 0 code + 247 chat reqs + 45 agent sessions (680 calls), load x1.0, seed 3, shared agent prefix 35 tok
+  chat  TTFT SLO p10/p50/p90 264/424/734 ms, TPOT SLO p50 51.9 ms, tokens 368726
+  agent TTFT SLO p10/p50/p90 500/724/1603 ms, TPOT SLO p50 122.3 ms
+wrote /home/ldirry/sr_real/runs/20261130-160254-10615/workloads_realslo/mix-L1.25-s3.jsonl: 0 code + 307 chat reqs + 56 agent sessions (842 calls), load x1.25, seed 3, shared agent prefix 35 tok
+  chat  TTFT SLO p10/p50/p90 266/427/750 ms, TPOT SLO p50 51.9 ms, tokens 463399
+  agent TTFT SLO p10/p50/p90 500/736/1645 ms, TPOT SLO p50 122.4 ms
+[16:10:31] == load on mix-L1-s3.jsonl
+[16:11:36]    4 engines up (65s)
+[16:11:38]    router-load up
+wrote /home/ldirry/sr_real/runs/20261130-160254-10615/mix-L1-s3/load.csv: 927 requests, 0 failed/unfinished, wall 320s
+[16:17:28] == lmetric on mix-L1-s3.jsonl
+[16:18:28]    4 engines up (60s)
+[16:18:30]    router-lmetric up
+wrote /home/ldirry/sr_real/runs/20261130-160254-10615/mix-L1-s3/lmetric.csv: 927 requests, 0 failed/unfinished, wall 316s
+[16:24:20] == srtier on mix-L1-s3.jsonl
+[16:25:20]    4 engines up (60s)
+[16:25:22]    router-srtier up
+wrote /home/ldirry/sr_real/runs/20261130-160254-10615/mix-L1-s3/srtier.csv: 927 requests, 0 failed/unfinished, wall 323s
+[16:31:15] == load on mix-L1.25-s3.jsonl
+[16:32:20]    4 engines up (65s)
+[16:32:22]    router-load up
+wrote /home/ldirry/sr_real/runs/20261130-160254-10615/mix-L1.25-s3/load.csv: 1149 requests, 0 failed/unfinished, wall 355s
+[16:38:49] == lmetric on mix-L1.25-s3.jsonl
+[16:39:50]    4 engines up (61s)
+[16:39:52]    router-lmetric up
+wrote /home/ldirry/sr_real/runs/20261130-160254-10615/mix-L1.25-s3/lmetric.csv: 1149 requests, 0 failed/unfinished, wall 346s
+[16:46:08] == srtier on mix-L1.25-s3.jsonl
+[16:47:09]    4 engines up (61s)
+[16:47:11]    router-srtier up
+wrote /home/ldirry/sr_real/runs/20261130-160254-10615/mix-L1.25-s3/srtier.csv: 1149 requests, 0 failed/unfinished, wall 356s
+# Real-deployment routing comparison
+
+Run dir: `/home/ldirry/sr_real/runs/20261130-160254-10615`
+Policies: load, lmetric, srtier
+SLO met iff TTFT <= ttft_slo and TPOT <= tpot_slo; goodput = SLO-met requests / makespan.
+
+## SLOs from the simulator's isolated-latency model
+
+| workload | policy | SLO % | Δ vs lmetric (pp) | T1 chat % | T2 agent % | TTFT mean / p50 / p99 ms | TPOT mean / p50 / p99 ms | goodput req/s | throughput req/s | failed |
+|---|---|---|---|---|---|---|---|---|---|---|
+| mix-L1-s3 | load | 67.7 | -1.9 | 26.3 | 82.8 | 338 / 214 / 1649 | 55.7 / 55.6 / 88.5 | 1.965 | 2.900 | 0 |
+| mix-L1-s3 | lmetric | 69.7 | — | 30.8 | 83.8 | 329 / 204 / 1673 | 53.6 / 54.6 / 81.7 | 2.044 | 2.933 | 0 |
+| mix-L1-s3 | srtier | 86.7 | +17.0 | 91.9 | 84.9 | 333 / 191 / 1924 | 54.3 / 47.2 / 104.1 | 2.491 | 2.872 | 0 |
+| mix-L1.25-s3 | load | 63.5 | +0.4 | 17.3 | 80.4 | 394 / 227 / 2050 | 66.9 / 68.0 / 107.6 | 2.059 | 3.242 | 0 |
+| mix-L1.25-s3 | lmetric | 63.1 | — | 20.2 | 78.7 | 420 / 224 / 2239 | 63.9 / 63.6 / 99.6 | 2.095 | 3.320 | 0 |
+| mix-L1.25-s3 | srtier | 82.9 | +19.8 | 93.2 | 79.2 | 397 / 211 / 2098 | 62.1 / 55.5 / 118.2 | 2.682 | 3.233 | 0 |
+
+Mean over workloads:
+
+| policy | SLO % | Δ vs lmetric (pp) | TTFT mean ms | TPOT mean ms | goodput req/s |
+|---|---|---|---|---|---|
+| load | 65.6 | -0.8 | 366 | 61.3 | 2.012 |
+| lmetric | 66.4 | — | 375 | 58.7 | 2.069 |
+| srtier | 84.8 | +18.4 | 365 | 58.2 | 2.586 |
+
+## SLOs from the isolated-latency model fitted on the real GPUs
+
+| workload | policy | SLO % | Δ vs lmetric (pp) | T1 chat % | T2 agent % | TTFT mean / p50 / p99 ms | TPOT mean / p50 / p99 ms | goodput req/s | throughput req/s | failed |
+|---|---|---|---|---|---|---|---|---|---|---|
+| mix-L1-s3 | load | 72.8 | -0.4 | 33.2 | 87.2 | 338 / 214 / 1649 | 55.7 / 55.6 / 88.5 | 2.112 | 2.900 | 0 |
+| mix-L1-s3 | lmetric | 73.2 | — | 34.4 | 87.4 | 329 / 204 / 1673 | 53.6 / 54.6 / 81.7 | 2.149 | 2.933 | 0 |
+| mix-L1-s3 | srtier | 89.2 | +16.0 | 94.3 | 87.4 | 333 / 191 / 1924 | 54.3 / 47.2 / 104.1 | 2.562 | 2.872 | 0 |
+| mix-L1.25-s3 | load | 66.1 | -0.2 | 18.6 | 83.5 | 394 / 227 / 2050 | 66.9 / 68.0 / 107.6 | 2.144 | 3.242 | 0 |
+| mix-L1.25-s3 | lmetric | 66.3 | — | 22.5 | 82.3 | 420 / 224 / 2239 | 63.9 / 63.6 / 99.6 | 2.202 | 3.320 | 0 |
+| mix-L1.25-s3 | srtier | 86.8 | +20.5 | 94.8 | 83.8 | 397 / 211 / 2098 | 62.1 / 55.5 / 118.2 | 2.806 | 3.233 | 0 |
+
+Mean over workloads:
+
+| policy | SLO % | Δ vs lmetric (pp) | TTFT mean ms | TPOT mean ms | goodput req/s |
+|---|---|---|---|---|---|
+| load | 69.5 | -0.3 | 366 | 61.3 | 2.128 |
+| lmetric | 69.8 | — | 375 | 58.7 | 2.175 |
+| srtier | 88.0 | +18.2 | 365 | 58.2 | 2.684 |

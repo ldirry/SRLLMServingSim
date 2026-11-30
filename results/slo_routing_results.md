@@ -292,6 +292,39 @@ Held-out SLO% by load, mean of seeds 3 and 4, [code T0 / chat T1 / agent T2 %]:
   same instances (code T0 drops from ~90% to 68-78% at x1). A request-level feature
   (own tier or own TTFT SLO) would let SR separate the two. That needs a decision on features.
 
+## Real deployment, 2 tiers (SLURM job 10615, 4x A40, results/data/real/)
+
+- Setup: yaullm (vLLM fork), one Llama-3.1-8B engine per A40, and blitz-router 99dab24
+  with `deploy/real/blitz-router-sr-tier.patch`.
+- Workload: setting v2 (ShareGPT chat = tier 1, SWE-bench agents = tier 2), held-out
+  seed 3, loads x1 and x1.25. Each policy runs on a freshly started cluster.
+- srtier = run 2 sr#20 `P*(BS + 8*N_looser + N_stricter)`, transferred unchanged from the
+  simulator.
+- 0 failed requests in all 6 runs.
+
+SLO% [chat T1 / agent T2 %]. Simulator SLOs; in brackets, the SLOs re-fitted on the real GPUs:
+
+| Policy | x1 | x1.25 | mean | Δ LMETRIC | goodput (SLO-met/s, mean) |
+|---|---|---|---|---|---|
+| LOAD `4*waiting + bs` | 67.7 [26/83] | 63.5 [17/80] | 65.6 (69.5) | -0.8 | 2.01 |
+| LMETRIC `P*BS` | 69.7 [31/84] | 63.1 [20/79] | 66.4 (69.8) | — | 2.07 |
+| **srtier** | **86.7** [92/85] | **82.9** [93/79] | **84.8 (88.0)** | **+18.4 (+18.2)** | **2.59 (+25%)** |
+
+- The real-GPU latency fit is close to the simulator's model. Base TPOT is 29.5 ms, so the
+  chat TPOT SLO stays at about 52 ms. The gain therefore does not depend on which SLO
+  calibration is used.
+- Mechanism, the same as in simulation: chat goes from 20-31% to 92-93%. srtier keeps chat
+  off instances that are decoding long-context agent turns. Agents are unchanged (79-85%
+  for every policy). TPOT p99 rises (82 -> 104 ms at x1); this is the agents' TPOT, and it
+  stays inside their loose SLO.
+- Absolute attainment is lower than in the simulator (LMETRIC 70% vs 89% at x1). One
+  likely cause: agent turns re-prefill their predecessor's output, because the real model's
+  output differs from the recorded output ids.
+- Missing for the paper:
+  - the `P + BS` control on real GPUs (the strongest tier-unaware rule in simulation);
+  - a second seed;
+  - x0.5/x0.75, to get a DistServe-style goodput point (no policy reaches 90% at x1).
+
 ## Next
 
 0. Tier-unaware SR baseline: the same search with only {P, BS}. Then compare it with SR
