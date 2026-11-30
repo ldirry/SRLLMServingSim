@@ -35,7 +35,9 @@ tier than the incoming request.
 ```bash
 # login node (internet, python3 3.9-3.12, git, curl); takes a while (vLLM wheel, Rust build, 16 GB model)
 cd ~/SRLLMServingSim && git fetch origin && git checkout claude && git pull
-export HF_TOKEN=...            # read access to meta-llama/Llama-3.1-8B
+export HF_TOKEN=...            # read access to meta-llama/Llama-3.1-8B (gated)
+# or, without Meta's approval, an ungated mirror of the same weights:
+#   export MODEL_ID=unsloth/Meta-Llama-3.1-8B   (keep it exported for sbatch too)
 bash deploy/real/run_real_eval.sh setup
 
 # GPU job (default: loads x1 and x1.25, held-out seed 3)

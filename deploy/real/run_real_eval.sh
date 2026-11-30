@@ -35,7 +35,7 @@ set -euo pipefail
 REPO=${REPO:-$HOME/SRLLMServingSim}           # this repository, branch `claude`
 WORK=${WORK:-$HOME/sr_real}                   # clones, venv, binaries, model, workloads, runs
 MODEL_ID=${MODEL_ID:-meta-llama/Llama-3.1-8B}
-MODEL_DIR=${MODEL_DIR:-$WORK/models/Llama-3.1-8B}
+MODEL_DIR=${MODEL_DIR:-$WORK/models/${MODEL_ID##*/}}   # one folder per model id
 SERVED_NAME=${SERVED_NAME:-llama-3.1-8b}
 POLICIES=${POLICIES:-"load lmetric srtier"}
 LOADS=${LOADS:-"1 1.25"}
@@ -109,13 +109,13 @@ setup() {
   done
 
   log "4/5 model $MODEL_ID -> $MODEL_DIR"
-  if [ ! -f "$MODEL_DIR/config.json" ]; then
-    "$PY" - "$MODEL_ID" "$MODEL_DIR" <<'EOF'
+  # Always call snapshot_download: it resumes and skips complete files, so an
+  # interrupted or refused (gated) download is completed on the next run.
+  "$PY" - "$MODEL_ID" "$MODEL_DIR" <<'EOF'
 import sys
 from huggingface_hub import snapshot_download
 snapshot_download(sys.argv[1], local_dir=sys.argv[2], ignore_patterns=["original/*"])
 EOF
-  fi
 
   log "5/5 workloads (same generator and SLOs as the simulator study)"
   for f in sharegpt-llama-3.1-8b-300-sps10.jsonl swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
