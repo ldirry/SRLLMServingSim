@@ -94,9 +94,7 @@ setup() {
   "$PY" -c "import aiohttp, numpy, transformers, huggingface_hub"     || die "venv is missing aiohttp/numpy/transformers/huggingface_hub"
 
   log "3/5 router binaries (Rust 1.88; OpenSSL is built from source)"
-  for t in cc make perl; do
-    command -v "$t" >/dev/null 2>&1 || die "'$t' not found on this node (needed to build OpenSSL for the router)"
-  done
+  ensure_build_tools
   if ! command -v cargo >/dev/null 2>&1; then
     [ -x "$HOME/.cargo/bin/cargo" ] || \
       curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.88.0
@@ -128,6 +126,28 @@ EOF
   done; done
   "$PY" "$REPO/scripts/isolated_latency.py" make-trace --output "$WL/iso_probe.jsonl"
   log "setup done. Submit with:  sbatch $REPO/deploy/real/run_real_eval.sh"
+}
+
+# The router's vendored OpenSSL build needs cc, make and perl. Login nodes
+# without root may lack make/perl: fetch them from conda-forge into $WORK/tools
+# with micromamba (a single static binary; no root, no system changes).
+ensure_build_tools() {
+  command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 \
+    || die "no C compiler (cc/gcc) on this node; needed to build the router"
+  local missing=()
+  for t in make perl; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done
+  [ ${#missing[@]} -eq 0 ] && return 0
+  local tools=$WORK/tools mm=$WORK/tools/micromamba
+  if [ ! -x "$tools/env/bin/make" ] || [ ! -x "$tools/env/bin/perl" ]; then
+    log "   installing make + perl from conda-forge into $tools/env (missing: ${missing[*]})"
+    mkdir -p "$tools"
+    [ -x "$mm" ] || curl -fsSL -o "$mm" \
+      https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-linux-64
+    chmod +x "$mm"
+    MAMBA_ROOT_PREFIX=$tools/mamba "$mm" create -y -q -p "$tools/env" -c conda-forge make perl
+  fi
+  export PATH=$tools/env/bin:$PATH
+  for t in make perl; do command -v "$t" >/dev/null 2>&1 || die "'$t' still not available"; done
 }
 
 make_workload() {  # load seed iso_model outdir
