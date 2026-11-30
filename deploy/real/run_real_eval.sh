@@ -28,7 +28,8 @@
 #        bash deploy/real/run_real_eval.sh report $HOME/sr_real/runs/<run>
 #
 # All settings below can be overridden from the environment, e.g.
-#   LOADS="0.75 1 1.25" SEEDS="3 4" sbatch deploy/real/run_real_eval.sh
+#   LOADS="1 1.25" SEEDS="3" sbatch deploy/real/run_real_eval.sh   (quick: ~1 h)
+# Default grid: 4 loads x 2 seeds x 3 policies = 24 runs, ~7 min each, ~3 h plus calibration.
 set -euo pipefail
 
 # ------------------------------------------------------------------ config
@@ -38,8 +39,8 @@ MODEL_ID=${MODEL_ID:-meta-llama/Llama-3.1-8B}
 MODEL_DIR=${MODEL_DIR:-$WORK/models/${MODEL_ID##*/}}   # one folder per model id
 SERVED_NAME=${SERVED_NAME:-llama-3.1-8b}
 POLICIES=${POLICIES:-"load lmetric srtier"}
-LOADS=${LOADS:-"1 1.25"}
-SEEDS=${SEEDS:-"3"}                           # seed 3 = held out in the simulator study
+LOADS=${LOADS:-"0.5 0.75 1 1.25"}            # DistServe goodput needs loads below the 90% knee
+SEEDS=${SEEDS:-"3 4"}                         # seeds 3, 4 = held out in the simulator study
 CALIBRATE=${CALIBRATE:-1}                     # 1: fit isolated latency on these GPUs first
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-65536}
 BLITZ_BRANCH=${BLITZ_BRANCH:-osdi26-ae-workflow}
@@ -240,13 +241,19 @@ run_one() {  # policy dataset out_csv logdir
 
 experiment() {
   [ -x "$BIN/router-srtier" ] || die "run 'bash $0 setup' on the login node first"
-  trap stop_all EXIT
+  for s in $SEEDS; do for L in $LOADS; do   # check before spending GPU time
+    [ -s "$WL/mix-L$L-s$s.jsonl" ] \
+      || die "missing $WL/mix-L$L-s$s.jsonl: run 'bash $0 setup' with the same LOADS/SEEDS first"
+  done; done
   local run=$WORK/runs/$(date +%Y%m%d-%H%M%S)-${SLURM_JOB_ID:-local}
   mkdir -p "$run"
+  # The report is written on any exit, also when a run fails part-way:
+  # it then covers the CSVs that exist by then.
+  trap 'stop_all; report "'"$run"'" || true' EXIT
+  trap 'exit 143' TERM
   log "run dir $run on $(hostname); policies: $POLICIES; loads: $LOADS; seeds: $SEEDS"
   nvidia-smi --query-gpu=index,name,memory.total --format=csv | tee "$run/gpus.txt"
 
-  local slo_args=()
   if [ "$CALIBRATE" = 1 ]; then
     log "calibration: isolated-latency probe on the real GPUs (LMETRIC)"
     run_one lmetric "$WL/iso_probe.jsonl" "$run/iso_probe.csv" "$run/logs/iso_probe"
@@ -258,7 +265,6 @@ experiment() {
       for s in $SEEDS; do for L in $LOADS; do
         make_workload "$L" "$s" "$run/iso_real.json" "$run/workloads_realslo"
       done; done
-      slo_args=(--slo-dir "$run/workloads_realslo")
     fi
   fi
 
@@ -269,8 +275,7 @@ experiment() {
       run_one "$pol" "$WL/$wl.jsonl" "$run/$wl/$pol.csv" "$run/logs/$wl/$pol"
     done
   done; done
-
-  report "$run" "${slo_args[@]}"
+  log "all runs done"
 }
 
 report() {  # run_dir [--slo-dir dir]

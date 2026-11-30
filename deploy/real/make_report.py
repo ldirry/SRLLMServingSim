@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import re
 import statistics as st
 import sys
 from pathlib import Path
@@ -79,7 +80,55 @@ def score_table(ev, load_slos, run_dir: Path, wl_dir: Path, workloads, policies,
         out.append(f"| {pol} | {st.mean(r['slo_pct'] for r in rs):.1f} | {d} | "
                    f"{st.mean(r['mean_ttft'] for r in rs):.0f} | {st.mean(r['mean_tpot'] for r in rs):.1f} | "
                    f"{st.mean(r['goodput_rps'] for r in rs):.3f} |")
+    out += [""] + load_table(results, workloads, policies)
     return out + [""]
+
+
+def parse_wl(name):
+    """mix-L1.25-s3 -> (1.25, 3); None for other names."""
+    m = re.fullmatch(r"mix3?-L([0-9.]+)-s(\d+)", name)
+    return (float(m.group(1)), int(m.group(2))) if m else None
+
+
+def max_load_at(points, thr):
+    """DistServe-style goodput: highest load with attainment >= thr, linearly
+    interpolated between the last load that meets thr and the first that misses it."""
+    pts = sorted(points)
+    if not pts:
+        return "—"
+    if pts[0][1] < thr:
+        return f"< x{pts[0][0]:g}"
+    for (l0, a0), (l1, a1) in zip(pts, pts[1:]):
+        if a1 < thr:
+            return f"x{l0 + (a0 - thr) / (a0 - a1) * (l1 - l0):.2f}"
+    return f">= x{pts[-1][0]:g}"
+
+
+def load_table(results, workloads, policies):
+    """SLO% per load (mean over seeds) and max load at >= 90% / 95% attainment."""
+    parsed = {wl: parse_wl(wl) for wl in workloads}
+    loads = sorted({p[0] for p in parsed.values() if p})
+    if len(loads) < 2:
+        return []
+    seeds = sorted({p[1] for p in parsed.values() if p})
+    out = [f"By load (mean over seeds {', '.join(map(str, seeds))}); "
+           "max load = DistServe-style goodput, linear interpolation between tested loads:", ""]
+    hdr = ["policy"] + [f"x{l:g}" for l in loads] + ["mean", "max load @90%", "max load @95%"]
+    out += ["| " + " | ".join(hdr) + " |", "|" + "---|" * len(hdr)]
+    for pol in policies:
+        pts = []
+        for l in loads:
+            v = [results[(wl, pol)]["slo_pct"] for wl, p in parsed.items()
+                 if p and p[0] == l and (wl, pol) in results]
+            if v:
+                pts.append((l, st.mean(v)))
+        if not pts:
+            continue
+        cells = {l: f"{a:.1f}" for l, a in pts}
+        out.append("| " + " | ".join([pol] + [cells.get(l, "") for l in loads]
+                                     + [f"{st.mean(a for _, a in pts):.1f}",
+                                        max_load_at(pts, 90.0), max_load_at(pts, 95.0)]) + " |")
+    return out
 
 
 def main():
