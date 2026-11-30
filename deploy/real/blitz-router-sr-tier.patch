@@ -11,10 +11,21 @@ index b1f7c5d..59d0f46 100644
      "preble_update_after",
      // Helpers
 diff --git a/router/Cargo.toml b/router/Cargo.toml
-index 47acda0..809ec62 100644
+index 47acda0..ef9b679 100644
 --- a/router/Cargo.toml
 +++ b/router/Cargo.toml
-@@ -127,6 +127,9 @@ dynamo-po-q = []
+@@ -26,6 +26,10 @@ nohash-hasher = "0.2.0"
+ opentelemetry = { version = "0.20.0", features = ["rt-tokio"] }
+ opentelemetry-otlp = "0.13.0"
+ reqwest = { version = "0.11.20", features = ["stream", "json"] }
++# Build OpenSSL from source (cluster login nodes without libssl-dev/pkg-config).
++# Feature unification makes every native-tls user (reqwest, hf-hub, tokenizers)
++# link this vendored copy.
++openssl = { version = "0.10", features = ["vendored"] }
+ serde = "1.0.188"
+ serde_json = "1.0.107"
+ thiserror = "1.0.48"
+@@ -127,6 +131,9 @@ dynamo-po-q = []
  # lmetric/ — our system
  lmetric-q = []
  

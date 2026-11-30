@@ -73,14 +73,13 @@ setup() {
     git clone --branch "$BLITZ_BRANCH" https://github.com/blitz-serving/blitz-router.git "$SRC/blitz-router"
   fi
   (
+    # Managed clone: always reset to the pinned commit and re-apply the current
+    # patch, so a re-run picks up patch updates.
     cd "$SRC/blitz-router"
-    if git apply --reverse --check "$PATCH" 2>/dev/null; then
-      log "   patch already applied"
-    else
-      git checkout -q "$BLITZ_COMMIT"
-      git submodule update --init --recursive
-      git apply "$PATCH"
-    fi
+    git checkout -q -f "$BLITZ_COMMIT"
+    git clean -fdq -- router policy-dsl
+    git submodule update --init --recursive
+    git apply "$PATCH"
   )
 
   log "2/5 yaullm ($YAULLM_BRANCH) + python venv $VENV"
@@ -94,7 +93,10 @@ setup() {
   # vLLM already depends on these; never upgrade them behind its back.
   "$PY" -c "import aiohttp, numpy, transformers, huggingface_hub"     || die "venv is missing aiohttp/numpy/transformers/huggingface_hub"
 
-  log "3/5 router binaries (Rust 1.88)"
+  log "3/5 router binaries (Rust 1.88; OpenSSL is built from source)"
+  for t in cc make perl; do
+    command -v "$t" >/dev/null 2>&1 || die "'$t' not found on this node (needed to build OpenSSL for the router)"
+  done
   if ! command -v cargo >/dev/null 2>&1; then
     [ -x "$HOME/.cargo/bin/cargo" ] || \
       curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.88.0
