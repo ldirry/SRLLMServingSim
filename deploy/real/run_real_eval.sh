@@ -90,6 +90,10 @@ setup() {
     # Upstream AE recipe: precompiled vLLM wheel + editable yaullm (no CUDA build needed).
     YAULLM_DIR="$SRC/yaullm" VLLM_VENV="$VENV" bash "$SRC/blitz-router/ae/setup_vllm_env.sh"
   fi
+  # yaullm (a mid-2025 vLLM) only requires transformers >= 4.53.2, so pip
+  # picks transformers 5.x, which removed tokenizer APIs this vLLM calls
+  # (all_special_tokens_extended -> engine crash at start-up). Pin the 4.x line.
+  "$PY" -m pip install -q "transformers>=4.53.2,<4.56" "huggingface-hub[hf_xet]>=0.33,<1.0"
   # vLLM already depends on these; never upgrade them behind its back.
   "$PY" -c "import aiohttp, numpy, transformers, huggingface_hub"     || die "venv is missing aiohttp/numpy/transformers/huggingface_hub"
 
@@ -116,6 +120,12 @@ import sys
 from huggingface_hub import snapshot_download
 snapshot_download(sys.argv[1], local_dir=sys.argv[2], ignore_patterns=["original/*"])
 EOF
+  # Same tokenizer code path the engine runs at start-up (no GPU needed), so
+  # library mismatches show up here instead of in a queued GPU job.
+  log "   sanity check: vLLM tokenizer load"
+  "$PY" -c "import sys, transformers; from vllm.transformers_utils.tokenizer import get_tokenizer; \
+t = get_tokenizer(sys.argv[1]); print('   ok: transformers', transformers.__version__, type(t).__name__, len(t), 'tokens')" \
+    "$MODEL_DIR" || die "vLLM cannot load the tokenizer; see the error above"
 
   log "5/5 workloads (same generator and SLOs as the simulator study)"
   for f in sharegpt-llama-3.1-8b-300-sps10.jsonl swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
