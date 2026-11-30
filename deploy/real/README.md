@@ -40,11 +40,11 @@ export HF_TOKEN=...            # read access to meta-llama/Llama-3.1-8B (gated)
 #   export MODEL_ID=unsloth/Meta-Llama-3.1-8B   (keep it exported for sbatch too)
 bash deploy/real/run_real_eval.sh setup
 
-# GPU job (default: loads x1 and x1.25, held-out seed 3)
+# GPU job (default: loads x0.5 x0.75 x1 x1.25, held-out seeds 3 and 4; ~3.5 h)
 sbatch deploy/real/run_real_eval.sh
 # other loads, seeds or policies (must match a setup run with the same LOADS/SEEDS):
-LOADS="0.75 1 1.25" SEEDS="3 4" bash deploy/real/run_real_eval.sh setup
-LOADS="0.75 1 1.25" SEEDS="3 4" sbatch deploy/real/run_real_eval.sh
+LOADS="1 1.25" SEEDS="3" bash deploy/real/run_real_eval.sh setup
+LOADS="1 1.25" SEEDS="3" sbatch deploy/real/run_real_eval.sh
 
 # report only
 bash deploy/real/run_real_eval.sh report ~/sr_real/runs/<run>
@@ -60,9 +60,14 @@ on the real GPUs (`scripts/isolated_latency.py`). It then adds a second report
 table scored against SLOs derived from that fit, so the comparison does not
 depend on how well the simulator's latency model matches the hardware.
 
-Rough time: per policy and workload, about 2–4 min for engine start-up plus
-3–5 min of replay. The default (calibration plus 2 workloads × 3 policies) needs
-about 1 h of job time.
+Rough time (job 10615): per policy and workload, about 1 min for engine start-up
+(4.5 min the first time) plus 5–6 min of replay, about 7 min in total. The default
+grid (calibration plus 8 workloads × 3 policies) needs about 3.5 h of job time.
+
+The report has one row per workload and policy, a mean over workloads, and a
+by-load table with the DistServe-style goodput: the highest load with ≥ 90%
+(and ≥ 95%) attainment, linearly interpolated between tested loads. If a run
+fails part-way, the report still covers the runs that finished.
 
 ## Known differences from the simulator
 
