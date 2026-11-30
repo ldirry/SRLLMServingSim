@@ -1,0 +1,382 @@
+diff --git a/policy-dsl/src/check.rs b/policy-dsl/src/check.rs
+index b1f7c5d..59d0f46 100644
+--- a/policy-dsl/src/check.rs
++++ b/policy-dsl/src/check.rs
+@@ -40,6 +40,7 @@ const ALLOWED_FNS: &[&str] = &[
+     "match_blocks",
+     "hit_pct",
+     "decode_blocks",
++    "sr_tier_score",
+     "preble_cost",
+     "preble_update_after",
+     // Helpers
+diff --git a/router/Cargo.toml b/router/Cargo.toml
+index 47acda0..809ec62 100644
+--- a/router/Cargo.toml
++++ b/router/Cargo.toml
+@@ -127,6 +127,9 @@ dynamo-po-q = []
+ # lmetric/ — our system
+ lmetric-q = []
+ 
++# srtier — SLO-tier-aware symbolic-regression policy (SRLLMServingSim)
++sr-tier-q = []
++
+ # preble/ — Preble baseline
+ preble-q = []
+ 
+diff --git a/router/src/engine/colocation.rs b/router/src/engine/colocation.rs
+index 81876af..47ad439 100644
+--- a/router/src/engine/colocation.rs
++++ b/router/src/engine/colocation.rs
+@@ -62,6 +62,7 @@ mod task_assignment {
+         scheduler::kvcache::BlockHash,
+         scheduler::queue::{Entry, QueuePro},
+         ExtExcept, LMetricDec, Token,
++        scheduler::state::{tier_slot, MAX_SLO_TIERS},
+     };
+     use super::super::client::{EngineClient, EngineStepReceiver, RequestStepOutput};
+ 
+@@ -480,6 +481,7 @@ mod task_assignment {
+                             if let Some(entry) = entries.get_mut(&request_id) {
+                                 let input_length = entry.request.input_length as isize;
+                                 metric_delta.bs_dec += 1;
++                                metric_delta.tier_bs_dec[tier_slot(entry.request.slo_tier)] += 1;
+                                 metric_delta.all_tokens_inc -= input_length as isize;
+                             } else if let Some(entry) =
+                                 except_context
+@@ -487,6 +489,7 @@ mod task_assignment {
+                             {
+                                 let input_length = entry.request.input_length as isize;
+                                 metric_delta.bs_dec += 1;
++                                metric_delta.tier_bs_dec[tier_slot(entry.request.slo_tier)] += 1;
+                                 metric_delta.all_tokens_inc -= input_length as isize;
+                                 // NOTE:
+                                 temp_leaving_entries.0.push(request_id);
+@@ -537,6 +540,7 @@ mod task_assignment {
+                             if let Some(entry) = entries.get_mut(&request_id) {
+                                 let request = &entry.request;
+                                 metric_delta.bs_dec += 1;
++                                metric_delta.tier_bs_dec[tier_slot(request.slo_tier)] += 1;
+                                 // NOTE: `generated_token_cnt` has not been appended, so just make decrement
+                                 metric_delta.all_tokens_inc -= request.input_length
+                                     as isize
+@@ -548,6 +552,7 @@ mod task_assignment {
+                             {
+                                 let request = &entry.request;
+                                 metric_delta.bs_dec += 1;
++                                metric_delta.tier_bs_dec[tier_slot(request.slo_tier)] += 1;
+                                 // NOTE: `generated_token_cnt` has not been appended, so just make decrement
+                                 metric_delta.all_tokens_inc -= request.input_length
+                                     as isize
+@@ -795,6 +800,7 @@ mod task_assignment {
+             // Requests to be marked as terminated with backend abort ACK-ed
+             let mut bs_dec = 0;
+             let mut all_tokens_inc = 0;
++            let mut tier_bs_dec = [0usize; MAX_SLO_TIERS];
+             term_requests
+                 .into_iter()
+                 .map(|term_id| {
+@@ -804,18 +810,23 @@ mod task_assignment {
+                 .filter_map(|x| x)
+                 .for_each(|entry| {
+                     bs_dec += 1;
++                    tier_bs_dec[tier_slot(entry.request.slo_tier)] += 1;
+                     all_tokens_inc -=
+                         entry.request.input_length as isize + entry.generated_token_cnt as isize;
+                 });
+             except_context.filter_drop().into_iter().for_each(|(id, entry)| {
+                 request_phases.remove(&id);
+                 bs_dec += 1;
++                tier_bs_dec[tier_slot(entry.request.slo_tier)] += 1;
+                 all_tokens_inc -=
+                     entry.request.input_length as isize + entry.generated_token_cnt as isize;
+             });
+             if bs_dec != 0 {
+                 let mut sctx = schedule_context.lock().await;
+                 sctx.lmetric.bs = sctx.lmetric.bs.saturating_sub(bs_dec);
++                for (cnt, dec) in sctx.lmetric.tier_bs.iter_mut().zip(tier_bs_dec.iter()) {
++                    *cnt = cnt.saturating_sub(*dec);
++                }
+                 sctx.lmetric.all_tokens =
+                     sctx.lmetric.all_tokens.saturating_add_signed(all_tokens_inc);
+             }
+diff --git a/router/src/gateway/api_types.rs b/router/src/gateway/api_types.rs
+index 00131b1..3d4e75a 100644
+--- a/router/src/gateway/api_types.rs
++++ b/router/src/gateway/api_types.rs
+@@ -89,6 +89,9 @@ pub(crate) struct GenerateRequest {
+     /// instead of wrapping `inputs` as a single user message.
+     #[serde(skip)]
+     pub(crate) chat_messages: Option<Vec<ChatMessage>>,
++    /// SLO tier (smaller = stricter); see `ChatCompletionRequest::slo_tier`.
++    #[serde(default)]
++    pub(crate) slo_tier: Option<u32>,
+ }
+ 
+ #[derive(Debug, Serialize, ToSchema, Default)]
+@@ -131,6 +134,10 @@ pub(crate) struct ChatCompletionRequest {
+     pub seed: Option<u64>,
+     #[serde(default)]
+     pub repetition_penalty: Option<f32>,
++    /// SLO tier of the request (smaller integer = stricter SLO). Read by
++    /// tier-aware policies (`sr-tier-q`); ignored by all others.
++    #[serde(default)]
++    pub slo_tier: Option<u32>,
+ }
+ 
+ /// The `stop` field in OpenAI API can be a string or array of strings.
+diff --git a/router/src/gateway/server.rs b/router/src/gateway/server.rs
+index 8067439..56a6654 100644
+--- a/router/src/gateway/server.rs
++++ b/router/src/gateway/server.rs
+@@ -165,6 +165,7 @@ async fn chat_completions(
+             ..default_parameters()
+         },
+         chat_messages: Some(req.messages),
++        slo_tier: req.slo_tier,
+     };
+ 
+     if stream {
+diff --git a/router/src/gateway/validation.rs b/router/src/gateway/validation.rs
+index cf883f2..555ca4b 100644
+--- a/router/src/gateway/validation.rs
++++ b/router/src/gateway/validation.rs
+@@ -259,6 +259,7 @@ impl Validation {
+         // Validate inputs
+         // NOTE: received `inputs` should be rendered according to chat template
+         //       in file `tokenizer_config.json`
++        let slo_tier = request.slo_tier.unwrap_or(crate::scheduler::state::DEFAULT_SLO_TIER);
+         let (messages, inputs, input_length, max_new_tokens, input_tokens) =
+             self.validate_input(request.inputs, truncate, max_new_tokens, request.chat_messages).await?;
+ 
+@@ -285,6 +286,7 @@ impl Validation {
+             params,
+             top_n_tokens,
+             input_tokens,
++            slo_tier,
+         })
+     }
+ 
+@@ -396,6 +398,8 @@ pub(crate) struct ValidGenerateRequest {
+     pub params: GenerationParams,
+     pub top_n_tokens: u32,
+     pub input_tokens: Vec<u32>,
++    /// SLO tier (smaller = stricter); DEFAULT_SLO_TIER when the client sent none.
++    pub slo_tier: u32,
+ }
+ 
+ #[derive(Error, Debug)]
+diff --git a/router/src/scheduler/policies/dsl_runtime.rs b/router/src/scheduler/policies/dsl_runtime.rs
+index 34e0592..ed78aa2 100644
+--- a/router/src/scheduler/policies/dsl_runtime.rs
++++ b/router/src/scheduler/policies/dsl_runtime.rs
+@@ -33,6 +33,11 @@ pub(crate) struct Observation {
+     pub block_size: usize,
+     pub hit_blocks: usize,
+     pub epoch: u64,
++    /// In-flight requests at this replica with a stricter / equal / looser
++    /// SLO tier than the request being scheduled (sum == `bs`).
++    pub n_stricter: usize,
++    pub n_same: usize,
++    pub n_looser: usize,
+ }
+ 
+ /// Lock each sctx briefly, capture all fields needed by any policy.
+@@ -46,10 +51,15 @@ pub(crate) async fn capture_observations(
+     use futures::future::join_all;
+     let block_size = entry.block_hash_state.get_block_size();
+     let hashes = entry.block_hash_state.get_hashes();
++    let my_tier = crate::scheduler::state::tier_slot(entry.request.slo_tier);
+     let captures = all_sctx.iter().enumerate().map(|(idx, arc)| async move {
+         let sctx = arc.lock().await;
+         let hit_blocks = sctx.block_hash.get(hashes);
+         let epoch = sctx.block_hash.epoch();
++        let tiers = &sctx.lmetric.tier_bs;
++        let n_stricter: usize = tiers[..my_tier].iter().sum();
++        let n_same = tiers[my_tier];
++        let n_looser: usize = tiers[my_tier + 1..].iter().sum();
+         Observation {
+             idx,
+             bs: sctx.lmetric.bs,
+@@ -59,6 +69,9 @@ pub(crate) async fn capture_observations(
+             block_size,
+             hit_blocks,
+             epoch,
++            n_stricter,
++            n_same,
++            n_looser,
+         }
+     });
+     join_all(captures).await
+@@ -101,6 +114,33 @@ pub(crate) fn prefill_tokens(req: &ValidGenerateRequest, sctx: &Observation) ->
+     queued_tokens(sctx) + new_tokens(req, sctx)
+ }
+ 
++/// Coefficients of the `sr-tier-q` score; overridable at router start-up via
++/// SR_TIER_C_LOOSER / SR_TIER_C_STRICTER / SR_TIER_C_SAME (defaults 8 / 1 / 0).
++fn sr_tier_coeffs() -> (f64, f64, f64) {
++    use std::sync::OnceLock;
++    static C: OnceLock<(f64, f64, f64)> = OnceLock::new();
++    *C.get_or_init(|| {
++        let get = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
++        let c = (get("SR_TIER_C_LOOSER", 8.0), get("SR_TIER_C_STRICTER", 1.0), get("SR_TIER_C_SAME", 0.0));
++        tracing::info!(c_looser = c.0, c_stricter = c.1, c_same = c.2, "SR_TIER_COEFFS");
++        c
++    })
++}
++
++/// SLO-tier-aware score found by symbolic regression (SRLLMServingSim):
++///   P * (BS + c_l*N_looser + c_s*N_stricter + c_m*N_same)
++/// with P = prefill_tokens(req, sctx) and BS = sctx.bs + 1 (incl. `req`),
++/// i.e. the simulator's LMETRIC terms plus SLO-tier penalties.
++#[inline]
++pub(crate) fn sr_tier_score(req: &ValidGenerateRequest, sctx: &Observation) -> f64 {
++    let (cl, cs, cm) = sr_tier_coeffs();
++    prefill_tokens(req, sctx) as f64
++        * ((sctx.bs + 1) as f64
++            + cl * sctx.n_looser as f64
++            + cs * sctx.n_stricter as f64
++            + cm * sctx.n_same as f64)
++}
++
+ /// Number of cached prefix blocks that `req` already has at this replica.
+ #[inline]
+ pub(crate) fn hit_blocks(_req: &ValidGenerateRequest, sctx: &Observation) -> usize {
+@@ -403,4 +443,5 @@ pub(crate) async fn apply_default_after(
+         prefill_tokens_inc: new_ntkns,
+         all_tokens_inc: request.input_tokens.len(),
+     };
++    lmetric.tier_bs[crate::scheduler::state::tier_slot(request.slo_tier)] += 1;
+ }
+diff --git a/router/src/scheduler/policies/mod.rs b/router/src/scheduler/policies/mod.rs
+index c5b8ece..a47d0aa 100644
+--- a/router/src/scheduler/policies/mod.rs
++++ b/router/src/scheduler/policies/mod.rs
+@@ -39,6 +39,7 @@ pub(crate) mod policy_runner;
+ pub(crate) mod policy_trait;
+ pub(crate) mod preble;
+ pub(crate) mod simple;
++pub(crate) mod srtier;
+ pub(crate) mod vllm;
+ 
+ // Re-export concrete policy structs (each emitted by `policy!`).
+@@ -64,6 +65,8 @@ pub(crate) use preble::PrebleQ;
+ #[allow(unused_imports)]
+ pub(crate) use simple::{JBoundMostHitQ2, JLeastWaitTokenQ, RandomQ, RoundRobinQ};
+ #[allow(unused_imports)]
++pub(crate) use srtier::SrTierQ;
++#[allow(unused_imports)]
+ pub(crate) use vllm::JShortestWeightQ;
+ 
+ use super::kvcache::BlockHashState;
+@@ -191,6 +194,8 @@ pub(crate) type TaskAssigner = PolicyRunner<RoundRobinQ>;
+ pub(crate) type TaskAssigner = PolicyRunner<RandomQ>;
+ #[cfg(feature = "least-ttft-q")]
+ pub(crate) type TaskAssigner = PolicyRunner<LeastTtftQ>;
++#[cfg(feature = "sr-tier-q")]
++pub(crate) type TaskAssigner = PolicyRunner<SrTierQ>;
+ // `join-shortest-weight-q` is also the catch-all default — vLLM's
+ // `4·sctx.waiting + sctx.bs` formula.
+ #[cfg(any(
+@@ -214,6 +219,7 @@ pub(crate) type TaskAssigner = PolicyRunner<LeastTtftQ>;
+         feature = "round-robin-q",
+         feature = "random-q",
+         feature = "least-ttft-q",
++        feature = "sr-tier-q",
+     ))
+ ))]
+ pub(crate) type TaskAssigner = PolicyRunner<JShortestWeightQ>;
+diff --git a/router/src/scheduler/policies/srtier.rs b/router/src/scheduler/policies/srtier.rs
+new file mode 100644
+index 0000000..08f44f7
+--- /dev/null
++++ b/router/src/scheduler/policies/srtier.rs
+@@ -0,0 +1,21 @@
++//! `sr-tier-q` — SLO-tier-aware routing expression found by symbolic
++//! regression in the LLMServingSim study (SRLLMServingSim, 2-tier
++//! ShareGPT-chat + SWE-bench-agent mix, run 2 winner):
++//!
++//! ```text
++//! Select min by prefill_tokens(req, sctx) · ((sctx.bs + 1) + 8·n_looser(sctx) + n_stricter(sctx))
++//! ```
++//!
++//! `n_looser` / `n_stricter` count the replica's in-flight requests whose
++//! SLO tier is looser / stricter than `req`'s (`ValidGenerateRequest::slo_tier`,
++//! set from the request's `slo_tier` JSON field). With all requests in one
++//! tier this reduces exactly to `lmetric-q`. Coefficients: see
++//! `dsl_runtime::sr_tier_score` (env SR_TIER_C_LOOSER / _STRICTER / _SAME).
++
++use policy_dsl::policy;
++
++policy! {
++    name: SrTierQ,
++    gctx: (),
++    body: { select_min_by(&root_target(&observations), |o| sr_tier_score(req, o)) },
++}
+diff --git a/router/src/scheduler/state.rs b/router/src/scheduler/state.rs
+index 1e06a4d..cfbfa9a 100644
+--- a/router/src/scheduler/state.rs
++++ b/router/src/scheduler/state.rs
+@@ -34,6 +34,17 @@ pub fn init_bailian_params(alpha: f32, beta: f32, gamma: f32) {
+     let _ = BAILIAN_BETA.set(beta);
+     let _ = BAILIAN_GAMMA.set(gamma);
+ }
++/// SLO tiers tracked per replica for tier-aware policies (`sr-tier-q`).
++/// Tiers >= MAX_SLO_TIERS share the last slot.
++pub(crate) const MAX_SLO_TIERS: usize = 8;
++/// Tier assumed when a request carries no `slo_tier`.
++pub(crate) const DEFAULT_SLO_TIER: u32 = 1;
++
++#[inline]
++pub(crate) fn tier_slot(tier: u32) -> usize {
++    (tier as usize).min(MAX_SLO_TIERS - 1)
++}
++
+ /// llm-d load-aware-scorer's queue-depth threshold (default in upstream)
+ pub(crate) static LOAD_AWARE_QUEUE_T: f32 = 128.0;
+ /// most-hit-load-q (llm-d precise-prefix-cache + load-aware combo)
+@@ -79,6 +90,9 @@ pub(crate) struct LMetric {
+     /// Number of token prefilled per milisecond, an estimation, just work around
+     #[serde(skip_serializing)]
+     pub prefill_token_freq: f32,
++    /// In-flight (waiting + running) requests per SLO tier; sums to `bs`.
++    #[serde(skip_serializing)]
++    pub tier_bs: [usize; MAX_SLO_TIERS],
+ }
+ 
+ impl Default for LMetric {
+@@ -94,6 +108,7 @@ impl Default for LMetric {
+             tbt: 0.,
+             time_of_left_prefill: f32::default(),
+             prefill_token_freq: f32::default(),
++            tier_bs: [0; MAX_SLO_TIERS],
+         }
+     }
+ }
+@@ -126,6 +141,8 @@ pub(crate) struct LMetricDec {
+     pub tbt: f32,
+     /// New TPOT, calculated delta iteratively, and derive requestwise
+     pub tpot: f32,
++    /// Per-SLO-tier decrement of in-flight requests (sums to `bs_dec`)
++    pub tier_bs_dec: [usize; MAX_SLO_TIERS],
+ }
+ 
+ impl LMetricDec {
+@@ -137,6 +154,7 @@ impl LMetricDec {
+             all_tokens_inc: 0,
+             tbt: tbt.as_secs_f32(),
+             tpot: 0.,
++            tier_bs_dec: [0; MAX_SLO_TIERS],
+         }
+     }
+ }
+@@ -175,6 +193,9 @@ impl SubAssign<LMetricDec> for LMetric {
+             self.prefill_tokens = self.prefill_tokens.saturating_sub(rhs.prefill_tokens_dec);
+         }
+         self.all_tokens = (self.all_tokens as isize + rhs.all_tokens_inc) as usize;
++        for (cnt, dec) in self.tier_bs.iter_mut().zip(rhs.tier_bs_dec.iter()) {
++            *cnt = cnt.saturating_sub(*dec);
++        }
+         // first-order estimation
+         self.time_of_left_prefill = self.time_of_left_prefill - rhs.tbt;
+ 

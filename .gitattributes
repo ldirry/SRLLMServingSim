@@ -3,3 +3,4 @@
 *.sh   text eol=lf
 # PowerShell launchers stay native on Windows.
 *.ps1  text eol=crlf
+*.patch text eol=lf

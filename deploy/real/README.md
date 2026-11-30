@@ -1,0 +1,73 @@
+# Real-deployment check (SLURM, 4x A40)
+
+Replays the simulator's 2-tier workload (ShareGPT chat = tier 1, SWE-bench
+agents = tier 2; SLOs as in `results/slo_routing_results.md`, setting v2) on real
+GPUs: one yaullm (patched vLLM) engine per A40, blitz-router in front. The
+policies run one after another, each on a freshly started cluster:
+
+| label | blitz-router feature | score (lower wins) |
+|---|---|---|
+| `load` | `join-shortest-weight-q` | 4·waiting + bs (the simulator's LOAD) |
+| `lmetric` | `lmetric-q` | P · BS |
+| `srtier` | `sr-tier-q` (added by our patch) | P · (BS + 8·N_looser + N_stricter) |
+
+P = queued and incoming uncached prefill tokens; BS = in-flight requests + 1.
+N_looser and N_stricter count in-flight requests with a looser or stricter SLO
+tier than the incoming request.
+
+## Files
+
+- `blitz-router-sr-tier.patch`: applies to blitz-router `99dab24` (branch
+  `osdi26-ae-workflow`). Requests accept an optional `slo_tier` JSON field.
+  Each replica keeps per-tier in-flight counts, updated wherever the router
+  changes `bs`. The patch adds the `sr-tier-q` policy; its coefficients can be
+  overridden with the env vars `SR_TIER_C_LOOSER`, `SR_TIER_C_STRICTER` and
+  `SR_TIER_C_SAME`. Compile-checked (rust 1.88) for all three features.
+- `replay_client.py`: async replay of the simulator's workload JSONL. Agent
+  sessions run closed-loop, and `slo_tier` is sent with every request. The CSV
+  uses the simulator's columns, so `scripts/eval_goodput.py` scores it unchanged.
+- `make_report.py`: Markdown report with SLO attainment (overall and per tier),
+  TTFT/TPOT (mean/p50/p99), goodput and throughput.
+- `run_real_eval.sh`: SLURM job script with `setup`, `run` and `report` modes.
+
+## Usage
+
+```bash
+# login node (internet, python3 3.9-3.12, git, curl); takes a while (vLLM wheel, Rust build, 16 GB model)
+cd ~/SRLLMServingSim && git fetch origin && git checkout claude && git pull
+export HF_TOKEN=...            # read access to meta-llama/Llama-3.1-8B
+bash deploy/real/run_real_eval.sh setup
+
+# GPU job (default: loads x1 and x1.25, held-out seed 3)
+sbatch deploy/real/run_real_eval.sh
+# other loads, seeds or policies (must match a setup run with the same LOADS/SEEDS):
+LOADS="0.75 1 1.25" SEEDS="3 4" bash deploy/real/run_real_eval.sh setup
+LOADS="0.75 1 1.25" SEEDS="3 4" sbatch deploy/real/run_real_eval.sh
+
+# report only
+bash deploy/real/run_real_eval.sh report ~/sr_real/runs/<run>
+```
+
+Everything goes to `$WORK` (default `~/sr_real`): source clones, venv, router
+binaries, model, workloads and `runs/<timestamp>-<jobid>/`. Each run directory
+holds one CSV per policy and workload, all logs, and `report.md`. The report is
+also printed to `sr_real_<jobid>.out`.
+
+With `CALIBRATE=1` (the default), the job first runs the isolated-latency probe
+on the real GPUs (`scripts/isolated_latency.py`). It then adds a second report
+table scored against SLOs derived from that fit, so the comparison does not
+depend on how well the simulator's latency model matches the hardware.
+
+Rough time: per policy and workload, about 2–4 min for engine start-up plus
+3–5 min of replay. The default (calibration plus 2 workloads × 3 policies) needs
+about 1 h of job time.
+
+## Known differences from the simulator
+
+- Prompts are synthetic: each token id maps to a word that the tokenizer encodes
+  as one token, so lengths and shared prefixes are preserved.
+- An agent turn re-uses its predecessor's input KV, but not its output KV: the
+  model's real output differs from the recorded output ids.
+- TTFT and TPOT are measured at the client, so they include HTTP and router
+  overhead. TPOT = (end − first token) / (output tokens − 1); the router forces
+  the exact output length.
