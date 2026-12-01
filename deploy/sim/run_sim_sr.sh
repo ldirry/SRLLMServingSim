@@ -13,8 +13,10 @@
 #
 #   calibrate  fit the simulator's sim-to-real knobs (serving/core/calibration.py)
 #              to a real run of deploy/real/run_real_eval.sh: LOAD + LMETRIC on
-#              seed 3; then validate on held-out seed 4 and on srtier, and
-#              report the uncalibrated gap for comparison
+#              seed 3 (coordinate search, CAL_ROUNDS rounds)
+#   validate   simulate all real workloads and policies with and without the
+#              calibration; compare with the real run on the fit set, on
+#              held-out seed 4 and on held-out srtier
 #   sr         symbolic-regression search (scripts/sr_search.py) on the
 #              calibrated simulator, ~60 simulations in parallel; training
 #              seeds 0-2, held-out seeds 3-4 (the real run's workloads);
@@ -40,7 +42,7 @@
 #   2) CPU job (all stages; the real run defaults to the newest one under ~/sr_real/runs):
 #        sbatch deploy/sim/run_sim_sr.sh
 #      e.g. queued behind a running GPU job:  sbatch --dependency=afterok:<jobid> deploy/sim/run_sim_sr.sh
-#   Overrides, e.g.  REAL_RUN=~/sr_real/runs/<run>  STAGES="sr"  CALIBRATION=<json>
+#   Overrides, e.g.  REAL_RUN=~/sr_real/runs/<run>  STAGES="validate sr real"  CALIBRATION=<json>
 #                    SR_BUDGET_MIN=120  CHAIN_REAL=0
 set -euo pipefail
 
@@ -54,7 +56,7 @@ IMAGE_TAR=$SIMWORK/astrasim-image.tar             # docker-save tarball from cra
 WHEELS=$SIMWORK/wheels                            # cp310 wheels, installed offline in the image
 PYLIB=$SIMWORK/pylib
 PY_PKGS="pyyaml pyinstrument rich pandas==1.5.3 numpy==1.23.5 matplotlib==3.5.3"   # = scripts/Dockerfile.sim
-STAGES=${STAGES:-"calibrate sr real"}
+STAGES=${STAGES:-"calibrate validate sr real"}
 REAL_RUN=${REAL_RUN:-}                            # default: newest run with LOAD + LMETRIC CSVs
 CALIBRATION=${CALIBRATION:-}                      # skip 'calibrate' and use this JSON (repo-relative)
 CLUSTER_CONFIG=${CLUSTER_CONFIG:-configs/cluster/A40_4_instances_realkv.json}   # real KV capacity
@@ -63,7 +65,7 @@ STAGGER_S=${STAGGER_S:-1.5}                       # gap between simulator launch
 LOADS=${LOADS:-"0.5 0.75 1 1.25"}
 CAL_SEED=${CAL_SEED:-3}                           # fit seed; the other real seed validates
 VAL_SEED=${VAL_SEED:-4}
-CAL_ROUNDS=${CAL_ROUNDS:-8}
+CAL_ROUNDS=${CAL_ROUNDS:-4}
 SR_BUDGET_MIN=${SR_BUDGET_MIN:-180}               # search phase; held-out runs come after
 SR_RUNGS=${SR_RUNGS:-"mix-L1-s0|mix-L0.75-s0,mix-L1.25-s0|mix-L0.5-s1,mix-L0.75-s1,mix-L1-s1,mix-L1.25-s1|mix-L0.5-s2,mix-L0.75-s2,mix-L1-s2,mix-L1.25-s2"}
 SR_SEED_SET=${SR_SEED_SET:-human}                 # human | lmetric | tierfree (ablations)
@@ -80,10 +82,18 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 APPT=$(command -v apptainer || command -v singularity || true)
 
 # Run a command inside the image, in the repo, with only the env it needs.
+#  - one BLAS/OpenMP thread per simulator: by default every numpy process starts
+#    one thread per core (60 sims x 64 threads thrash the node);
+#  - ASTRA-Sim's per-run input files (astra-sim/inputs/runs) go to node-local
+#    disk instead of the NFS home.
+RUNS_TMP=${RUNS_TMP:-${TMPDIR:-/tmp}/srsim-${SLURM_JOB_ID:-$USER}}
 cexec() {
   local envs="PYTHONPATH=$PYLIB,PYTHONNOUSERSITE=1,PYTHONUNBUFFERED=1,SIM_STAGGER_S=$STAGGER_S"
+  envs+=",OMP_NUM_THREADS=1,OPENBLAS_NUM_THREADS=1,MKL_NUM_THREADS=1,NUMEXPR_NUM_THREADS=1"
   [ -n "${SIM_CALIBRATION:-}" ] && envs+=",SIM_CALIBRATION=$SIM_CALIBRATION"
-  "$APPT" exec --cleanenv --bind "$REPO" --bind "$SIMWORK" --pwd "$REPO" --env "$envs" "$SIF" "$@"
+  mkdir -p "$RUNS_TMP" "$REPO/astra-sim/inputs/runs"
+  "$APPT" exec --cleanenv --bind "$REPO" --bind "$SIMWORK" \
+    --bind "$RUNS_TMP:$REPO/astra-sim/inputs/runs" --pwd "$REPO" --env "$envs" "$SIF" "$@"
 }
 
 # ------------------------------------------------------------------ setup, part 1 (login node: downloads)
@@ -220,7 +230,13 @@ stage_calibrate() {
   [ -s "$REPO/$cal/best.json" ] || die "calibration wrote no best.json"
   CALIBRATION=$cal/best.json
   log "   best: $(tr -d '\n ' < "$REPO/$CALIBRATION" | cut -c1-300)"
+}
 
+stage_validate() {
+  [ -n "$CALIBRATION" ] || die "validate needs a calibration (stage calibrate or CALIBRATION=)"
+  [ -s "$REPO/$CALIBRATION" ] || die "calibration file $CALIBRATION not found (repo-relative path)"
+  local cal=$OUT_REL/calib
+  mkdir -p "$REPO/$cal"
   # Same simulations with and without the fit, on all real workloads and
   # policies; srtier and seed $VAL_SEED never entered the fit.
   local wls=() s
@@ -308,6 +324,7 @@ run() {
   for st in $STAGES; do
     case $st in
       calibrate) stage_calibrate ;;
+      validate)  stage_validate ;;
       sr)        stage_sr ;;
       real)      stage_real ;;
       *)         die "unknown stage $st" ;;

@@ -1,0 +1,10 @@
+{
+ "comment": "Sim-to-real calibration fitted on real run 20261201-143211-10619 (4x A40, blitz-router with the prefix-tree fix), LOAD + LMETRIC, seed 3, loads x0.5-x1.25. Best after round 0 of the coordinate search in SLURM job 10620 (score 0.208; round 1 found no improvement); the job was stopped because the parallel simulations ran ~25x too slow.",
+ "source": "outputs/cluster/10620/calib/progress.log",
+ "frontend_ms": 10,
+ "frontend_ms_per_ktok": 4.4,
+ "step_ms": 1.2,
+ "step_ms_per_seq": 0.1,
+ "step_ms_per_prefill_kctx": 0,
+ "uncached_outputs": true
+}

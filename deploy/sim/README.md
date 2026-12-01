@@ -33,9 +33,9 @@ inherits it.
 
 | variable | default | |
 |---|---|---|
-| `STAGES` | `calibrate sr real` | subset, e.g. `sr real` with `CALIBRATION=outputs/cluster/<job>/calib/best.json` |
+| `STAGES` | `calibrate validate sr real` | subset, e.g. `validate sr real` with `CALIBRATION=configs/calibration/real_10619.json` |
 | `JOBS` | cpus − 4 (60) | parallel simulations |
-| `CAL_ROUNDS` | 8 | coordinate-search rounds (11 candidates × 8 sims each) |
+| `CAL_ROUNDS` | 4 | coordinate-search rounds (11 candidates × 8 sims each) |
 | `SR_BUDGET_MIN` | 180 | search phase; the held-out evaluation comes after |
 | `SR_RUNGS` | L1-s0 → L0.75/L1.25-s0 → 4 loads s1 → 4 loads s2 | successive-halving rungs |
 | `SR_SEED_SET` | `human` | `lmetric` / `tierfree` = ablations |
@@ -50,6 +50,10 @@ builds ASTRA-Sim and runs a 40-request smoke test. Chakra is imported from its
 source tree, because pip-installing it needs git and network access. To test
 that part before the real job:
 `srun -p nvidiaA40 -c 16 --mem=32G -t 1:00:00 bash deploy/sim/run_sim_sr.sh setup-node`.
+
+Every simulator runs with one BLAS/OpenMP thread, and ASTRA-Sim's per-run input
+files go to node-local `$TMPDIR` instead of the NFS home. Without both, 60
+parallel simulations each took 45–60 min instead of about 2 min (job 10620).
 
 Expected time: setup about 10 min, mostly the image download. The job takes
 about 1 h for calibration and validation, 3 h for the search and 10 min for the
