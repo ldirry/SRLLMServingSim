@@ -8,6 +8,7 @@ from .gate_function import GateRouter
 from .config_builder import get_device
 from .power_model import PowerModel, total_ring_data
 from .pim_model import PIMModel
+from . import calibration
 from .logger import get_logger
 from .run_paths import input_path
 import bisect
@@ -1344,6 +1345,15 @@ def _emit_final_layers(ctx, bctx, rows, batch_tag='NONE'):
     for i, layer_name in enumerate(head_layers):
         output_loc = f'REMOTE:{ctx.node_id}' if i == len(head_layers) - 1 else 'LOCAL'
         _emit_layer(ctx, bctx, layer_name, rows, None, batch_tag, output_loc=output_loc)
+
+    # Sim-to-real calibration: per-step CPU overhead (scheduling, input prep,
+    # sampling) that the kernel profiles do not contain. It is folded into the
+    # step's last layer, so it delays this batch only. Off unless SIM_CALIBRATION
+    # sets it (serving/core/calibration.py).
+    overhead_ns = calibration.step_overhead_ns(len(bctx.batch.requests), bctx.kv_prefill)
+    if overhead_ns > 0 and head_layers:
+        last = rows[-1]
+        rows[-1] = (last[0], str(int(last[1]) + overhead_ns)) + tuple(last[2:])
 
     if ctx.power_model is not None:
         for layer_name in head_layers:

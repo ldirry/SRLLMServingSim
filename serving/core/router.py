@@ -4,6 +4,7 @@ import json
 import math
 import os
 import random
+from . import calibration
 from .logger import get_logger
 from .request import Request
 
@@ -704,7 +705,7 @@ class Router:
                     self._load_flat_request(row, enable_prefix_caching)
                 loaded_lines += 1
 
-        self._pending_requests.sort(key=lambda r: r["arrival_time_ns"])
+        self._pending_requests.sort(key=lambda r: r["route_time_ns"])
 
         self.logger.info(
             "Loaded %d requests into pending queue (%d agentic sessions deferred)",
@@ -733,6 +734,7 @@ class Router:
         if enable_prefix_caching:
             req_data["input_hash_ids"] = row.get("input_tok_ids", [])
             req_data["output_hash_ids"] = row.get("output_tok_ids", [])
+        self._calibrate(req_data)
         self._pending_requests.append(req_data)
 
     def _load_agentic_session(self, row, enable_prefix_caching):
@@ -772,6 +774,7 @@ class Router:
         if enable_prefix_caching:
             req_data["input_hash_ids"] = first.get("input_tok_ids", [])
             req_data["output_hash_ids"] = first.get("output_tok_ids", [])
+        self._calibrate(req_data)
         self._pending_requests.append(req_data)
         self._request_to_session[base_id] = (session_id, 0)
 
@@ -781,7 +784,7 @@ class Router:
         routed = 0
         while self._pending_idx < len(self._pending_requests):
             req_data = self._pending_requests[self._pending_idx]
-            if req_data["arrival_time_ns"] > current_time_ns:
+            if req_data["route_time_ns"] > current_time_ns:
                 break
 
             req_data["XP"] = self._get_prefix_popularity(req_data)
@@ -816,7 +819,7 @@ class Router:
 
     def get_first_arrival_time(self):
         if self._pending_requests:
-            return max(1, self._pending_requests[0]["arrival_time_ns"])
+            return max(1, self._pending_requests[0]["route_time_ns"])
         return 1
 
     # -----------------------------------------------------------------------
@@ -863,6 +866,7 @@ class Router:
             if self._enable_prefix_caching:
                 req_data["input_hash_ids"] = next_sub.get("input_tok_ids", [])
                 req_data["output_hash_ids"] = next_sub.get("output_tok_ids", [])
+            self._calibrate(req_data)
             self._insert_pending_sorted(req_data)
             self._request_to_session[next_id] = (session_id, next_idx)
             session["next_index"] = next_idx + 1
@@ -870,12 +874,12 @@ class Router:
             del self._deferred_sessions[session_id]
 
     def _insert_pending_sorted(self, req_data):
-        arrival = req_data["arrival_time_ns"]
+        arrival = req_data["route_time_ns"]
         lo = self._pending_idx
         hi = len(self._pending_requests)
         while lo < hi:
             mid = (lo + hi) // 2
-            if self._pending_requests[mid]["arrival_time_ns"] <= arrival:
+            if self._pending_requests[mid]["route_time_ns"] <= arrival:
                 lo = mid + 1
             else:
                 hi = mid
@@ -886,8 +890,20 @@ class Router:
 
     def get_next_pending_arrival(self):
         if self._pending_idx < len(self._pending_requests):
-            return self._pending_requests[self._pending_idx]["arrival_time_ns"]
+            return self._pending_requests[self._pending_idx]["route_time_ns"]
         return None
+
+    @staticmethod
+    def _calibrate(req_data):
+        """Apply the sim-to-real knobs of serving/core/calibration.py.
+
+        ``route_time_ns`` is when the router sees the request (after the
+        front-end delay); ``arrival_time_ns`` stays the TTFT reference.
+        """
+        req_data["route_time_ns"] = (req_data["arrival_time_ns"]
+                                     + calibration.frontend_delay_ns(req_data["input_toks"]))
+        if calibration.uncached_outputs() and "output_hash_ids" in req_data:
+            req_data["output_hash_ids"] = []
 
     def _lmetric_prefix_hit(self, sched, input_toks, input_hash_ids):
         input_toks = int(input_toks)

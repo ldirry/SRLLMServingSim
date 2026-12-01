@@ -77,6 +77,7 @@ def _run_once(wl, pol, args, out_csv):
     env = dict(os.environ)
     if pol["expr"]:
         env["ROUTING_EXPR"] = pol["expr"]
+    env.update(pol.get("env", {}))   # e.g. SIM_CALIBRATION per candidate (fit_calibration.py)
     t0 = time.time()
     with log.open("w") as f:
         proc = subprocess.Popen(cmd, cwd=REPO, env=env, stdout=f, stderr=subprocess.STDOUT)

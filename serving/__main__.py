@@ -277,6 +277,9 @@ def main():
                         help='model weight data type (vLLM-style). When omitted, defaults to the model config\'s '
                         '``torch_dtype`` (falling back to bfloat16). Overrides only take effect if the profiler '
                         'produced matching data under perf/<hw>/<model>/<variant>/tp<N>/')
+    parser.add_argument('--calibration', type=str, default=None,
+                        help='sim-to-real calibration JSON (serving/core/calibration.py); '
+                             'default: the SIM_CALIBRATION env var, else no calibration')
     parser.add_argument('--request-routing-policy', type=str, choices=['LOAD', 'RR', 'RAND', 'LMETRIC', 'CUSTOM'], default='LOAD',
                         help='request routing policy across instances: LOAD (vLLM-style weighted least-loaded, default), '
                         'RR (round-robin), RAND (random), CUSTOM (user-defined)')
@@ -373,6 +376,13 @@ def main():
                         help='network simulation backend: analytical (fast, default) or ns3 (detailed, WIP)')
 
     args = parser.parse_args()
+    # Relative paths (flag or env var) are relative to the repo root, like every other path.
+    cal_path = args.calibration or os.environ.get("SIM_CALIBRATION", "").strip()
+    if cal_path:
+        os.environ["SIM_CALIBRATION"] = os.path.abspath(_cluster_config_path(cal_path))
+    from serving.core import calibration as _calibration
+    if _calibration.active():
+        print(f"sim-to-real calibration: {_calibration.get()} ({os.environ['SIM_CALIBRATION']})")
     
     args.run_id = resolve_run_id(args.run_id)
     run_paths = build_run_paths(astra_sim, args.run_id, args.inputs_root)

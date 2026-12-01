@@ -1,0 +1,9 @@
+{
+ "comment": "Starting point from the isolated-latency fits (real jobs 10615/10616 vs simulator): TTFT a +16 ms, g +4.4 ms/kctx, TPOT d +1.2 ms. step_ms_per_seq is a guess.",
+ "frontend_ms": 16.0,
+ "frontend_ms_per_ktok": 4.4,
+ "step_ms": 1.2,
+ "step_ms_per_seq": 0.1,
+ "step_ms_per_prefill_kctx": 0.0,
+ "uncached_outputs": true
+}
