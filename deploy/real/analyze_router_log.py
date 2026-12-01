@@ -26,6 +26,7 @@ from pathlib import Path
 
 DEC = re.compile(r"DECISION request_id=(\d+) engine=(\d+) predicted_hits=(\d+) .*?new_tokens=(\d+)")
 ADM = re.compile(r"REQUEST_ADMIT request_id=(\d+) .*?input_length=(\d+)")
+ANSI = re.compile(r"\[[0-9;]*[A-Za-z]")   # tracing's colour codes
 COR = re.compile(r"CORRECTION request_id=(\d+) engine=(\d+) predicted=(\d+) actual=(\d+)")
 
 
@@ -33,6 +34,7 @@ def analyse(log: Path, min_len: int):
     req = {}
     with log.open(errors="replace") as f:
         for line in f:
+            line = ANSI.sub("", line)
             m = DEC.search(line)
             if m:
                 r = req.setdefault(int(m[1]), {})
@@ -48,6 +50,8 @@ def analyse(log: Path, min_len: int):
     rows = [r for r in req.values() if {"len", "pred", "actual"} <= r.keys()]
     long_ = [r for r in rows if r["len"] >= min_len]
     if not long_:
+        print(f"   {log}: {len(req)} request ids seen, {len(rows)} complete, none >= {min_len} tokens",
+              file=sys.stderr)
         return None
     n = len(long_)
     tot = sum(r["len"] for r in long_)
@@ -69,7 +73,10 @@ def main():
     print(f"prompts >= {min_len} tokens; percentages of those requests unless noted")
     print(f"{'workload':14} {'policy':8} {'n':>5} {'hit% tok':>8} {'pred% tok':>9} "
           f"{'pred ok':>7} {'pred>act':>8} {'pred<50%':>8} {'act<10%':>7}")
-    for log in sorted(run.glob("logs/*/*/router.log")):
+    logs = sorted(run.glob("logs/*/*/router.log"))
+    if not logs:
+        sys.exit(f"no router.log under {run}/logs/<workload>/<policy>/")
+    for log in logs:
         wl, pol = log.parent.parent.name, log.parent.name
         r = analyse(log, min_len)
         if r is None:
