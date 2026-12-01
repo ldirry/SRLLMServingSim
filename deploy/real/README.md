@@ -69,6 +69,17 @@ by-load table with the DistServe-style goodput: the highest load with ≥ 90%
 (and ≥ 95%) attainment, linearly interpolated between tested loads. If a run
 fails part-way, the report still covers the runs that finished.
 
+## Router fix included in the patch
+
+Without the patch, blitz-router 99dab24 inserts only the blocks an engine newly
+committed into its root-anchored radix tree. Blocks after a prefix-cache hit, and
+later chunks of a chunked prefill, then become detached paths that lookups never
+reach, so prefix-aware policies (LMETRIC, srtier) see almost no cache hits for
+multi-turn agents. The patch inserts the full chain instead
+(`BlockHashState::get_chain_onto`). Check a run with
+`python3 deploy/real/analyze_router_log.py <run-dir>`: `pred% tok` should be
+close to `hit% tok`.
+
 ## Known differences from the simulator
 
 - Prompts are synthetic: each token id maps to a word that the tokenizer encodes

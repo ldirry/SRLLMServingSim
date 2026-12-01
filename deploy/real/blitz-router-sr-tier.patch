@@ -43,7 +43,7 @@ index 47acda0..d08fb14 100644
  preble-q = []
  
 diff --git a/router/src/engine/colocation.rs b/router/src/engine/colocation.rs
-index 81876af..47ad439 100644
+index 81876af..8f45af9 100644
 --- a/router/src/engine/colocation.rs
 +++ b/router/src/engine/colocation.rs
 @@ -62,6 +62,7 @@ mod task_assignment {
@@ -86,7 +86,30 @@ index 81876af..47ad439 100644
                                  // NOTE: `generated_token_cnt` has not been appended, so just make decrement
                                  metric_delta.all_tokens_inc -= request.input_length
                                      as isize
-@@ -795,6 +800,7 @@ mod task_assignment {
+@@ -642,16 +647,18 @@ mod task_assignment {
+                         temp_leaving_entries.1.get_mut(i).unwrap()
+                     })
+                 });
+-                match entry.block_hash_state.get_onto_hashes(block_indices) {
+-                    Ok(onto_hashes) => {
++                // [SR-tier patch] insert the full chain (prefix + new blocks) so the
++                // radix tree stays anchored; see BlockHashState::get_chain_onto.
++                match entry.block_hash_state.get_chain_onto(block_indices) {
++                    Ok((chain_hashes, chain_bids)) => {
+                         tracing::debug!(
+                             target: "cache_tracking",
+                             request_id = *rid,
+-                            onto_hashes = ?onto_hashes,
++                            chain_len = chain_hashes.len(),
+                             block_indices = ?block_indices,
+                             "BLOCK_INSERT"
+                         );
+-                        let n = sctx.block_hash.insert(onto_hashes, block_indices.clone());
++                        let n = sctx.block_hash.insert(chain_hashes, chain_bids);
+                         total_inserted += n;
+                     }
+                     Err(backend_bids) => {
+@@ -795,6 +802,7 @@ mod task_assignment {
              // Requests to be marked as terminated with backend abort ACK-ed
              let mut bs_dec = 0;
              let mut all_tokens_inc = 0;
@@ -94,7 +117,7 @@ index 81876af..47ad439 100644
              term_requests
                  .into_iter()
                  .map(|term_id| {
-@@ -804,18 +810,23 @@ mod task_assignment {
+@@ -804,18 +812,23 @@ mod task_assignment {
                  .filter_map(|x| x)
                  .for_each(|entry| {
                      bs_dec += 1;
@@ -184,6 +207,34 @@ index cf883f2..555ca4b 100644
  }
  
  #[derive(Error, Debug)]
+diff --git a/router/src/scheduler/kvcache.rs b/router/src/scheduler/kvcache.rs
+index 5d02756..bfed91b 100644
+--- a/router/src/scheduler/kvcache.rs
++++ b/router/src/scheduler/kvcache.rs
+@@ -267,6 +267,23 @@ impl BlockHashState {
+         self.block_indices = backend_bids;
+     }
+ 
++    /// Like `get_onto_hashes`, but returns the request's whole hash chain up to
++    /// and including the newly committed blocks, with the matching backend
++    /// block ids.
++    ///
++    /// The radix tree matches from its root, so a continuation inserted on its
++    /// own (the blocks committed after a prefix-cache hit, or the second chunk
++    /// of a chunked prefill) became a detached root path that `get` never
++    /// reaches. Inserting the full chain keeps every block anchored; the
++    /// already-present prefix is only aliased. [SR-tier patch]
++    pub fn get_chain_onto(&mut self, new_backend_bids: &Vec<u64>) -> Result<(&[u64], Vec<u64>), &[u64]> {
++        if self.get_onto_hashes(new_backend_bids).is_err() {
++            return Err(&self.block_indices);
++        }
++        let end = self.sync_nblks;
++        Ok((&self.block_hashes[..end], self.block_indices[..end].to_vec()))
++    }
++
+     /// Get block hashes mapped onto newly occupied blocks at backend
+     ///
+     /// # Returns:
 diff --git a/router/src/scheduler/policies/dsl_runtime.rs b/router/src/scheduler/policies/dsl_runtime.rs
 index 34e0592..ed78aa2 100644
 --- a/router/src/scheduler/policies/dsl_runtime.rs

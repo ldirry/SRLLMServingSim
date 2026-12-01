@@ -37,8 +37,7 @@ def analyse(log: Path, min_len: int):
             line = ANSI.sub("", line)
             m = DEC.search(line)
             if m:
-                r = req.setdefault(int(m[1]), {})
-                r["engine"], r["pred"] = int(m[2]), int(m[3])
+                req.setdefault(int(m[1]), {})["engine"] = int(m[2])   # predicted_hits here is in blocks
                 continue
             m = ADM.search(line)
             if m:
@@ -46,7 +45,8 @@ def analyse(log: Path, min_len: int):
                 continue
             m = COR.search(line)
             if m:
-                req.setdefault(int(m[1]), {})["actual"] = int(m[4])
+                r = req.setdefault(int(m[1]), {})
+                r["pred"], r["actual"] = int(m[3]), int(m[4])          # both in tokens
     rows = [r for r in req.values() if {"len", "pred", "actual"} <= r.keys()]
     long_ = [r for r in rows if r["len"] >= min_len]
     if not long_:

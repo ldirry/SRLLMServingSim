@@ -368,7 +368,31 @@ Isolated-latency fits (same probe trace, both via `scripts/isolated_latency.py f
   This explains the agent-tier misses. A smaller part is that agent turns re-prefill their
   predecessor's output (its real output differs from the recorded ids).
 - The scheduler settings already match (max-num-seqs 128, max-num-batched-tokens 2048,
-  chunked prefill, prefix caching, block 16). The gap is in latency, not in configuration.
+  chunked prefill, prefix caching, block 16). Real KV capacity is 202,752 tokens/GPU vs
+  231,360 in the simulator. That difference is irrelevant here: the simulator gives
+  identical results at 160k, and the real logs show 0 preemptions.
+
+### Root cause of the agent gap: the real router's prefix tree was detached (fixed)
+
+- Per-request router logs (`deploy/real/analyze_router_log.py`, all 24 runs): for agent
+  prompts the router predicted only ~2-5% of tokens as cached, while the engines actually
+  hit 65-80%. 12-29% of agent prompts were fully re-prefilled, at every load and under
+  every policy. Real agent misses were 100% TTFT misses on follow-up turns.
+- Cause: blitz-router (99dab24) inserts only the blocks an engine newly committed in a
+  step into a root-anchored radix trie. Blocks after a prefix hit, and the second chunk of
+  a chunked prefill, therefore become detached root paths that lookups never reach.
+  Every agent prompt starts with a 2-block shared prefix that is always a hit, so the
+  router's LMETRIC P (and srtier's) saw only those 2 blocks. Cache-aware routing was off
+  for agents; follow-ups landed on an instance without their prefix by chance.
+  Reproduced in a radix-tree unit test: prefix + continuation -> lookup finds 2/4 blocks.
+- Fix (in `deploy/real/blitz-router-sr-tier.patch`): insert the request's full chain up to
+  the new blocks (`BlockHashState::get_chain_onto`). The tree aliases the known prefix,
+  so lookups find 4/4 blocks, and eviction semantics are unchanged (tested).
+- Consequence: jobs 10615/10616 compare LOAD / LMETRIC / srtier with a prefix-blind P.
+  All three policies were equally affected, so the comparison is fair, but it did not test
+  cache-aware routing, and the simulator vs real gap is mostly this bug. The simulator
+  calibration (fit1) was stopped, because it was fitting to the buggy router; it must be
+  redone on a re-run with the fixed router.
 
 ## Next
 
