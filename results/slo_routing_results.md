@@ -322,8 +322,53 @@ SLO% [chat T1 / agent T2 %]. Simulator SLOs; in brackets, the SLOs re-fitted on 
   output differs from the recorded output ids.
 - Missing for the paper:
   - the `P + BS` control on real GPUs (the strongest tier-unaware rule in simulation);
-  - a second seed;
-  - x0.5/x0.75, to get a DistServe-style goodput point (no policy reaches 90% at x1).
+    the user decided not to run it;
+  - a second seed, and x0.5/x0.75 for a DistServe-style goodput point. Both are covered
+    by job 10616 below.
+
+### Full grid (SLURM job 10616): x0.5-x1.25, seeds 3 and 4, 24 runs, 0 failed
+
+SLO% by load, mean of seeds 3 and 4. Simulator SLOs; the last column uses SLOs fitted on
+the real GPUs:
+
+| Policy | x0.5 | x0.75 | x1 | x1.25 | mean | Δ LMETRIC | max load @90% | max load @90% (real-fit SLOs) |
+|---|---|---|---|---|---|---|---|---|
+| LOAD | 89.8 | 77.6 | 68.4 | 61.6 | 74.4 | -1.3 | < x0.5 | x0.61 |
+| LMETRIC | 91.7 | 78.9 | 68.5 | 63.5 | 75.7 | — | x0.53 | x0.63 |
+| **srtier** | 91.7 | **92.0** | **86.5** | **79.2** | **87.3** | **+11.7** | **x0.84 (+58%)** | **x0.97 (+54%)** |
+
+- The real gain matches the simulator's (+11.6 pp held-out, x1-x1.5): +12.6 pp at x0.75,
+  +18.0 at x1, +15.7 at x1.25. There is no gain at x0.5, where LMETRIC still meets the
+  chat SLO.
+- Chat T1: LMETRIC 60/28/20% at x0.75/x1/x1.25; srtier 98/93/87%.
+- Agent T2 stays at 75-92% under every policy, even at x0.5. In the simulator it is 99-100%.
+- Mean TTFT and TPOT are about the same for all three policies; srtier's TPOT p99 is higher
+  (agents).
+
+### Simulator vs real: where the gap is (LMETRIC, seeds 3 and 4)
+
+| | sim x0.75 | real x0.75 | sim x1 | real x1 |
+|---|---|---|---|---|
+| SLO % (chat T1 / agent T2) | 99.7 (99 / 100) | 78.9 (60 / 86) | 89.2 (60 / 100) | 68.5 (28 / 84) |
+| TTFT mean / p99 ms | 152 / 567 | ~313 / ~1790 | 169 / 627 | ~350 / ~1700 |
+| TPOT mean ms | 40.3 | 46.0 | 46.4 | 54.6 |
+
+Isolated-latency fits (same probe trace, both via `scripts/isolated_latency.py fit`):
+
+| | TTFT a (ms) | per new tok | per 1k cached ctx | TPOT d (ms) | per 1k ctx |
+|---|---|---|---|---|---|
+| simulator | 22.5 | 0.112 | 1.2 | 28.2 | 0.230 |
+| real (jobs 10615/10616) | 35-42 | 0.113-0.140 | 5.6-5.8 | 29.4 | 0.226 |
+
+- Decode in isolation matches within 4%. Under load, real TPOT is ~15% higher (batched
+  steps: scheduler/CPU overhead per step that the simulator does not model). So real x0.75
+  looks like sim x1 for chat.
+- TTFT has a fixed offset of about +15-20 ms (HTTP, router), and the cost per cached context
+  token is ~5x higher in real. For a 50k-token agent context, that is ~280 ms vs ~60 ms.
+  This explains the agent-tier misses. A smaller part is that agent turns re-prefill their
+  predecessor's output (its real output differs from the recorded ids).
+- The scheduler settings already match (max-num-seqs 128, max-num-batched-tokens 2048,
+  chunked prefill, prefix caching, block 16). The gap is in latency, not in configuration.
 
 ## Next
 
