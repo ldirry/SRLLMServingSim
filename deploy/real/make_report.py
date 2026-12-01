@@ -151,6 +151,8 @@ def main():
     lines = ["# Real-deployment routing comparison", "",
              f"Run dir: `{run_dir}`  ",
              f"Policies: {', '.join(args.policies)}  ",
+             *([f"srnew = `{(run_dir / 'sr_expr.txt').read_text().strip()}` (router sr-expr-q)  "]
+               if (run_dir / "sr_expr.txt").exists() else []),
              "SLO met iff TTFT <= ttft_slo and TPOT <= tpot_slo; goodput = SLO-met requests / makespan.", ""]
     lines += score_table(evaluate_csv, load_slos, run_dir, Path(args.workload_dir), workloads,
                          args.policies, "SLOs from the simulator's isolated-latency model")

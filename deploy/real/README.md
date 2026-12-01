@@ -10,6 +10,12 @@ policies run one after another, each on a freshly started cluster:
 | `load` | `join-shortest-weight-q` | 4·waiting + bs (the simulator's LOAD) |
 | `lmetric` | `lmetric-q` | P · BS |
 | `srtier` | `sr-tier-q` (added by our patch) | P · (BS + 8·N_looser + N_stricter) |
+| `srnew` | `sr-expr-q` (added by our patch) | any SR expression, from `SR_EXPR` / `SR_EXPR_FILE` |
+
+`srnew` runs only when listed in `POLICIES`. The router parses the expression
+at start-up, using the grammar of the simulator's CUSTOM policy, so the winner
+of a simulator SR run (`deploy/sim/run_sim_sr.sh`, file `sr/winner.txt`) is
+deployed without rebuilding.
 
 P = queued and incoming uncached prefill tokens; BS = in-flight requests + 1.
 N_looser and N_stricter count in-flight requests with a looser or stricter SLO
@@ -48,7 +54,15 @@ LOADS="1 1.25" SEEDS="3" sbatch deploy/real/run_real_eval.sh
 
 # report only
 bash deploy/real/run_real_eval.sh report ~/sr_real/runs/<run>
+
+# a new SR expression next to an earlier run's LOAD/LMETRIC/srtier
+# (only srnew uses GPU time, ~1 h; the other CSVs and the real-SLO fit are copied)
+POLICIES=srnew SR_EXPR_FILE=~/SRLLMServingSim/outputs/cluster/<simjob>/sr/winner.txt \
+BASE_RUN=~/sr_real/runs/<run> sbatch deploy/real/run_real_eval.sh
 ```
+
+`setup` builds all four router binaries. Re-run it after pulling a patch
+update; this is safe while a job is running.
 
 Everything goes to `$WORK` (default `~/sr_real`): source clones, venv, router
 binaries, model, workloads and `runs/<timestamp>-<jobid>/`. Each run directory

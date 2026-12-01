@@ -78,6 +78,7 @@ RUNGS = [
 HOLDOUT = ["mix-L1-s3", "mix-L1.5-s3", "mix-L2-s3", "mix-L1-s4", "mix-L1.5-s4", "mix-L2-s4"]
 
 LMETRIC_EXPR = "mul(P, BS)"
+SRTIER_EXPR = "mul(P, add(BS, add(mul(8, N_looser), N_stricter)))"   # run 2 best = real `srtier`
 # expression -> label of an existing run in --import-dir (no re-simulation)
 IMPORTS = {
     LMETRIC_EXPR: "lmetric",
@@ -420,10 +421,24 @@ class Search:
                     if res:
                         c.results[wl] = res
             c.promoted_to = c.rung_done()
+        # Baselines without an importable CSV (e.g. a fresh calibration) are
+        # simulated first, on all rungs, so every rung has its LMETRIC reference.
+        for c in [c for c in self.cands if c.origin.startswith("import")]:
+            todo = [wl for wl in sum(RUNGS, []) if wl not in c.results]
+            self.queue += [(c, wl) for wl in todo]
+            if todo:
+                c.promoted_to = len(RUNGS) - 1
+        if self.queue:
+            self.log(f"   {len(self.queue)} baseline sims queued (no CSV to import)")
         self.lmetric = self.by_sig[signature(parse(LMETRIC_EXPR))]
         self.log(f"imported {len(IMPORTS)} baselines; LMETRIC rung fitness "
                  + ", ".join(f"r{r}={self.lmetric.fitness(r):.1f}"
                              for r in range(self.lmetric.rung_done() + 1)))
+
+    def lm(self, r) -> float:
+        """LMETRIC's fitness at rung r (nan while its runs are pending)."""
+        L = self.lmetric
+        return L.fitness(r) if L.rung_done() >= r else float("nan")
 
     # ---------------------------------------------------------- scheduling
     def promotable(self, c: Cand) -> bool:
@@ -538,7 +553,6 @@ class Search:
         return "[" + "#" * n + "-" * (width - n) + "]"
 
     def leaderboard(self):
-        L = self.lmetric
         rows = sorted((c for c in self.cands if c.rung_done() >= 0),
                       key=lambda c: c.best(), reverse=True)
         lines = [f"{'id':>4} {'rung':>4} {'fit%':>6} {'dLM':>6} {'size':>4}  "
@@ -547,7 +561,7 @@ class Search:
             r = c.rung_done()
             per = " ".join(f"{c.results[w]['slo_pct']:>11.1f}" if w in c.results else f"{'':>11}"
                            for w in sum(RUNGS, []))
-            lines.append(f"{c.id:>4} {r:>4} {c.fitness(r):>6.1f} {c.fitness(r) - L.fitness(r):>+6.1f} "
+            lines.append(f"{c.id:>4} {r:>4} {c.fitness(r):>6.1f} {c.fitness(r) - self.lm(r):>+6.1f} "
                          f"{c.size:>4}  {per}  {c.expr}  ({c.origin})")
         (self.run_dir / "leaderboard.txt").write_text("\n".join(lines) + "\n")
         (self.run_dir / "candidates.json").write_text(json.dumps(
@@ -562,7 +576,7 @@ class Search:
         est = int(self.n_sims + rate * max(0.0, self.args.budget_min - el))
         top = rows[0] if rows else None
         best = (f"best r{top.rung_done()} #{top.id} {top.fitness(top.rung_done()):.1f}% "
-                f"({top.fitness(top.rung_done()) - self.lmetric.fitness(top.rung_done()):+.1f} vs LMETRIC)"
+                f"({top.fitness(top.rung_done()) - self.lm(top.rung_done()):+.1f} vs LMETRIC)"
                 if top else "")
         nr = [sum(1 for c in self.cands if c.rung_done() >= r) for r in range(len(RUNGS))]
         self.log(f"{self.bar(el / self.args.budget_min)} sims {self.n_sims}/~{est} | "
@@ -607,10 +621,35 @@ class Search:
         self.log(f"SEARCH done: {self.n_sims} sims, {len(self.cands)} candidates, "
                  f"{self.n_failed} failed sims, {self.n_rejected} invalid expressions rejected")
 
-    def holdout(self):
+    def write_winner(self):
+        """winner.txt = best searched expression other than srtier (the one
+        already deployed); winner.json records where srtier itself ranked."""
         rows = [c for c in self.leaderboard() if not c.origin.startswith("import")]
-        finalists = rows[: self.args.finalists]
-        pols = [("LMETRIC", "LMETRIC", None)]
+        srt = to_str(parse(SRTIER_EXPR))
+        new = [c for c in rows if c.expr != srt]
+        if not new:
+            self.log("no searched candidate finished rung 0; no winner")
+            return rows
+        w = new[0]
+        r = w.rung_done()
+        rank_srtier = next((i for i, c in enumerate(rows) if c.expr == srt), None)
+        info = {"expr": w.expr, "id": w.id, "origin": w.origin, "rung": r,
+                "fitness": w.fitness(r), "lmetric_fitness": self.lm(r),
+                "winner_rank": rows.index(w), "srtier_rank": rank_srtier,
+                "rungs": RUNGS, "calibration": os.environ.get("SIM_CALIBRATION"),
+                "cluster_config": self.args.cluster_config}
+        (self.run_dir / "winner.txt").write_text(w.expr + "\n")
+        (self.run_dir / "winner.json").write_text(json.dumps(info, indent=1))
+        self.log(f"WINNER #{w.id} {w.expr}: rung {r} fitness {w.fitness(r):.1f} "
+                 f"(LMETRIC {self.lm(r):.1f}); srtier rank {rank_srtier}")
+        return rows
+
+    def holdout(self):
+        rows = self.write_winner()
+        srt = to_str(parse(SRTIER_EXPR))
+        finalists = [c for c in rows if c.expr != srt][: self.args.finalists]
+        pols = [("LMETRIC", "LMETRIC", None), ("LOAD", "LOAD", None),
+                ("srtier", "CUSTOM", SRTIER_EXPR)]
         pols += [(IMPORTS[e], "CUSTOM", e) for e in IMPORTS if e != LMETRIC_EXPR
                  and IMPORTS[e] in ("mixsym", "avoid", "pplusbs")]
         pols += [(f"sr#{c.id}", "CUSTOM", c.expr) for c in finalists]
@@ -647,7 +686,7 @@ class Search:
         tiers = sorted({t for r in res.values() for t in r.get("tiers", {})}, key=int)
         out.append(f"{'policy':<10} {'SLO%':>6} {'dLM pp':>12} " + " ".join(f"{w:>11}" for w in wls)
                    + "".join(f" {'T' + t + '%':>6}" for t in tiers)
-                   + f" {'TTFTms':>7} {'TPOTms':>7} {'gput/s':>7}")
+                   + f" {'TTFTms':>7} {'TPOTms':>7} {'gput/s':>7} {'L@90%':>7} {'L@95%':>7}")
         base = {w: res[(w, "LMETRIC")]["slo_pct"] for w in wls}
         for label, _, expr in pols:
             rs = [res[(w, label)] for w in wls]
@@ -663,12 +702,36 @@ class Search:
                        + " ".join(f"{s:>11.1f}" for s in slo)
                        + "".join(f" {avg(lambda r, t=t: r['tiers'].get(t, 0)):>6.1f}" for t in tiers)
                        + f" {avg(lambda r: r['mean_ttft']):>7.0f} {avg(lambda r: r['mean_tpot']):>7.1f}"
-                         f" {avg(lambda r: r['goodput_rps']):>7.3f}")
-        out += ["", "Expressions:"] + [f"  {label}: {expr or 'P*BS (builtin)'}" for label, _, expr in pols]
+                         f" {avg(lambda r: r['goodput_rps']):>7.3f}"
+                         f" {max_load_at(wls, slo, 90):>7} {max_load_at(wls, slo, 95):>7}")
+        out += ["", "L@90% / L@95% = DistServe goodput: highest load multiplier with >= 90% / 95% "
+                "SLO attainment (mean over seeds), linearly interpolated between tested loads."]
+        out += ["", "Expressions:"] + [f"  {label}: {expr or ('P*BS' if pol == 'LMETRIC' else pol) + ' (builtin)'}"
+                                     for label, pol, expr in pols]
         (self.run_dir / "final.txt").write_text("\n".join(out) + "\n")
         (self.run_dir / "holdout.json").write_text(json.dumps(
             {f"{w}__{label}": r for (w, label), r in res.items()}, indent=1))
         self.log("HOLDOUT done, table in final.txt")
+
+
+def max_load_at(wls, slo, thr) -> str:
+    """Highest load with mean SLO% >= thr, interpolated; wls named mix*-L<x>-s<seed>."""
+    by = {}
+    for w, s in zip(wls, slo):
+        try:
+            load = float(w.split("-L")[1].split("-s")[0])
+        except (IndexError, ValueError):
+            return "-"
+        by.setdefault(load, []).append(s)
+    pts = sorted((x, sum(v) / len(v)) for x, v in by.items())
+    if not pts:
+        return "-"
+    if pts[0][1] < thr:
+        return f"<{pts[0][0]:g}"
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        if y1 < thr:
+            return f"{x0 + (x1 - x0) * (y0 - thr) / (y0 - y1):.2f}"
+    return f">={pts[-1][0]:g}"
 
 
 def main():
@@ -707,7 +770,9 @@ def main():
         RUNGS[:] = [[w for w in r.split(",") if w] for r in args.rungs.split("|")]
     s = Search(args)
     s.search()
-    if not args.skip_holdout:
+    if args.skip_holdout:
+        s.write_winner()
+    else:
         s.holdout()
 
 

@@ -17,6 +17,8 @@
 #   load    = blitz-router join-shortest-weight-q   (4*waiting + bs; the simulator's LOAD)
 #   lmetric = blitz-router lmetric-q                (P * BS)
 #   srtier  = blitz-router sr-tier-q (patched in)   (P * (BS + 8*N_looser + N_stricter))
+#   srnew   = blitz-router sr-expr-q (patched in)   any SR expression, from SR_EXPR / SR_EXPR_FILE
+#             (e.g. the winner of deploy/sim/run_sim_sr.sh); only run when listed in POLICIES
 #
 # Usage
 #   1) login node, once (needs internet; python3, git, curl):
@@ -26,6 +28,9 @@
 #        sbatch deploy/real/run_real_eval.sh
 #   3) only (re)build the report of a finished run:
 #        bash deploy/real/run_real_eval.sh report $HOME/sr_real/runs/<run>
+#   4) a new SR expression next to an earlier run's baselines (GPU time only for srnew):
+#        POLICIES=srnew SR_EXPR_FILE=$HOME/sr_sim/<sr-run>/winner.txt \
+#        BASE_RUN=$HOME/sr_real/runs/<run> sbatch deploy/real/run_real_eval.sh
 #
 # All settings below can be overridden from the environment, e.g.
 #   LOADS="1 1.25" SEEDS="3" sbatch deploy/real/run_real_eval.sh   (quick: ~1 h)
@@ -42,6 +47,9 @@ POLICIES=${POLICIES:-"load lmetric srtier"}
 LOADS=${LOADS:-"0.5 0.75 1 1.25"}            # DistServe goodput needs loads below the 90% knee
 SEEDS=${SEEDS:-"3 4"}                         # seeds 3, 4 = held out in the simulator study
 CALIBRATE=${CALIBRATE:-1}                     # 1: fit isolated latency on these GPUs first
+SR_EXPR=${SR_EXPR:-}                          # srnew: expression in the simulator's CUSTOM grammar
+SR_EXPR_FILE=${SR_EXPR_FILE:-}                # srnew: or a file holding it (first line)
+BASE_RUN=${BASE_RUN:-}                        # copy other policies' CSVs + logs from this run dir
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-65536}
 BLITZ_BRANCH=${BLITZ_BRANCH:-osdi26-ae-workflow}
 BLITZ_COMMIT=${BLITZ_COMMIT:-99dab24}         # commit the patch was written against
@@ -59,7 +67,8 @@ BIN=$WORK/bin
 WL=$WORK/workloads
 PATCH=$REPO/deploy/real/blitz-router-sr-tier.patch
 
-declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=sr-tier-q)
+declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=sr-tier-q [srnew]=sr-expr-q)
+ALL_POLICIES="load lmetric srtier srnew"     # report order; setup builds all of them
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -106,11 +115,13 @@ setup() {
     # shellcheck disable=SC1091
     source "$HOME/.cargo/env"
   fi
-  for pol in $POLICIES; do
+  for pol in $ALL_POLICIES; do
     feat=${FEATURE[$pol]:-}; [ -n "$feat" ] || die "unknown policy $pol"
     log "   cargo build --features $feat"
     (cd "$SRC/blitz-router" && cargo build --release -q -p router --features "$feat")
-    cp "$SRC/blitz-router/target/release/router" "$BIN/router-$pol"
+    # copy + rename: safe while a running job executes the old binary
+    cp "$SRC/blitz-router/target/release/router" "$BIN/.router-$pol.new"
+    mv -f "$BIN/.router-$pol.new" "$BIN/router-$pol"
   done
 
   log "4/5 model $MODEL_ID -> $MODEL_DIR"
@@ -162,6 +173,7 @@ ensure_build_tools() {
 }
 
 make_workload() {  # load seed iso_model outdir
+  [ -s "$4/mix-L$1-s$2.jsonl" ] && return 0   # deterministic; never rewrite under a running job
   "$PY" "$REPO/scripts/make_mixed_workload.py" \
     --chat "$WL/src/sharegpt-llama-3.1-8b-300-sps10.jsonl" \
     --agent "$WL/src/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl" \
@@ -202,7 +214,8 @@ start_engines() {  # logdir
 }
 
 start_router() {  # policy logdir
-  setsid "$BIN/router-$1" --client-config "$2/engines.json" \
+  # SR_EXPR is read by sr-expr-q (srnew) only; the other builds ignore it.
+  SR_EXPR="$SR_EXPR" setsid "$BIN/router-$1" --client-config "$2/engines.json" \
     --hostname 127.0.0.1 --port "$ROUTER_PORT" \
     --tokenizer-name "$MODEL_DIR" --use-tokenizer --model-name "$SERVED_NAME" \
     --kvcache-block-size 16 --max-concurrent-requests 8192 \
@@ -239,8 +252,43 @@ run_one() {  # policy dataset out_csv logdir
   stop_all
 }
 
+# Checks an expression against the simulator's CUSTOM grammar (and the router's
+# sr-expr-q parser): calls add/sub/mul/pdiv (2 args), sqrtabs/logabs/square/absval
+# (+ aliases sqrt/log/abs, 1 arg), numbers, P, BS, N_stricter, N_same, N_looser.
+check_expr() {
+  ${PYTHON:-python3} - "$1" <<'EOF'
+import ast, sys
+ARITY = {"add": 2, "sub": 2, "mul": 2, "pdiv": 2, "sqrtabs": 1, "logabs": 1, "square": 1,
+         "absval": 1, "sqrt": 1, "log": 1, "abs": 1}
+VARS = {"P", "BS", "N_stricter", "N_same", "N_looser"}
+def ok(n):
+    if isinstance(n, ast.Call):
+        return (isinstance(n.func, ast.Name) and ARITY.get(n.func.id) == len(n.args)
+                and not n.keywords and all(ok(a) for a in n.args))
+    if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
+        return ok(n.operand)
+    if isinstance(n, ast.Name):
+        return n.id in VARS
+    return isinstance(n, ast.Constant) and type(n.value) in (int, float)
+try:
+    good = ok(ast.parse(sys.argv[1], mode="eval").body)
+except SyntaxError:
+    good = False
+sys.exit(0 if good else 1)
+EOF
+}
+
 experiment() {
-  [ -x "$BIN/router-srtier" ] || die "run 'bash $0 setup' on the login node first"
+  for pol in $POLICIES; do
+    [ -n "${FEATURE[$pol]:-}" ] || die "unknown policy $pol (known: $ALL_POLICIES)"
+    [ -x "$BIN/router-$pol" ] || die "no router binary for $pol: run 'bash $0 setup' on the login node first"
+  done
+  if [[ " $POLICIES " == *" srnew "* ]]; then
+    [ -z "$SR_EXPR" ] && [ -n "$SR_EXPR_FILE" ] && SR_EXPR=$(head -1 "$SR_EXPR_FILE")
+    [ -n "$SR_EXPR" ] || die "policy srnew needs SR_EXPR or SR_EXPR_FILE"
+    check_expr "$SR_EXPR" || die "SR_EXPR is not a valid expression: $SR_EXPR"
+  fi
+  [ -z "$BASE_RUN" ] || [ -d "$BASE_RUN" ] || die "BASE_RUN $BASE_RUN not found"
   for s in $SEEDS; do for L in $LOADS; do   # check before spending GPU time
     [ -s "$WL/mix-L$L-s$s.jsonl" ] \
       || die "missing $WL/mix-L$L-s$s.jsonl: run 'bash $0 setup' with the same LOADS/SEEDS first"
@@ -253,6 +301,31 @@ experiment() {
   trap 'exit 143' TERM
   log "run dir $run on $(hostname); policies: $POLICIES; loads: $LOADS; seeds: $SEEDS"
   nvidia-smi --query-gpu=index,name,memory.total --format=csv | tee "$run/gpus.txt"
+  if [[ " $POLICIES " == *" srnew "* ]]; then
+    echo "$SR_EXPR" > "$run/sr_expr.txt"
+    log "srnew = $SR_EXPR"
+  fi
+  if [ -n "$BASE_RUN" ]; then
+    # Baselines from an earlier run (same engines, workloads and router fix):
+    # copy every policy CSV that this job does not run itself.
+    log "baselines from $BASE_RUN"
+    echo "$BASE_RUN" > "$run/base_run.txt"
+    for s in $SEEDS; do for L in $LOADS; do
+      local wl=mix-L$L-s$s
+      for pol in $ALL_POLICIES; do
+        [[ " $POLICIES " == *" $pol "* ]] && continue
+        [ -s "$BASE_RUN/$wl/$pol.csv" ] || continue
+        mkdir -p "$run/$wl" "$run/logs/$wl"
+        cp "$BASE_RUN/$wl/$pol.csv" "$run/$wl/$pol.csv"
+        [ -d "$BASE_RUN/logs/$wl/$pol" ] && cp -r "$BASE_RUN/logs/$wl/$pol" "$run/logs/$wl/"
+      done
+    done; done
+    if [ -s "$BASE_RUN/iso_real.json" ]; then   # reuse the real-GPU latency fit
+      cp "$BASE_RUN/iso_real.json" "$run/"
+      [ -d "$BASE_RUN/workloads_realslo" ] && cp -r "$BASE_RUN/workloads_realslo" "$run/"
+      CALIBRATE=0
+    fi
+  fi
 
   if [ "$CALIBRATE" = 1 ]; then
     log "calibration: isolated-latency probe on the real GPUs (LMETRIC)"
@@ -280,11 +353,15 @@ experiment() {
 
 report() {  # run_dir [--slo-dir dir]
   local run=$1; shift
-  local wls=()
+  local wls=() pols=()
   for d in "$run"/mix-*; do [ -d "$d" ] && wls+=("$(basename "$d")"); done
+  [ ${#wls[@]} -gt 0 ] || { echo "no finished runs in $run"; return 0; }
+  for pol in $ALL_POLICIES; do   # every policy with at least one CSV (incl. BASE_RUN copies)
+    compgen -G "$run/mix-*/$pol.csv" >/dev/null && pols+=("$pol")
+  done
   [ "$#" -eq 0 ] && [ -d "$run/workloads_realslo" ] && set -- --slo-dir "$run/workloads_realslo"
   "$PY" "$REPO/deploy/real/make_report.py" --repo "$REPO" --run-dir "$run" \
-    --workload-dir "$WL" --policies $POLICIES --workloads "${wls[@]}" "$@"
+    --workload-dir "$WL" --policies "${pols[@]}" --workloads "${wls[@]}" "$@"
   # Router prefix-cache predictions vs engine hits (pred% tok should track hit% tok)
   echo; echo "## Router prefix-cache predictions (prompts >= 2048 tokens)"; echo '```'
   "$PY" "$REPO/deploy/real/analyze_router_log.py" "$run" | tee "$run/router_cache.txt" || true

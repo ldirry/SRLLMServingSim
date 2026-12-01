@@ -44,7 +44,7 @@ def parse_policy(spec: str) -> dict:
 
 _LAUNCH_LOCK = threading.Lock()
 _last_launch = [0.0]
-STAGGER_S = 4.0   # simultaneous starts crashed ASTRA-Sim at startup
+STAGGER_S = float(os.environ.get("SIM_STAGGER_S", 4.0))   # simultaneous starts crashed ASTRA-Sim at startup
 
 
 def run_one(wl: Path, pol: dict, args) -> tuple[Path, float, int, float]:

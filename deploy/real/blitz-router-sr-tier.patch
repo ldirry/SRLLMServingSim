@@ -1,17 +1,18 @@
 diff --git a/policy-dsl/src/check.rs b/policy-dsl/src/check.rs
-index b1f7c5d..59d0f46 100644
+index b1f7c5d..3112444 100644
 --- a/policy-dsl/src/check.rs
 +++ b/policy-dsl/src/check.rs
-@@ -40,6 +40,7 @@ const ALLOWED_FNS: &[&str] = &[
+@@ -40,6 +40,8 @@ const ALLOWED_FNS: &[&str] = &[
      "match_blocks",
      "hit_pct",
      "decode_blocks",
 +    "sr_tier_score",
++    "sr_expr_score",
      "preble_cost",
      "preble_update_after",
      // Helpers
 diff --git a/router/Cargo.toml b/router/Cargo.toml
-index 47acda0..d08fb14 100644
+index 47acda0..809ee0a 100644
 --- a/router/Cargo.toml
 +++ b/router/Cargo.toml
 @@ -26,10 +26,16 @@ nohash-hasher = "0.2.0"
@@ -32,12 +33,14 @@ index 47acda0..d08fb14 100644
  tokio = { version = "1.32.0", features = [
      "rt",
      "rt-multi-thread",
-@@ -127,6 +133,9 @@ dynamo-po-q = []
+@@ -127,6 +133,11 @@ dynamo-po-q = []
  # lmetric/ — our system
  lmetric-q = []
  
 +# srtier — SLO-tier-aware symbolic-regression policy (SRLLMServingSim)
 +sr-tier-q = []
++# sr-expr — any SR expression, read from env SR_EXPR at start-up (SRLLMServingSim)
++sr-expr-q = []
 +
  # preble/ — Preble baseline
  preble-q = []
@@ -236,7 +239,7 @@ index 5d02756..bfed91b 100644
      ///
      /// # Returns:
 diff --git a/router/src/scheduler/policies/dsl_runtime.rs b/router/src/scheduler/policies/dsl_runtime.rs
-index 34e0592..ed78aa2 100644
+index 34e0592..863e741 100644
 --- a/router/src/scheduler/policies/dsl_runtime.rs
 +++ b/router/src/scheduler/policies/dsl_runtime.rs
 @@ -33,6 +33,11 @@ pub(crate) struct Observation {
@@ -277,7 +280,7 @@ index 34e0592..ed78aa2 100644
          }
      });
      join_all(captures).await
-@@ -101,6 +114,33 @@ pub(crate) fn prefill_tokens(req: &ValidGenerateRequest, sctx: &Observation) ->
+@@ -101,6 +114,238 @@ pub(crate) fn prefill_tokens(req: &ValidGenerateRequest, sctx: &Observation) ->
      queued_tokens(sctx) + new_tokens(req, sctx)
  }
  
@@ -308,53 +311,291 @@ index 34e0592..ed78aa2 100644
 +            + cm * sctx.n_same as f64)
 +}
 +
++/// Parsed routing expression of `sr-expr-q` (grammar of the simulator's
++/// CUSTOM policy, `serving/core/router.py`).
++#[derive(Debug, Clone, PartialEq)]
++pub(crate) enum SrExpr {
++    Const(f64),
++    /// Index into `SR_VARS`.
++    Var(usize),
++    Neg(Box<SrExpr>),
++    Call(SrFn, Vec<SrExpr>),
++}
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub(crate) enum SrFn {
++    Add,
++    Sub,
++    Mul,
++    Pdiv,
++    Sqrtabs,
++    Logabs,
++    Square,
++    Absval,
++}
++
++pub(crate) const SR_VARS: [&str; 5] = ["P", "BS", "N_stricter", "N_same", "N_looser"];
++
++impl SrFn {
++    fn from_name(s: &str) -> Option<(SrFn, usize)> {
++        Some(match s {
++            "add" => (SrFn::Add, 2),
++            "sub" => (SrFn::Sub, 2),
++            "mul" => (SrFn::Mul, 2),
++            "pdiv" => (SrFn::Pdiv, 2),
++            "sqrtabs" | "sqrt" => (SrFn::Sqrtabs, 1),
++            "logabs" | "log" => (SrFn::Logabs, 1),
++            "square" => (SrFn::Square, 1),
++            "absval" | "abs" => (SrFn::Absval, 1),
++            _ => return None,
++        })
++    }
++}
++
++impl SrExpr {
++    pub(crate) fn parse(src: &str) -> Result<SrExpr, String> {
++        let mut p = SrParser { s: src.as_bytes(), i: 0 };
++        let e = p.expr()?;
++        p.ws();
++        if p.i != p.s.len() {
++            return Err(format!("trailing input at byte {}", p.i));
++        }
++        Ok(e)
++    }
++
++    /// `v` = [P, BS, N_stricter, N_same, N_looser]; same arithmetic as the
++    /// simulator (`pdiv(a, b)` = 1 if |b| <= 1e-12, `logabs` = ln(1 + |x|)).
++    pub(crate) fn eval(&self, v: &[f64; 5]) -> f64 {
++        match self {
++            SrExpr::Const(c) => *c,
++            SrExpr::Var(i) => v[*i],
++            SrExpr::Neg(e) => -e.eval(v),
++            SrExpr::Call(f, a) => {
++                let x = a[0].eval(v);
++                match f {
++                    SrFn::Add => x + a[1].eval(v),
++                    SrFn::Sub => x - a[1].eval(v),
++                    SrFn::Mul => x * a[1].eval(v),
++                    SrFn::Pdiv => {
++                        let y = a[1].eval(v);
++                        if y.abs() > 1e-12 { x / y } else { 1.0 }
++                    }
++                    SrFn::Sqrtabs => x.abs().sqrt(),
++                    SrFn::Logabs => x.abs().ln_1p(),
++                    SrFn::Square => x * x,
++                    SrFn::Absval => x.abs(),
++                }
++            }
++        }
++    }
++}
++
++struct SrParser<'a> {
++    s: &'a [u8],
++    i: usize,
++}
++
++impl SrParser<'_> {
++    fn ws(&mut self) {
++        while self.i < self.s.len() && self.s[self.i].is_ascii_whitespace() {
++            self.i += 1;
++        }
++    }
++
++    fn expr(&mut self) -> Result<SrExpr, String> {
++        self.ws();
++        let Some(&c) = self.s.get(self.i) else {
++            return Err("unexpected end of expression".into());
++        };
++        if c == b'-' {
++            self.i += 1;
++            return Ok(SrExpr::Neg(Box::new(self.expr()?)));
++        }
++        if c == b'+' {
++            self.i += 1;
++            return self.expr();
++        }
++        if c.is_ascii_digit() || c == b'.' {
++            let st = self.i;
++            while self.i < self.s.len() {
++                let d = self.s[self.i];
++                let exp_sign = (d == b'+' || d == b'-') && matches!(self.s[self.i - 1], b'e' | b'E');
++                if d.is_ascii_digit() || d == b'.' || d == b'e' || d == b'E' || exp_sign {
++                    self.i += 1;
++                } else {
++                    break;
++                }
++            }
++            let t = std::str::from_utf8(&self.s[st..self.i]).unwrap_or("");
++            return t.parse::<f64>().map(SrExpr::Const).map_err(|e| format!("bad number {t:?}: {e}"));
++        }
++        if c.is_ascii_alphabetic() || c == b'_' {
++            let st = self.i;
++            while self.i < self.s.len() && (self.s[self.i].is_ascii_alphanumeric() || self.s[self.i] == b'_') {
++                self.i += 1;
++            }
++            let name = std::str::from_utf8(&self.s[st..self.i]).unwrap_or("");
++            self.ws();
++            if self.s.get(self.i) == Some(&b'(') {
++                self.i += 1;
++                let (f, arity) = SrFn::from_name(name).ok_or_else(|| format!("unknown function {name:?}"))?;
++                let mut args = Vec::new();
++                loop {
++                    args.push(self.expr()?);
++                    self.ws();
++                    match self.s.get(self.i) {
++                        Some(b',') => self.i += 1,
++                        Some(b')') => {
++                            self.i += 1;
++                            break;
++                        }
++                        _ => return Err(format!("expected ',' or ')' at byte {}", self.i)),
++                    }
++                }
++                if args.len() != arity {
++                    return Err(format!("{name} takes {arity} argument(s), got {}", args.len()));
++                }
++                return Ok(SrExpr::Call(f, args));
++            }
++            return SR_VARS
++                .iter()
++                .position(|v| *v == name)
++                .map(SrExpr::Var)
++                .ok_or_else(|| format!("unknown variable {name:?} (allowed: {})", SR_VARS.join(", ")));
++        }
++        Err(format!("unexpected {:?} at byte {}", c as char, self.i))
++    }
++}
++
++/// The `sr-expr-q` expression: env SR_EXPR, parsed once (default `mul(P, BS)`).
++pub(crate) fn sr_expr() -> &'static SrExpr {
++    use std::sync::OnceLock;
++    static E: OnceLock<SrExpr> = OnceLock::new();
++    E.get_or_init(|| {
++        let src = std::env::var("SR_EXPR").unwrap_or_else(|_| "mul(P, BS)".to_string());
++        let e = SrExpr::parse(&src).unwrap_or_else(|err| panic!("invalid SR_EXPR {src:?}: {err}"));
++        tracing::info!(expr = %src, parsed = ?e, "SR_EXPR");
++        e
++    })
++}
++
++/// Score of `sr-expr-q` (lower wins); non-finite scores count as +inf.
++#[inline]
++pub(crate) fn sr_expr_score(req: &ValidGenerateRequest, sctx: &Observation) -> f64 {
++    let v = [
++        prefill_tokens(req, sctx) as f64,
++        (sctx.bs + 1) as f64,
++        sctx.n_stricter as f64,
++        sctx.n_same as f64,
++        sctx.n_looser as f64,
++    ];
++    let s = sr_expr().eval(&v);
++    if s.is_finite() { s } else { f64::INFINITY }
++}
++
++#[cfg(test)]
++mod sr_expr_tests {
++    use super::*;
++
++    #[test]
++    fn parses_and_evaluates_sr_grammar() {
++        let v = [1000.0, 5.0, 1.0, 2.0, 1.0];
++        let e = SrExpr::parse("mul(P, add(BS, add(mul(8, N_looser), N_stricter)))").unwrap();
++        assert_eq!(e.eval(&v), 1000.0 * (5.0 + 8.0 + 1.0));
++        let e = SrExpr::parse(" add(add(N_looser,N_same) , P) ").unwrap();
++        assert_eq!(e.eval(&v), 1003.0);
++        let e = SrExpr::parse("pdiv(P, sub(BS, 5))").unwrap();
++        assert_eq!(e.eval(&v), 1.0);
++        let e = SrExpr::parse("mul(logabs(-1.72), sqrtabs(square(-3)))").unwrap();
++        assert!((e.eval(&v) - 1.72f64.ln_1p() * 3.0).abs() < 1e-12);
++        assert_eq!(SrExpr::parse("mul(1e+04, 2.5e-1)").unwrap().eval(&v), 2500.0);
++        assert!(SrExpr::parse("mul(P)").is_err());
++        assert!(SrExpr::parse("mul(P, XP)").is_err());
++        assert!(SrExpr::parse("foo(P, BS)").is_err());
++        assert!(SrExpr::parse("mul(P, BS) x").is_err());
++    }
++}
++
  /// Number of cached prefix blocks that `req` already has at this replica.
  #[inline]
  pub(crate) fn hit_blocks(_req: &ValidGenerateRequest, sctx: &Observation) -> usize {
-@@ -403,4 +443,5 @@ pub(crate) async fn apply_default_after(
+@@ -403,4 +648,5 @@ pub(crate) async fn apply_default_after(
          prefill_tokens_inc: new_ntkns,
          all_tokens_inc: request.input_tokens.len(),
      };
 +    lmetric.tier_bs[crate::scheduler::state::tier_slot(request.slo_tier)] += 1;
  }
 diff --git a/router/src/scheduler/policies/mod.rs b/router/src/scheduler/policies/mod.rs
-index c5b8ece..a47d0aa 100644
+index c5b8ece..34f5059 100644
 --- a/router/src/scheduler/policies/mod.rs
 +++ b/router/src/scheduler/policies/mod.rs
-@@ -39,6 +39,7 @@ pub(crate) mod policy_runner;
+@@ -39,6 +39,8 @@ pub(crate) mod policy_runner;
  pub(crate) mod policy_trait;
  pub(crate) mod preble;
  pub(crate) mod simple;
++pub(crate) mod srexpr;
 +pub(crate) mod srtier;
  pub(crate) mod vllm;
  
  // Re-export concrete policy structs (each emitted by `policy!`).
-@@ -64,6 +65,8 @@ pub(crate) use preble::PrebleQ;
+@@ -64,6 +66,10 @@ pub(crate) use preble::PrebleQ;
  #[allow(unused_imports)]
  pub(crate) use simple::{JBoundMostHitQ2, JLeastWaitTokenQ, RandomQ, RoundRobinQ};
  #[allow(unused_imports)]
++pub(crate) use srexpr::SrExprQ;
++#[allow(unused_imports)]
 +pub(crate) use srtier::SrTierQ;
 +#[allow(unused_imports)]
  pub(crate) use vllm::JShortestWeightQ;
  
  use super::kvcache::BlockHashState;
-@@ -191,6 +194,8 @@ pub(crate) type TaskAssigner = PolicyRunner<RoundRobinQ>;
+@@ -191,6 +197,10 @@ pub(crate) type TaskAssigner = PolicyRunner<RoundRobinQ>;
  pub(crate) type TaskAssigner = PolicyRunner<RandomQ>;
  #[cfg(feature = "least-ttft-q")]
  pub(crate) type TaskAssigner = PolicyRunner<LeastTtftQ>;
 +#[cfg(feature = "sr-tier-q")]
 +pub(crate) type TaskAssigner = PolicyRunner<SrTierQ>;
++#[cfg(feature = "sr-expr-q")]
++pub(crate) type TaskAssigner = PolicyRunner<SrExprQ>;
  // `join-shortest-weight-q` is also the catch-all default — vLLM's
  // `4·sctx.waiting + sctx.bs` formula.
  #[cfg(any(
-@@ -214,6 +219,7 @@ pub(crate) type TaskAssigner = PolicyRunner<LeastTtftQ>;
+@@ -214,6 +224,8 @@ pub(crate) type TaskAssigner = PolicyRunner<LeastTtftQ>;
          feature = "round-robin-q",
          feature = "random-q",
          feature = "least-ttft-q",
 +        feature = "sr-tier-q",
++        feature = "sr-expr-q",
      ))
  ))]
  pub(crate) type TaskAssigner = PolicyRunner<JShortestWeightQ>;
+diff --git a/router/src/scheduler/policies/srexpr.rs b/router/src/scheduler/policies/srexpr.rs
+new file mode 100644
+index 0000000..4589050
+--- /dev/null
++++ b/router/src/scheduler/policies/srexpr.rs
+@@ -0,0 +1,21 @@
++//! `sr-expr-q` — any routing expression from the SRLLMServingSim symbolic
++//! regression, given at router start-up instead of compiled in:
++//!
++//! ```text
++//! Select min by SR_EXPR(P, BS, N_stricter, N_same, N_looser)
++//! ```
++//!
++//! `SR_EXPR` (env) uses the grammar of the simulator's CUSTOM policy
++//! (`serving/core/router.py`): calls `add sub mul pdiv sqrtabs logabs square
++//! absval` (aliases `sqrt log abs`), numeric constants and the variables
++//! P = prefill_tokens(req, sctx), BS = sctx.bs + 1, and the per-tier in-flight
++//! counts. Default `mul(P, BS)` (= `lmetric-q`). Non-finite scores count as
++//! +inf, as in the simulator. See `dsl_runtime::sr_expr_score`.
++
++use policy_dsl::policy;
++
++policy! {
++    name: SrExprQ,
++    gctx: (),
++    body: { select_min_by(&root_target(&observations), |o| sr_expr_score(req, o)) },
++}
 diff --git a/router/src/scheduler/policies/srtier.rs b/router/src/scheduler/policies/srtier.rs
 new file mode 100644
 index 0000000..08f44f7

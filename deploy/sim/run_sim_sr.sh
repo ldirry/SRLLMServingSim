@@ -1,0 +1,260 @@
+#!/bin/bash
+#SBATCH --job-name=sr-route-sim
+#SBATCH --partition=nvidiaA40
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=64
+#SBATCH --mem=160G
+#SBATCH --time=08:00:00
+#SBATCH --output=sr_sim_%j.out
+#SBATCH --error=sr_sim_%j.err
+#
+# Stage 2 of the sim-to-real pipeline, CPU only (no GPUs requested):
+#
+#   calibrate  fit the simulator's sim-to-real knobs (serving/core/calibration.py)
+#              to a real run of deploy/real/run_real_eval.sh: LOAD + LMETRIC on
+#              seed 3; then validate on held-out seed 4 and on srtier, and
+#              report the uncalibrated gap for comparison
+#   sr         symbolic-regression search (scripts/sr_search.py) on the
+#              calibrated simulator, ~60 simulations in parallel; training
+#              seeds 0-2, held-out seeds 3-4 (the real run's workloads);
+#              writes the best new expression to sr/winner.txt
+#   real       submit the GPU job that runs the winner on the real cluster
+#              (policy srnew) next to that real run's LOAD, LMETRIC and srtier
+#
+# The simulator runs in an Apptainer image of the same Docker base image as
+# scripts/docker-sim.sh (ASTRA-Sim toolchain, Python 3.10); the repository is
+# bind-mounted, so code changes need no image rebuild.
+#
+# Usage
+#   1) login node, once (needs internet; apptainer or singularity, git):
+#        bash deploy/sim/run_sim_sr.sh setup
+#      The router binary for srnew comes from the real setup (re-run it after a pull):
+#        bash deploy/real/run_real_eval.sh setup
+#   2) CPU job (all stages; the real run defaults to the newest one under ~/sr_real/runs):
+#        sbatch deploy/sim/run_sim_sr.sh
+#      e.g. queued behind a running GPU job:  sbatch --dependency=afterok:<jobid> deploy/sim/run_sim_sr.sh
+#   Overrides, e.g.  REAL_RUN=~/sr_real/runs/<run>  STAGES="sr"  CALIBRATION=<json>
+#                    SR_BUDGET_MIN=120  CHAIN_REAL=0
+set -euo pipefail
+
+# ------------------------------------------------------------------ config
+REPO=${REPO:-$HOME/SRLLMServingSim}
+SIMWORK=${SIMWORK:-$HOME/sr_sim}                  # image, python packages, traces
+REAL_WORK=${REAL_WORK:-$HOME/sr_real}             # deploy/real/run_real_eval.sh work dir
+IMAGE=${IMAGE:-docker://astrasim/tutorial-micro2024}
+SIF=${SIF:-$SIMWORK/astrasim.sif}
+PYLIB=$SIMWORK/pylib
+STAGES=${STAGES:-"calibrate sr real"}
+REAL_RUN=${REAL_RUN:-}                            # default: newest run with LOAD + LMETRIC CSVs
+CALIBRATION=${CALIBRATION:-}                      # skip 'calibrate' and use this JSON (repo-relative)
+CLUSTER_CONFIG=${CLUSTER_CONFIG:-configs/cluster/A40_4_instances_realkv.json}   # real KV capacity
+JOBS=${JOBS:-$(( ${SLURM_CPUS_PER_TASK:-8} > 8 ? ${SLURM_CPUS_PER_TASK:-8} - 4 : 4 ))}
+STAGGER_S=${STAGGER_S:-1.5}                       # gap between simulator launches
+LOADS=${LOADS:-"0.5 0.75 1 1.25"}
+CAL_SEED=${CAL_SEED:-3}                           # fit seed; the other real seed validates
+VAL_SEED=${VAL_SEED:-4}
+CAL_ROUNDS=${CAL_ROUNDS:-8}
+SR_BUDGET_MIN=${SR_BUDGET_MIN:-180}               # search phase; held-out runs come after
+SR_RUNGS=${SR_RUNGS:-"mix-L1-s0|mix-L0.75-s0,mix-L1.25-s0|mix-L0.5-s1,mix-L0.75-s1,mix-L1-s1,mix-L1.25-s1|mix-L0.5-s2,mix-L0.75-s2,mix-L1-s2,mix-L1.25-s2"}
+SR_SEED_SET=${SR_SEED_SET:-human}                 # human | lmetric | tierfree (ablations)
+CHAIN_REAL=${CHAIN_REAL:-1}                       # 1: 'real' stage submits the GPU job
+TRACE_COMMIT=${TRACE_COMMIT:-12b8bb1~1}           # last commit that tracked the source traces
+SRTIER_EXPR="mul(P, add(BS, add(mul(8, N_looser), N_stricter)))"
+
+OUT_REL=outputs/cluster/${SLURM_JOB_ID:-local-$(date +%Y%m%d-%H%M%S)}   # repo-relative
+OUT=$REPO/$OUT_REL
+
+log() { echo "[$(date +%H:%M:%S)] $*"; }
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+APPT=$(command -v apptainer || command -v singularity || true)
+
+# Run a command inside the image, in the repo, with only the env it needs.
+cexec() {
+  local envs="PYTHONPATH=$PYLIB,PYTHONNOUSERSITE=1,PYTHONUNBUFFERED=1,SIM_STAGGER_S=$STAGGER_S"
+  [ -n "${SIM_CALIBRATION:-}" ] && envs+=",SIM_CALIBRATION=$SIM_CALIBRATION"
+  "$APPT" exec --cleanenv --bind "$REPO" --bind "$SIMWORK" --pwd "$REPO" --env "$envs" "$SIF" "$@"
+}
+
+# ------------------------------------------------------------------ setup (login node)
+setup() {
+  [ -n "$APPT" ] || die "neither apptainer nor singularity found (try 'module load apptainer')"
+  mkdir -p "$SIMWORK/src" "$PYLIB"
+  cd "$REPO"
+
+  log "1/5 ASTRA-Sim sources (git submodule)"
+  git submodule update --init --recursive astra-sim
+
+  log "2/5 image $IMAGE -> $SIF"
+  [ -s "$SIF" ] || "$APPT" pull "$SIF" "$IMAGE"
+
+  log "3/5 python packages -> $PYLIB (same pins as scripts/Dockerfile.sim)"
+  if [ ! -f "$PYLIB/.done" ]; then
+    cexec pip3 install -q --no-cache-dir --target "$PYLIB" pyyaml pyinstrument rich \
+      pandas==1.5.3 numpy==1.23.5 matplotlib==3.5.3
+    cexec pip3 install -q --no-cache-dir --target "$PYLIB" ./astra-sim/extern/graph_frontend/chakra
+    touch "$PYLIB/.done"
+  fi
+
+  log "4/5 ASTRA-Sim analytical backend"
+  local bin=astra-sim/build/astra_analytical/build/AnalyticalAstra/bin/AnalyticalAstra
+  [ -x "$bin" ] || cexec bash astra-sim/build/astra_analytical/build.sh
+  [ -x "$bin" ] || die "ASTRA-Sim build failed ($bin missing)"
+
+  log "5/5 workloads (same generator, traces and SLOs as the local study)"
+  make_workloads
+
+  log "smoke test: 40 requests"
+  mkdir -p "$REPO/outputs/cluster"
+  cexec python3 -m serving --cluster-config "$CLUSTER_CONFIG" --dtype bfloat16 --block-size 16 \
+    --request-routing-policy LMETRIC --dataset workloads/slo/mix-L1-s0.jsonl --num-reqs 40 \
+    --output outputs/cluster/smoke.csv --log-interval 1000 > "$REPO/outputs/cluster/smoke.log" 2>&1 \
+    || { tail -30 "$REPO/outputs/cluster/smoke.log"; die "simulator smoke test failed"; }
+  log "   ok ($(($(wc -l < "$REPO/outputs/cluster/smoke.csv") - 1)) rows)"
+  log "setup done. Submit with:  sbatch $REPO/deploy/sim/run_sim_sr.sh"
+}
+
+make_workloads() {
+  local src=$SIMWORK/src
+  for f in sharegpt-llama-3.1-8b-300-sps10.jsonl swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
+    [ -s "$src/$f" ] || git -C "$REPO" show "$TRACE_COMMIT:workloads/$f" > "$src/$f"
+  done
+  mkdir -p "$REPO/workloads/slo"
+  for s in 0 1 2 3 4; do for L in $LOADS; do
+    local out=workloads/slo/mix-L$L-s$s.jsonl
+    [ -s "$REPO/$out" ] && continue
+    # identical to deploy/real/run_real_eval.sh make_workload (request ids and SLOs match)
+    cexec python3 scripts/make_mixed_workload.py --chat "$src/sharegpt-llama-3.1-8b-300-sps10.jsonl" \
+      --agent "$src/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl" \
+      --iso-model configs/slo/A40_llama3.1-8b_iso.json --duration 120 --chat-rps 2 --agent-sps 0.4 \
+      --load "$L" --seed "$s" --chat-tier 1:3:1.75:250:0 --output "$out" > /dev/null
+  done; done
+  # The real job's copies must be the same files, or request ids would not line up.
+  for f in "$REAL_WORK"/workloads/mix-L*-s*.jsonl; do
+    [ -f "$f" ] || continue
+    cmp -s "$f" "$REPO/workloads/slo/$(basename "$f")" \
+      || die "$(basename "$f") differs between $REAL_WORK/workloads and workloads/slo"
+  done
+}
+
+# ------------------------------------------------------------------ stages (CPU job)
+wl_list() {  # seed -> "mix-L0.5-s<seed> ..."
+  local out=()
+  for L in $LOADS; do out+=("mix-L$L-s$1"); done
+  echo "${out[@]}"
+}
+
+stage_calibrate() {
+  local cal=$OUT_REL/calib
+  log "calibrate: fit on $REAL_RUN (seed $CAL_SEED, LOAD + LMETRIC), $JOBS parallel"
+  cexec python3 scripts/fit_calibration.py search --real-dir "$REAL_RUN" --out-dir "$cal" \
+    --workloads $(wl_list "$CAL_SEED") --policy lmetric=LMETRIC --policy load=LOAD \
+    --init configs/calibration/iso_init.json --rounds "$CAL_ROUNDS" --jobs "$JOBS" \
+    --cluster-config "$CLUSTER_CONFIG" > "$OUT/calibrate.txt" 2>&1 \
+    || { tail -30 "$OUT/calibrate.txt"; die "calibration search failed"; }
+  [ -s "$REPO/$cal/best.json" ] || die "calibration wrote no best.json"
+  CALIBRATION=$cal/best.json
+  log "   best: $(tr -d '\n ' < "$REPO/$CALIBRATION" | cut -c1-300)"
+
+  # Same simulations with and without the fit, on all real workloads and
+  # policies; srtier and seed $VAL_SEED never entered the fit.
+  local wls=() s
+  for s in "$CAL_SEED" "$VAL_SEED"; do for w in $(wl_list "$s"); do wls+=("workloads/slo/$w.jsonl"); done; done
+  local pols=(--policy lmetric=LMETRIC --policy load=LOAD --policy "srtier=CUSTOM:$SRTIER_EXPR")
+  log "calibrate: validation sims (calibrated + uncalibrated)"
+  SIM_CALIBRATION=$CALIBRATION cexec python3 scripts/slo_sweep.py --out-dir "$cal/validate" \
+    --workloads "${wls[@]}" "${pols[@]}" --jobs "$JOBS" --cluster-config "$CLUSTER_CONFIG" \
+    > "$OUT/validate_sims.txt" 2>&1 || log "   some calibrated validation sims failed (see validate_sims.txt)"
+  SIM_CALIBRATION= cexec python3 scripts/slo_sweep.py --out-dir "$cal/validate_nocal" \
+    --workloads "${wls[@]}" "${pols[@]}" --jobs "$JOBS" --cluster-config "$CLUSTER_CONFIG" \
+    > "$OUT/validate_nocal_sims.txt" 2>&1 || log "   some uncalibrated validation sims failed"
+  {
+    for d in validate validate_nocal; do
+      echo "=== simulator $( [ $d = validate ] && echo CALIBRATED || echo UNCALIBRATED ) vs real ($REAL_RUN)"
+      echo "--- fit set: seed $CAL_SEED, LOAD + LMETRIC"
+      cexec python3 scripts/fit_calibration.py compare --real-dir "$REAL_RUN" --sim-dir "$cal/$d" \
+        --workloads $(wl_list "$CAL_SEED") --policy lmetric=lmetric load=load || true
+      echo "--- held out: seed $VAL_SEED, all policies"
+      cexec python3 scripts/fit_calibration.py compare --real-dir "$REAL_RUN" --sim-dir "$cal/$d" \
+        --workloads $(wl_list "$VAL_SEED") --policy lmetric=lmetric load=load srtier=srtier || true
+      echo "--- held out: srtier, seed $CAL_SEED"
+      cexec python3 scripts/fit_calibration.py compare --real-dir "$REAL_RUN" --sim-dir "$cal/$d" \
+        --workloads $(wl_list "$CAL_SEED") --policy srtier=srtier || true
+      echo
+    done
+  } > "$OUT/calibration_validation.txt" 2>&1
+  cat "$OUT/calibration_validation.txt"
+}
+
+stage_sr() {
+  [ -n "$CALIBRATION" ] || log "WARNING: no calibration; SR runs on the uncalibrated simulator"
+  local holdout
+  holdout=$(echo $(wl_list "$CAL_SEED") $(wl_list "$VAL_SEED") | tr ' ' ',')
+  log "sr: budget $SR_BUDGET_MIN min, $JOBS parallel, rungs $SR_RUNGS"
+  log "    held out: $holdout; calibration: ${CALIBRATION:-none}"
+  # Held-out baselines reuse the calibrated validation sims (same files, labels
+  # lmetric/load/srtier); the search simulates its own training baselines.
+  SIM_CALIBRATION=$CALIBRATION cexec python3 scripts/sr_search.py --run-dir "$OUT_REL/sr" \
+    --import-dir "$OUT_REL/calib/validate" --rungs "$SR_RUNGS" --holdout "$holdout" \
+    --cluster-config "$CLUSTER_CONFIG" --budget-min "$SR_BUDGET_MIN" --jobs "$JOBS" \
+    --stagger-s "$STAGGER_S" --timeout 1200 --max-rss-gb 2 --min-avail-gb 8 \
+    --finalists 3 --seed-set "$SR_SEED_SET" > "$OUT/sr_stdout.txt" 2>&1 \
+    || { tail -30 "$OUT/sr_stdout.txt"; die "SR search failed"; }
+  echo; echo "== leaderboard (top 15)"; head -16 "$OUT/sr/leaderboard.txt" || true
+  echo; echo "== held-out (simulated) "; cat "$OUT/sr/final.txt" || true
+  [ -s "$OUT/sr/winner.txt" ] && log "winner: $(cat "$OUT/sr/winner.txt")"
+}
+
+stage_real() {
+  local winner=$OUT/sr/winner.txt
+  [ -s "$winner" ] || { log "real: no winner.txt, nothing to deploy"; return 0; }
+  local cmd=(sbatch --export="ALL,POLICIES=srnew,SR_EXPR_FILE=$winner,BASE_RUN=$REAL_RUN,CALIBRATE=0"
+             "$REPO/deploy/real/run_real_eval.sh")
+  if [ "$CHAIN_REAL" = 1 ] && [ -x "$REAL_WORK/bin/router-srnew" ] && command -v sbatch >/dev/null; then
+    log "real: submitting srnew ($(cat "$winner")) next to $REAL_RUN"
+    "${cmd[@]}" || log "   sbatch failed; submit by hand: ${cmd[*]}"
+  else
+    [ -x "$REAL_WORK/bin/router-srnew" ] \
+      || log "real: $REAL_WORK/bin/router-srnew missing: run 'bash deploy/real/run_real_eval.sh setup' first"
+    log "real: submit by hand:"
+    echo "  ${cmd[*]}"
+  fi
+}
+
+run() {
+  [ -n "$APPT" ] || die "neither apptainer nor singularity found"
+  [ -s "$SIF" ] && [ -f "$PYLIB/.done" ] || die "run 'bash $0 setup' on the login node first"
+  cd "$REPO"
+  for s in 0 1 2 "$CAL_SEED" "$VAL_SEED"; do for w in $(wl_list "$s"); do
+    [ -s "workloads/slo/$w.jsonl" ] || die "missing workloads/slo/$w.jsonl: run setup first"
+  done; done
+  if [ -z "$REAL_RUN" ]; then
+    REAL_RUN=$(ls -d "$REAL_WORK"/runs/*/ 2>/dev/null | sort | while read -r d; do
+      [ -s "$d/mix-L1-s$CAL_SEED/lmetric.csv" ] && [ -s "$d/mix-L1-s$CAL_SEED/load.csv" ] && echo "${d%/}"
+    done | tail -1)
+  fi
+  [ -n "$REAL_RUN" ] && [ -d "$REAL_RUN" ] || die "no real run found; set REAL_RUN"
+  mkdir -p "$OUT"
+  log "out dir $OUT on $(hostname), $(nproc) cpus, $JOBS parallel sims; stages: $STAGES"
+  log "real run: $REAL_RUN"
+  if [ -s "$REAL_RUN/router_cache.txt" ]; then   # router fix check: pred% tok ~ hit% tok
+    echo "   router prefix-cache check of that run:"; head -8 "$REAL_RUN/router_cache.txt" | sed 's/^/   /'
+  fi
+  echo "$REAL_RUN" > "$OUT/real_run.txt"
+  for st in $STAGES; do
+    case $st in
+      calibrate) stage_calibrate ;;
+      sr)        stage_sr ;;
+      real)      stage_real ;;
+      *)         die "unknown stage $st" ;;
+    esac
+  done
+  log "done; results in $OUT"
+}
+
+case "${1:-run}" in
+  setup) setup ;;
+  run)   run ;;
+  *)     die "usage: $0 [setup|run]" ;;
+esac
