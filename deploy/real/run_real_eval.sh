@@ -285,6 +285,10 @@ report() {  # run_dir [--slo-dir dir]
   [ "$#" -eq 0 ] && [ -d "$run/workloads_realslo" ] && set -- --slo-dir "$run/workloads_realslo"
   "$PY" "$REPO/deploy/real/make_report.py" --repo "$REPO" --run-dir "$run" \
     --workload-dir "$WL" --policies $POLICIES --workloads "${wls[@]}" "$@"
+  # Router prefix-cache predictions vs engine hits (pred% tok should track hit% tok)
+  echo; echo "## Router prefix-cache predictions (prompts >= 2048 tokens)"; echo '```'
+  "$PY" "$REPO/deploy/real/analyze_router_log.py" "$run" | tee "$run/router_cache.txt" || true
+  echo '```'
 }
 
 case "${1:-run}" in
