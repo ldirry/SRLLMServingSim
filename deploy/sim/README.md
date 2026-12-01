@@ -15,9 +15,9 @@ the end submits the GPU job for the winner (`CHAIN_REAL=1`, the default).
 ## Usage
 
 ```bash
-# login node, once (internet; apptainer or singularity)
+# login node, once (internet; no apptainer needed there)
 cd ~/SRLLMServingSim && git pull
-bash deploy/sim/run_sim_sr.sh setup         # image, packages, ASTRA-Sim build, workloads, smoke test
+bash deploy/sim/run_sim_sr.sh setup         # downloads: image tarball (crane), wheels, ASTRA-Sim sources
 bash deploy/real/run_real_eval.sh setup     # rebuilds the routers, incl. router-srnew (sr-expr-q)
 
 # CPU job, after the real run with the router fix has finished
@@ -42,7 +42,16 @@ inherits it.
 | `CLUSTER_CONFIG` | `A40_4_instances_realkv.json` | KV capacity of the real engines |
 | `CHAIN_REAL` | 1 | submit the srnew GPU job at the end |
 
-Expected time: setup 20–40 min (image pull, ASTRA-Sim build). The job takes
+Apptainer exists only on the compute node, and the compute node may have no
+internet. So `setup` only downloads, on the login node. The job then finishes
+the setup on the compute node, about 10–15 min on the first run and skipped
+after that: it builds the `.sif` from the tarball, installs the wheels offline,
+builds ASTRA-Sim and runs a 40-request smoke test. Chakra is imported from its
+source tree, because pip-installing it needs git and network access. To test
+that part before the real job:
+`srun -p nvidiaA40 -c 16 --mem=32G -t 1:00:00 bash deploy/sim/run_sim_sr.sh setup-node`.
+
+Expected time: setup about 10 min, mostly the image download. The job takes
 about 1 h for calibration and validation, 3 h for the search and 10 min for the
 held-out runs.
 

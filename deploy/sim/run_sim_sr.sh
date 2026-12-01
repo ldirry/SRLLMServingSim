@@ -26,8 +26,14 @@
 # scripts/docker-sim.sh (ASTRA-Sim toolchain, Python 3.10); the repository is
 # bind-mounted, so code changes need no image rebuild.
 #
+# Setup is split, so the login node needs no apptainer and the compute node no
+# internet: 'setup' (login node) downloads the image as a tarball (crane), the
+# Python wheels and the ASTRA-Sim sources; the job itself then builds the .sif,
+# installs the wheels offline, builds ASTRA-Sim and runs a smoke test
+# (idempotent; 'setup-node' does only that part, e.g. via srun).
+#
 # Usage
-#   1) login node, once (needs internet; apptainer or singularity, git):
+#   1) login node, once (needs internet, git, python3 with pip):
 #        bash deploy/sim/run_sim_sr.sh setup
 #      The router binary for srnew comes from the real setup (re-run it after a pull):
 #        bash deploy/real/run_real_eval.sh setup
@@ -42,9 +48,12 @@ set -euo pipefail
 REPO=${REPO:-$HOME/SRLLMServingSim}
 SIMWORK=${SIMWORK:-$HOME/sr_sim}                  # image, python packages, traces
 REAL_WORK=${REAL_WORK:-$HOME/sr_real}             # deploy/real/run_real_eval.sh work dir
-IMAGE=${IMAGE:-docker://astrasim/tutorial-micro2024}
+IMAGE=${IMAGE:-astrasim/tutorial-micro2024}      # Docker Hub (same as scripts/docker-sim.sh)
 SIF=${SIF:-$SIMWORK/astrasim.sif}
+IMAGE_TAR=$SIMWORK/astrasim-image.tar             # docker-save tarball from crane (login node)
+WHEELS=$SIMWORK/wheels                            # cp310 wheels, installed offline in the image
 PYLIB=$SIMWORK/pylib
+PY_PKGS="pyyaml pyinstrument rich pandas==1.5.3 numpy==1.23.5 matplotlib==3.5.3"   # = scripts/Dockerfile.sim
 STAGES=${STAGES:-"calibrate sr real"}
 REAL_RUN=${REAL_RUN:-}                            # default: newest run with LOAD + LMETRIC CSVs
 CALIBRATION=${CALIBRATION:-}                      # skip 'calibrate' and use this JSON (repo-relative)
@@ -77,48 +86,103 @@ cexec() {
   "$APPT" exec --cleanenv --bind "$REPO" --bind "$SIMWORK" --pwd "$REPO" --env "$envs" "$SIF" "$@"
 }
 
-# ------------------------------------------------------------------ setup (login node)
+# ------------------------------------------------------------------ setup, part 1 (login node: downloads)
 setup() {
-  [ -n "$APPT" ] || die "neither apptainer nor singularity found (try 'module load apptainer')"
-  mkdir -p "$SIMWORK/src" "$PYLIB"
+  mkdir -p "$SIMWORK/src" "$SIMWORK/tools" "$WHEELS"
   cd "$REPO"
 
-  log "1/5 ASTRA-Sim sources (git submodule)"
+  log "1/4 ASTRA-Sim sources (git submodule)"
   git submodule update --init --recursive astra-sim
 
-  log "2/5 image $IMAGE -> $SIF"
-  [ -s "$SIF" ] || "$APPT" pull "$SIF" "$IMAGE"
+  log "2/4 source traces"
+  local f
+  for f in sharegpt-llama-3.1-8b-300-sps10.jsonl swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
+    [ -s "$SIMWORK/src/$f" ] || git -C "$REPO" show "$TRACE_COMMIT:workloads/$f" > "$SIMWORK/src/$f"
+  done
 
-  log "3/5 python packages -> $PYLIB (same pins as scripts/Dockerfile.sim)"
-  if [ ! -f "$PYLIB/.done" ]; then
-    cexec pip3 install -q --no-cache-dir --target "$PYLIB" pyyaml pyinstrument rich \
-      pandas==1.5.3 numpy==1.23.5 matplotlib==3.5.3
-    cexec pip3 install -q --no-cache-dir --target "$PYLIB" ./astra-sim/extern/graph_frontend/chakra
-    touch "$PYLIB/.done"
+  log "3/4 image $IMAGE -> $IMAGE_TAR"
+  if [ -s "$SIF" ] || [ -s "$IMAGE_TAR" ]; then
+    log "   already there"
+  elif [ -n "$APPT" ]; then
+    "$APPT" pull "$SIF" "docker://$IMAGE"
+  else
+    # crane (go-containerregistry): one static binary, no daemon, no root
+    local crane=$SIMWORK/tools/crane
+    if [ ! -x "$crane" ]; then
+      curl -fsSL https://github.com/google/go-containerregistry/releases/latest/download/go-containerregistry_Linux_x86_64.tar.gz \
+        | tar -xz -C "$SIMWORK/tools" crane
+    fi
+    "$crane" pull --platform linux/amd64 "$IMAGE" "$IMAGE_TAR.part"
+    mv "$IMAGE_TAR.part" "$IMAGE_TAR"
   fi
 
-  log "4/5 ASTRA-Sim analytical backend"
+  log "4/4 python wheels for the image (cp310, manylinux) -> $WHEELS"
+  local py=python3
+  [ -x "$REAL_WORK/venv/bin/python" ] && py=$REAL_WORK/venv/bin/python   # has pip
+  if [ ! -f "$WHEELS/.done" ]; then
+    # shellcheck disable=SC2086
+    "$py" -m pip download -q --only-binary=:all: --python-version 3.10 --implementation cp \
+      --platform manylinux2014_x86_64 --platform manylinux_2_17_x86_64 --platform manylinux_2_28_x86_64 \
+      -d "$WHEELS" $PY_PKGS
+    touch "$WHEELS/.done"
+  fi
+  log "setup done. The job finishes the setup on the compute node (image, ASTRA-Sim build,"
+  log "workloads, smoke test). Submit with:  sbatch $REPO/deploy/sim/run_sim_sr.sh"
+  log "To test that part now:  srun -p nvidiaA40 -c 16 --mem=32G -t 1:00:00 bash $REPO/deploy/sim/run_sim_sr.sh setup-node"
+}
+
+# ------------------------------------------------------------------ setup, part 2 (compute node; idempotent)
+node_setup() {
+  [ -n "$APPT" ] || die "neither apptainer nor singularity on $(hostname)"
+  cd "$REPO"
+  if [ ! -s "$SIF" ]; then
+    [ -s "$IMAGE_TAR" ] || die "no image: run 'bash $0 setup' on the login node first"
+    log "node setup: $SIF from $IMAGE_TAR"
+    mkdir -p "$SIMWORK/tmp"
+    APPTAINER_TMPDIR=$SIMWORK/tmp SINGULARITY_TMPDIR=$SIMWORK/tmp \
+      "$APPT" build "$SIF.part" "docker-archive://$IMAGE_TAR"
+    mv "$SIF.part" "$SIF"
+  fi
+  if [ ! -f "$PYLIB/.done" ]; then
+    [ -f "$WHEELS/.done" ] || die "no wheels: run 'bash $0 setup' on the login node first"
+    log "node setup: python packages (offline) -> $PYLIB"
+    # shellcheck disable=SC2086
+    cexec pip3 install -q --no-index --find-links "$WHEELS" --target "$PYLIB" $PY_PKGS
+    touch "$PYLIB/.done"
+  fi
   local bin=astra-sim/build/astra_analytical/build/AnalyticalAstra/bin/AnalyticalAstra
-  [ -x "$bin" ] || cexec bash astra-sim/build/astra_analytical/build.sh
-  [ -x "$bin" ] || die "ASTRA-Sim build failed ($bin missing)"
-
-  log "5/5 workloads (same generator, traces and SLOs as the local study)"
+  if [ ! -x "$bin" ]; then
+    # also generates chakra's et_def_pb2.py with the image's protoc (matches its protobuf runtime)
+    log "node setup: ASTRA-Sim analytical backend"
+    cexec bash astra-sim/build/astra_analytical/build.sh > "$SIMWORK/astra_build.log" 2>&1 \
+      || { tail -30 "$SIMWORK/astra_build.log"; die "ASTRA-Sim build failed"; }
+    [ -x "$bin" ] || die "ASTRA-Sim build failed ($bin missing)"
+  fi
+  # Chakra from its source tree (the simulator only needs chakra.src.converter
+  # and the generated protobuf code), not pip: its install needs git + network.
+  local ck=$REPO/astra-sim/extern/graph_frontend/chakra
+  mkdir -p "$PYLIB/chakra"
+  ln -sfn "$ck/src" "$PYLIB/chakra/src"
+  ln -sfn "$ck/schema" "$PYLIB/chakra/schema"
+  cexec python3 -c "from chakra.src.converter.llm_converter import LLMConverter" \
+    || die "chakra import failed inside the image"
   make_workloads
-
-  log "smoke test: 40 requests"
-  mkdir -p "$REPO/outputs/cluster"
-  cexec python3 -m serving --cluster-config "$CLUSTER_CONFIG" --dtype bfloat16 --block-size 16 \
-    --request-routing-policy LMETRIC --dataset workloads/slo/mix-L1-s0.jsonl --num-reqs 40 \
-    --output outputs/cluster/smoke.csv --log-interval 1000 > "$REPO/outputs/cluster/smoke.log" 2>&1 \
-    || { tail -30 "$REPO/outputs/cluster/smoke.log"; die "simulator smoke test failed"; }
-  log "   ok ($(($(wc -l < "$REPO/outputs/cluster/smoke.csv") - 1)) rows)"
-  log "setup done. Submit with:  sbatch $REPO/deploy/sim/run_sim_sr.sh"
+  if [ ! -s "$SIMWORK/.smoke_ok" ]; then
+    log "node setup: smoke test (40 requests)"
+    mkdir -p "$REPO/outputs/cluster"
+    cexec python3 -m serving --cluster-config "$CLUSTER_CONFIG" --dtype bfloat16 --block-size 16 \
+      --request-routing-policy LMETRIC --dataset workloads/slo/mix-L1-s0.jsonl --num-reqs 40 \
+      --output outputs/cluster/smoke.csv --log-interval 1000 > "$REPO/outputs/cluster/smoke.log" 2>&1 \
+      || { tail -30 "$REPO/outputs/cluster/smoke.log"; die "simulator smoke test failed"; }
+    echo "$(($(wc -l < "$REPO/outputs/cluster/smoke.csv") - 1)) rows" > "$SIMWORK/.smoke_ok"
+    log "   ok ($(cat "$SIMWORK/.smoke_ok"))"
+  fi
 }
 
 make_workloads() {
   local src=$SIMWORK/src
   for f in sharegpt-llama-3.1-8b-300-sps10.jsonl swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
-    [ -s "$src/$f" ] || git -C "$REPO" show "$TRACE_COMMIT:workloads/$f" > "$src/$f"
+    [ -s "$src/$f" ] || die "missing trace $src/$f: run 'bash $0 setup' on the login node first"
   done
   mkdir -p "$REPO/workloads/slo"
   for s in 0 1 2 3 4; do for L in $LOADS; do
@@ -223,8 +287,7 @@ stage_real() {
 }
 
 run() {
-  [ -n "$APPT" ] || die "neither apptainer nor singularity found"
-  [ -s "$SIF" ] && [ -f "$PYLIB/.done" ] || die "run 'bash $0 setup' on the login node first"
+  node_setup
   cd "$REPO"
   for s in 0 1 2 "$CAL_SEED" "$VAL_SEED"; do for w in $(wl_list "$s"); do
     [ -s "workloads/slo/$w.jsonl" ] || die "missing workloads/slo/$w.jsonl: run setup first"
@@ -254,7 +317,8 @@ run() {
 }
 
 case "${1:-run}" in
-  setup) setup ;;
-  run)   run ;;
-  *)     die "usage: $0 [setup|run]" ;;
+  setup)      setup ;;
+  setup-node) node_setup; log "node setup done" ;;
+  run)        run ;;
+  *)          die "usage: $0 [setup|setup-node|run]" ;;
 esac
