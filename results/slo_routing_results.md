@@ -588,6 +588,74 @@ router's queued-prefill counter is broken.**
 PolyServe job 10628 failed in profiling (aiohttp ServerDisconnectedError when reusing an
 idle keep-alive connection). Fixed: no connection reuse, retry before the first token.
 
+## Final real comparison on the fixed router (job 10632, seeds 3 and 4, 40 runs, 0 failed)
+
+LMETRIC, PolyServe, srtier and sr#351 (label srnew) were re-run on the router with the
+counter fix. LOAD does not use P, so it is copied from job 10623. Report:
+`~/sr_real/runs/20261203-174931-10632/report.md`.
+
+- PolyServe latency model, profiled on GPU 0:
+  - TTFT = 0.20 ms/token × (queued + new tokens) + 9.8 ms × in-flight requests
+    (R² 0.85, MAE 521 ms);
+  - TPOT = 30.3 + 0.064 × (in-flight + 1) + 0.23 × in-flight ktok
+    (R² 0.994, MAE 0.8 ms);
+  - SLO scale 0.8, tuned on training seed 0 at x1 and x1.25. Over the grid
+    0.6 / 0.8 / 1.0 it gave 82/93/91 % at x1 and 69/79/74 % at x1.25, so 0.8 is an
+    interior optimum.
+
+SLO% with the simulator SLOs, mean of the two seeds. Brackets: chat T1 / agent T2 at x1.25.
+
+| Policy | x0.5 | x0.75 | x1 | x1.25 | mean | Δ LMETRIC | x1-x1.25 | TTFT / TPOT ms | goodput req/s | L@90% | L@95% |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| LOAD | 89.9 | 77.3 | 67.8 | 62.1 [17/78] | 74.3 | -15.7 | 65.0 | 337 / 53.1 | 1.86 | < x0.5 | < x0.5 |
+| LMETRIC | 99.7 | 96.0 | 84.4 | 80.0 [28/99] | 90.0 | — | 82.2 | 200 / 47.1 | 2.46 | x0.88 | x0.77 |
+| PolyServe | 97.8 | 96.8 | 90.6 | 77.0 [32/93] | 90.6 | +0.6 | 83.8 | 261 / 59.7 | 1.88 | x1.01 | x0.82 |
+| srtier (seeded SR) | 99.7 | 99.2 | **98.3** | **90.9** [73/98] | **97.0** | **+7.0** | **94.6 (+12.4)** | 218 / 50.4 | 2.41 | **≥ x1.25 (≥ +42%)** | **x1.11 (+44%)** |
+| sr#351 (SR from scratch) | 99.7 | 97.9 | 93.4 | 79.4 [26/99] | 92.6 | +2.6 | 86.4 (+4.2) | 209 / 50.3 | 2.22 | x1.06 (+20%) | x0.91 (+18%) |
+
+With the SLOs fitted on the real GPUs, the means are:
+
+| Policy | SLO% | Δ LMETRIC | L@90% | L@95% |
+|---|---|---|---|---|
+| LOAD | 79.2 | -13.0 | x0.61 | < x0.5 |
+| LMETRIC | 92.2 | — | x0.94 | x0.83 |
+| PolyServe | 93.4 | +1.2 | x1.10 | x0.99 |
+| srtier | 98.8 | +6.5 | ≥ x1.25 | ≥ x1.25 |
+| sr#351 | 94.6 | +2.4 | x1.12 | x1.03 |
+
+- **Effect of the counter fix on the earlier real numbers** (simulator SLOs, mean):
+  - LMETRIC 89.1 → 90.0 and srtier 96.4 → 97.0, so their earlier results stand.
+  - sr#351 88.7 → 92.6: no collapse at x1 anymore (63.3 → 93.4).
+- **The simulator now predicts the real router.** Held-out sim vs real, per load:
+  - LMETRIC: 99.2/97.1/82.1/78.7 vs 99.7/96.0/84.4/80.0 (max error 2.3 pp);
+  - srtier: 99.5/98.9/97.7/89.4 vs 99.7/99.2/98.3/90.9 (max 1.5 pp);
+  - sr#351: 99.8/99.3/97.5/85.9 vs 99.7/97.9/93.4/79.4. The simulator overestimates
+    sr#351 by 4-6.5 pp at x1-x1.25, but the ranking is the same in sim and real.
+- **From-scratch SR vs the target.** sr#351 beats LMETRIC at x1 (+9.0 pp; +12.3 / +5.7
+  for the two seeds), but at x1.25 it is level with LMETRIC.
+  - Chat T1 at x1.25 falls to 22-29 %, as for LMETRIC. Its N_looser term is only a
+    tie-breaker next to P², so it does not keep chat away from replicas busy with agents.
+  - The tier-aware penalty that makes srtier work (P × 8·N_looser) was not found in the
+    2 h search. The fitness hardly rewards it: training fitness was 95.8 for sr#351 vs
+    96.2 for sr#13. The mean over x0.5-x1.25 is dominated by the easy loads, where every
+    policy is near 99 %.
+  - In simulation the difference is visible only at x1.25 (85.9 vs 89.4-90.1).
+- **Goodput (SLO-met / makespan) is not a good headline metric here.** At x0.5 every
+  policy except LOAD meets 97-100 % of SLOs, yet throughput differs by up to 21 %
+  (LMETRIC 1.91-1.96, srtier 1.75-1.76, PolyServe 1.51-1.64 req/s). The request set is
+  the same for all policies, so the makespan must differ; this metric mostly measures the
+  drain after the last arrival (likely the last long agent decodes), not routing quality
+  inside the SLO.
+  - The DistServe-style goodput (L@90 / L@95: the maximum load at the target
+    attainment) is the one to report: srtier +42-44 % over LMETRIC, sr#351 +18-20 %,
+    PolyServe +6-15 %.
+- **PolyServe** is level with LMETRIC on mean SLO%.
+  - It is better at x1 (chat 81 vs 43 %) and worse at x1.25.
+  - It has the highest TPOT (59.7 ms mean, p99 up to 120 ms) and the lowest prefix-hit
+    rate of the cache-aware policies (86-90 % vs 91 %).
+  - Its TTFT model is the weak part (MAE 521 ms). P-based TTFT is hard to fit linearly
+    over a prefix-cached, mixed-length workload.
+
 ## Next
 
 -1. Paper premise = SR from the raw features only (P, BS, N_stricter, N_same, N_looser).
