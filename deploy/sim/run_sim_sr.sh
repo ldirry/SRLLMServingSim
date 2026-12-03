@@ -69,6 +69,7 @@ CAL_ROUNDS=${CAL_ROUNDS:-4}
 SR_BUDGET_MIN=${SR_BUDGET_MIN:-180}               # search phase; held-out runs come after
 SR_RUNGS=${SR_RUNGS:-"mix-L1-s0|mix-L0.75-s0,mix-L1.25-s0|mix-L0.5-s1,mix-L0.75-s1,mix-L1-s1,mix-L1.25-s1|mix-L0.5-s2,mix-L0.75-s2,mix-L1-s2,mix-L1.25-s2"}
 SR_SEED_SET=${SR_SEED_SET:-human}                 # human | lmetric | tierfree (ablations)
+IMPORT_DIR=${IMPORT_DIR:-}                        # held-out baseline CSVs; default: this job's calib/validate
 CHAIN_REAL=${CHAIN_REAL:-1}                       # 1: 'real' stage submits the GPU job
 TRACE_COMMIT=${TRACE_COMMIT:-12b8bb1~1}           # last commit that tracked the source traces
 SRTIER_EXPR="mul(P, add(BS, add(mul(8, N_looser), N_stricter)))"
@@ -276,7 +277,7 @@ stage_sr() {
   # Held-out baselines reuse the calibrated validation sims (same files, labels
   # lmetric/load/srtier); the search simulates its own training baselines.
   SIM_CALIBRATION=$CALIBRATION cexec python3 scripts/sr_search.py --run-dir "$OUT_REL/sr" \
-    --import-dir "$OUT_REL/calib/validate" --rungs "$SR_RUNGS" --holdout "$holdout" \
+    --import-dir "${IMPORT_DIR:-$OUT_REL/calib/validate}" --rungs "$SR_RUNGS" --holdout "$holdout" \
     --cluster-config "$CLUSTER_CONFIG" --budget-min "$SR_BUDGET_MIN" --jobs "$JOBS" \
     --stagger-s "$STAGGER_S" --timeout 1200 --max-rss-gb 2 --min-avail-gb 8 \
     --finalists 3 --seed-set "$SR_SEED_SET" > "$OUT/sr_stdout.txt" 2>&1 \

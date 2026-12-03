@@ -1,0 +1,178 @@
+=== job log
+[21:39:09] out dir /home/ldirry/SRLLMServingSim/outputs/cluster/10622 on kcs-cc-202, 64 cpus, 60 parallel sims; stages: validate sr real
+[21:39:09] real run: /home/ldirry/sr_real/runs/20261201-143211-10619
+   router prefix-cache check of that run:
+   prompts >= 2048 tokens; percentages of those requests unless noted
+   workload       policy       n hit% tok pred% tok pred ok pred>act pred<50% act<10%
+   mix-L0.5-s3    lmetric    315     91.2      91.2   100.0      0.0      4.8     3.2
+   mix-L0.5-s3    load       315     74.4      74.4   100.0      0.0     25.1    18.7
+   mix-L0.5-s3    srtier     315     89.1      89.1   100.0      0.0      7.0     5.7
+   mix-L0.5-s4    lmetric    279     91.4      91.4   100.0      0.0      3.6     2.5
+   mix-L0.5-s4    load       279     74.9      74.9   100.0      0.0     22.9    15.4
+   mix-L0.5-s4    srtier     279     90.9      90.9   100.0      0.0      4.7     3.6
+[21:39:09] calibrate: validation sims (calibrated + uncalibrated)
+=== simulator CALIBRATED vs real (/home/ldirry/sr_real/runs/20261201-143211-10619)
+--- fit set: seed 3, LOAD + LMETRIC
+workload       policy    SLO sim/real  T1 sim/real  T2 sim/real   T1 TTFT p50   T2 TTFT p50   T2 TTFT p90     T1 TPOT     T2 TPOT
+mix-L0.5-s3    lmetric      98.6/99.2        95/99       100/99       143/157       160/142       320/307   39.6/39.4   41.8/40.0
+mix-L0.5-s3    load         86.9/87.7        92/92        85/86       147/155       220/179       861/767   42.6/42.6   42.8/42.8
+mix-L0.75-s3   lmetric      96.5/94.1        89/83        99/98       156/167       168/164       386/448   43.6/43.9   45.0/45.4
+mix-L0.75-s3   load         76.4/74.6        56/53        84/82       157/163       243/231       951/956   48.0/48.6   48.3/49.0
+mix-L1-s3      lmetric      82.1/83.0        33/38       100/99       173/184       170/161       331/341   50.7/49.6   49.1/48.6
+mix-L1-s3      load         67.9/69.9        28/32        82/84       178/182       247/228       881/840   55.7/56.2   55.1/54.8
+mix-L1.25-s3   lmetric      78.0/78.0        21/20        99/99       192/207       197/185       380/387   57.7/57.8   55.8/55.5
+mix-L1.25-s3   load         60.9/61.3        17/17        77/77       193/200       270/262     1232/1240   65.2/67.8   64.2/66.5
+score 0.208   mean |SLO% sim - real| = 1.1 pp over 8 runs
+--- held out: seed 4, all policies
+workload       policy    SLO sim/real  T1 sim/real  T2 sim/real   T1 TTFT p50   T2 TTFT p50   T2 TTFT p90     T1 TPOT     T2 TPOT
+mix-L0.5-s4    lmetric      99.8/99.8       100/99      100/100       146/164       146/127       268/285   38.5/37.8   38.9/38.3
+mix-L0.5-s4    load         91.2/92.1        98/98        89/90       144/164       220/153       764/656   41.3/40.8   40.1/39.7
+mix-L0.5-s4    srtier       99.3/99.1       98/100       100/99       150/156       159/152       328/327   35.8/35.4   45.7/45.5
+mix-L0.75-s4   lmetric      97.6/98.7        93/96      100/100       146/168       160/141       301/287   42.4/42.6   43.3/41.7
+mix-L0.75-s4   load         82.4/80.0        73/64        87/87       151/162       205/193       751/849   46.7/47.0   44.8/45.3
+mix-L0.75-s4   srtier       99.4/98.6      100/100        99/98       140/146       172/183       335/387   39.5/37.4   48.6/53.5
+mix-L1-s4      lmetric      82.0/80.8        34/31        99/99       172/193       177/172       368/399   52.2/51.6   50.2/50.2
+mix-L1-s4      load         66.1/65.7        27/21        80/82       175/190       270/240      1051/998   58.0/59.2   57.4/57.9
+mix-L1-s4      srtier       98.4/96.0      100/100        98/95       149/156       210/222       466/481   42.3/41.2   60.1/64.2
+mix-L1.25-s4   lmetric      79.4/79.4        24/28        99/98       188/201       194/188       397/472   58.4/57.6   55.7/55.6
+mix-L1.25-s4   load         61.5/62.8        18/18        77/79       194/201       273/244     1200/1142   66.6/68.7   64.8/67.0
+mix-L1.25-s4   srtier       85.7/91.9        75/97        90/90       160/173       217/207       499/534   47.1/45.7   65.3/65.9
+score 0.582   mean |SLO% sim - real| = 1.4 pp over 12 runs
+--- held out: srtier, seed 3
+workload       policy    SLO sim/real  T1 sim/real  T2 sim/real   T1 TTFT p50   T2 TTFT p50   T2 TTFT p90     T1 TPOT     T2 TPOT
+mix-L0.5-s3    srtier       99.6/99.2       100/99        99/99       137/150       166/164       331/350   36.7/35.7   45.8/47.8
+mix-L0.75-s3   srtier       98.4/98.7       100/99        98/99       141/149       191/183       472/449   38.9/38.1   51.8/52.6
+mix-L1-s3      srtier       96.9/98.4       98/100        96/98       148/158       207/206       475/442   42.1/41.5   60.3/60.7
+mix-L1.25-s3   srtier       93.1/89.4        85/99        96/86       164/165       218/222       509/600   46.6/43.9   64.7/68.5
+score 0.600   mean |SLO% sim - real| = 1.5 pp over 4 runs
+
+=== simulator UNCALIBRATED vs real (/home/ldirry/sr_real/runs/20261201-143211-10619)
+--- fit set: seed 3, LOAD + LMETRIC
+workload       policy    SLO sim/real  T1 sim/real  T2 sim/real   T1 TTFT p50   T2 TTFT p50   T2 TTFT p90     T1 TPOT     T2 TPOT
+mix-L0.5-s3    lmetric      99.4/99.2        98/99       100/99       126/157       107/142       304/307   36.9/39.4   39.2/40.0
+mix-L0.5-s3    load         91.0/87.7        97/92        89/86       132/155       137/179       774/767   39.5/42.6   40.4/42.8
+mix-L0.75-s3   lmetric      99.7/94.1        99/83       100/98       135/167       112/164       320/448   40.6/43.9   41.4/45.4
+mix-L0.75-s3   load         83.8/74.6        75/53        87/82       140/163       181/231       893/956   44.2/48.6   45.3/49.0
+mix-L1-s3      lmetric      90.7/83.0        66/38       100/99       151/184       126/161       272/341   46.1/49.6   45.7/48.6
+mix-L1-s3      load         70.2/69.9        35/32        83/84       160/182       210/228       840/840   52.2/56.2   50.9/54.8
+mix-L1.25-s3   lmetric      81.8/78.0        35/20        99/99       164/207       148/185       380/387   52.2/57.8   51.5/55.5
+mix-L1.25-s3   load         65.4/61.3        23/17        81/77       168/200       214/262     1210/1240   59.3/67.8   59.4/66.5
+score 2.307   mean |SLO% sim - real| = 4.3 pp over 8 runs
+--- held out: seed 4, all policies
+workload       policy    SLO sim/real  T1 sim/real  T2 sim/real   T1 TTFT p50   T2 TTFT p50   T2 TTFT p90     T1 TPOT     T2 TPOT
+mix-L0.5-s4    lmetric      99.8/99.8       100/99      100/100       127/164        97/127       241/285   36.3/37.8   35.7/38.3
+mix-L0.5-s4    load         91.2/92.1        98/98        89/90       134/164       145/153       622/656   38.4/40.8   37.8/39.7
+mix-L0.5-s4    srtier       99.8/99.1      100/100       100/99       128/156       116/152       284/327   33.5/35.4   43.4/45.5
+mix-L0.75-s4   lmetric      99.7/98.7        99/96      100/100       138/168       107/141       243/287   39.4/42.6   39.4/41.7
+mix-L0.75-s4   load         89.7/80.0        91/64        89/87       134/162       136/193       634/849   42.9/47.0   41.6/45.3
+mix-L0.75-s4   srtier       99.2/98.6      100/100        99/98       119/146       137/183       309/387   35.4/37.4   49.9/53.5
+mix-L1-s4      lmetric      87.6/80.8        54/31       100/99       155/193       129/172       302/399   47.8/51.6   46.7/50.2
+mix-L1-s4      load         70.3/65.7        33/21        84/82       156/190       187/240       894/998   53.2/59.2   51.9/57.9
+mix-L1-s4      srtier       98.9/96.0      100/100        99/95       129/156       173/222       412/481   38.5/41.2   57.3/64.2
+mix-L1.25-s4   lmetric      84.0/79.4        40/28       100/98       164/201       146/188       348/472   52.1/57.6   52.0/55.6
+mix-L1.25-s4   load         66.5/62.8        31/18        79/79       177/201       209/244     1111/1142   60.5/68.7   60.5/67.0
+mix-L1.25-s4   srtier       99.0/91.9        99/97        99/90       142/173       174/207       443/534   42.3/45.7   61.6/65.9
+score 2.125   mean |SLO% sim - real| = 3.5 pp over 12 runs
+--- held out: srtier, seed 3
+workload       policy    SLO sim/real  T1 sim/real  T2 sim/real   T1 TTFT p50   T2 TTFT p50   T2 TTFT p90     T1 TPOT     T2 TPOT
+mix-L0.5-s3    srtier       99.8/99.2       100/99       100/99       118/150       131/164       340/350   33.9/35.7   45.7/47.8
+mix-L0.75-s3   srtier       98.9/98.7        99/99        99/99       123/149       139/183       416/449   36.2/38.1   48.6/52.6
+mix-L1-s3      srtier       98.8/98.4       98/100        99/98       133/158       158/206       358/442   38.2/41.5   57.6/60.7
+mix-L1.25-s3   srtier       98.8/89.4       100/99        98/86       140/165       178/222       429/600   41.6/43.9   62.6/68.5
+score 1.490   mean |SLO% sim - real| = 2.7 pp over 4 runs
+
+[21:47:28] sr: budget 180 min, 60 parallel, rungs mix-L1-s0|mix-L0.75-s0,mix-L1.25-s0|mix-L0.5-s1,mix-L0.75-s1,mix-L1-s1,mix-L1.25-s1|mix-L0.5-s2,mix-L0.75-s2,mix-L1-s2,mix-L1.25-s2
+[21:47:28]     held out: mix-L0.5-s3,mix-L0.75-s3,mix-L1-s3,mix-L1.25-s3,mix-L0.5-s4,mix-L0.75-s4,mix-L1-s4,mix-L1.25-s4; calibration: configs/calibration/real_10619.json
+
+== leaderboard (top 15)
+  id rung   fit%    dLM size    mix-L1-s0 mix-L0.75-s0 mix-L1.25-s0 mix-L0.5-s1 mix-L0.75-s1   mix-L1-s1 mix-L1.25-s1 mix-L0.5-s2 mix-L0.75-s2   mix-L1-s2 mix-L1.25-s2  expression (origin)
+  13    3   96.2   +8.2    7         98.7        98.8        95.9        99.8        99.3        95.0        84.1        99.8        99.4        98.7        88.9  add(mul(P, BS), mul(2000, N_looser))  (human)
+ 504    3   96.3   +8.2   11         98.7        99.0        96.0        99.6        98.4        95.0        84.8        99.8        99.4        98.3        89.7  add(mul(P, BS), mul(add(1980, mul(16, N_same)), N_looser))  (const(#437))
+ 422    3   96.1   +8.1   11         98.5        99.1        96.3        99.4        99.3        94.5        83.0        99.4        99.9        98.2        89.7  add(add(mul(P, BS), mul(0.25, N_same)), mul(2490, N_looser))  (augment(#298))
+ 465    3   96.1   +8.1   11         98.5        99.1        96.3        99.4        99.3        94.5        83.0        99.4        99.9        98.2        89.0  add(add(mul(P, BS), mul(8, N_same)), mul(2490, N_looser))  (augment(#298))
+ 549    3   96.1   +8.1   11         98.5        99.1        96.3        99.4        99.3        94.5        83.0        99.4        99.9        98.2        89.0  add(add(mul(P, BS), mul(6.52, N_same)), mul(2490, N_looser))  (const(#465))
+ 478    3   96.1   +8.1   13         98.0        99.0        96.2        99.4        99.3        94.5        83.7        99.4        99.9        98.5        89.0  add(mul(P, add(mul(P, BS), mul(2420, N_looser))), mul(6, N_same))  (augment(#319))
+ 271    3   95.9   +7.9    7         98.7        98.4        96.5        99.8        97.7        95.0        83.3        99.8        98.5        98.4        89.2  add(mul(P, BS), mul(2120, N_looser))  (const(#174))
+ 469    3   96.0   +8.0   13         97.9        99.0        96.2        99.4        99.3        94.5        84.0        99.4        99.3        98.5        89.0  mul(add(P, mul(0.25, N_same)), add(mul(P, BS), mul(2420, N_looser)))  (augment(#319))
+ 298    3   95.9   +7.9    7         98.7        99.1        96.3        99.8        99.3        93.3        83.0        99.4        99.6        98.1        88.3  add(mul(P, BS), mul(2490, N_looser))  (const(#174))
+ 523    3   95.9   +7.9   11         98.7        99.0        96.3        99.6        99.0        92.9        81.9        99.8        99.2        98.7        89.6  add(mul(add(P, mul(3, N_stricter)), BS), mul(2490, N_looser))  (augment(#298))
+ 589    3   95.9   +7.9   13         98.6        99.1        96.2        99.6        99.2        93.1        82.3        99.6        99.2        98.9        89.2  mul(add(P, mul(6, N_stricter)), add(mul(P, BS), mul(2420, N_looser)))  (augment(#319))
+ 358    3   95.9   +7.9   13         98.7        99.0        96.2        99.8        98.8        90.4        84.7        99.6        99.6        99.1        89.1  mul(P, add(BS, mul(P, add(BS, add(mul(4.91, N_looser), N_stricter)))))  (const(#140))
+ 237    3   95.8   +7.8    9         98.6        99.0        96.2        99.8        98.9        91.7        83.2        99.8        99.6        98.9        88.3  mul(P, add(mul(P, BS), mul(2580, N_looser)))  (xover(#140,#174))
+ 514    3   95.9   +7.9   11         98.7        99.0        96.3        99.6        99.0        92.9        81.9        99.8        99.2        98.7        89.3  add(add(mul(P, BS), mul(16, N_stricter)), mul(2490, N_looser))  (augment(#298))
+ 565    3   95.9   +7.9   11         98.7        99.0        96.3        99.6        99.0        92.9        81.9        99.8        99.2        98.7        89.3  add(add(mul(P, BS), add(16, N_stricter)), mul(2490, N_looser))  (point(#514))
+
+== held-out (simulated)
+Held-out evaluation (seeds never seen by the search)
+
+policy       SLO%       dLM pp mix-L0.5-s3 mix-L0.75-s3   mix-L1-s3 mix-L1.25-s3 mix-L0.5-s4 mix-L0.75-s4   mix-L1-s4 mix-L1.25-s4    T1%    T2%  TTFTms  TPOTms  gput/s   L@90%   L@95%
+LMETRIC      89.2   +0.0±0.0         98.6        96.5        82.1        78.0        99.8        97.6        82.0        79.4   61.0   99.5     205    47.6   2.352    0.87    0.78
+LOAD         74.2  -15.1±3.6         86.9        76.4        67.9        60.9        91.2        82.4        66.1        61.5   51.1   82.5     352    52.4   1.847    <0.5    <0.5
+srtier       96.4   +7.1±7.2         99.6        98.4        96.9        93.1        99.3        99.4        98.4        85.7   94.5   97.0     226    51.5   2.398    1.23    1.08
+mixsym       94.0   +4.7±4.9         98.4        98.2        90.9        85.6        98.5        99.0        93.9        87.1   99.4   92.0     241    54.7   2.254    1.10    0.90
+avoid        95.5   +6.3±6.7         98.8        99.3        98.1        85.2        99.3        99.5        98.7        85.0   86.6   98.7     217    49.2   2.487    1.16    1.06
+pplusbs      96.0   +6.7±6.7         99.0        97.2        96.7        91.9       100.0        98.4        94.3        90.3   88.6   98.6     230    55.7   2.239  >=1.25    1.03
+sr#13        96.7   +7.5±7.1         99.6        98.2        98.1        92.3        99.6        99.8        98.1        87.9   90.8   98.8     217    49.5   2.510  >=1.25    1.10
+sr#504       96.8   +7.5±6.9         99.6        98.9        98.0        91.4        99.6        99.8        97.9        89.0   91.0   98.8     217    49.4   2.575  >=1.25    1.09
+sr#422       96.5   +7.3±6.8         99.6        98.9        98.5        89.5        99.3       100.0        97.6        88.7   89.7   99.0     218    49.4   2.558    1.22    1.08
+
+L@90% / L@95% = DistServe goodput: highest load multiplier with >= 90% / 95% SLO attainment (mean over seeds), linearly interpolated between tested loads.
+
+Expressions:
+  LMETRIC: P*BS (builtin)
+  LOAD: LOAD (builtin)
+  srtier: mul(P, add(BS, add(mul(8, N_looser), N_stricter)))
+  mixsym: mul(P, add(BS, mul(4, add(N_stricter, N_looser))))
+  avoid: mul(P, add(BS, mul(4, N_looser)))
+  pplusbs: add(P, BS)
+  sr#13: add(mul(P, BS), mul(2000, N_looser))
+  sr#504: add(mul(P, BS), mul(add(1980, mul(16, N_same)), N_looser))
+  sr#422: add(add(mul(P, BS), mul(0.25, N_same)), mul(2490, N_looser))
+[00:57:32] winner: add(mul(P, BS), mul(2000, N_looser))
+[00:57:32] real: submitting srnew (add(mul(P, BS), mul(2000, N_looser))) next to /home/ldirry/sr_real/runs/20261201-143211-10619
+Submitted batch job 10623
+[00:57:32] done; results in /home/ldirry/SRLLMServingSim/outputs/cluster/10622
+
+=== winner.json
+{
+ "expr": "add(mul(P, BS), mul(2000, N_looser))",
+ "id": 13,
+ "origin": "human",
+ "rung": 3,
+ "fitness": 96.22763188698919,
+ "lmetric_fitness": 88.00396914087787,
+ "winner_rank": 0,
+ "srtier_rank": 18,
+ "rungs": [
+  [
+   "mix-L1-s0"
+  ],
+  [
+   "mix-L0.75-s0",
+   "mix-L1.25-s0"
+  ],
+  [
+   "mix-L0.5-s1",
+   "mix-L0.75-s1",
+   "mix-L1-s1",
+   "mix-L1.25-s1"
+  ],
+  [
+   "mix-L0.5-s2",
+   "mix-L0.75-s2",
+   "mix-L1-s2",
+   "mix-L1.25-s2"
+  ]
+ ],
+ "calibration": "configs/calibration/real_10619.json",
+ "cluster_config": "configs/cluster/A40_4_instances_realkv.json"
+}
+=== progress (last)
+00:57:32 [########################] holdout 72/72 | mix-L1.25-s4 / mixsym 87.1% (274s)
+00:57:32 HOLDOUT done, table in final.txt
+
+=== sims done
+1908
+
+=== queue
+             JOBID PARTITION     NAME     USER ST       TIME  NODES NODELIST(REASON)

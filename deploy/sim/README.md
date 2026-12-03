@@ -38,7 +38,8 @@ inherits it.
 | `CAL_ROUNDS` | 4 | coordinate-search rounds (11 candidates × 8 sims each) |
 | `SR_BUDGET_MIN` | 180 | search phase; the held-out evaluation comes after |
 | `SR_RUNGS` | L1-s0 → L0.75/L1.25-s0 → 4 loads s1 → 4 loads s2 | successive-halving rungs |
-| `SR_SEED_SET` | `human` | `lmetric` / `tierfree` = ablations |
+| `SR_SEED_SET` | `human` | `lmetric` = unseeded (P*BS + random trees), `tierfree` = only P and BS |
+| `IMPORT_DIR` | this job's `calib/validate` | held-out baseline CSVs, e.g. `outputs/cluster/10622/calib/validate` when skipping `validate` |
 | `CLUSTER_CONFIG` | `A40_4_instances_realkv.json` | KV capacity of the real engines |
 | `CHAIN_REAL` | 1 | submit the srnew GPU job at the end |
 

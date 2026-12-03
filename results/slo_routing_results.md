@@ -394,8 +394,128 @@ Isolated-latency fits (same probe trace, both via `scripts/isolated_latency.py f
   calibration (fit1) was stopped, because it was fitting to the buggy router; it must be
   redone on a re-run with the fixed router.
 
+## Sim-to-real pipeline with the fixed router (jobs 10619 → 10620/10622 → 10623)
+
+Pipeline: real run with the router fix (GPU job 10619) → simulator calibrated on that run
+→ SR on the calibrated simulator (CPU job 10622, 60 parallel sims) → winner deployed on the
+real GPUs (job 10623). Raw output: `results/data/sim_sr_10622.txt`.
+
+### Real run with the fixed router (job 10619, seeds 3 and 4, simulator SLOs)
+
+Router check: the predicted cached tokens now equal the engines' actual hits (`pred% tok` =
+`hit% tok`, pred ok 100%). LMETRIC hits 91% of prompt tokens on long prompts (LOAD 74%).
+
+| Policy | x0.5 | x0.75 | x1 | x1.25 | mean | Δ LMETRIC | L@90% | L@95% |
+|---|---|---|---|---|---|---|---|---|
+| LOAD | 89.9 | 77.3 | 67.8 | 62.1 | 74.3 | -14.8 | < x0.5 | < x0.5 |
+| LMETRIC `P*BS` | 99.5 | 96.4 | 81.9 | 78.7 | 89.1 | — | x0.86 | x0.77 |
+| **srtier** | 99.2 | 98.7 | **97.2** | **90.7** | **96.4** | **+7.3** | **≥ x1.25 (≥ +45%)** | **x1.08 (+40%)** |
+
+- With cache-aware routing working, LMETRIC is much stronger than in jobs 10615/10616
+  (mean 75.7 → 89.1), mostly at x0.75. The gap to srtier shrinks from +11.7 to +7.3 pp
+  over the full x0.5-x1.25 grid. In the operating window x1-x1.25 it is still +13.7 pp
+  (+15.3 at x1), and the DistServe goodput (max load at ≥ 90%) is ≥ 45% higher.
+- At x0.5-x0.75 every cache-aware policy is at 96-99%, so these loads mostly dilute the mean.
+
+### Calibration and validation (simulator vs the real run 10619)
+
+Calibration `configs/calibration/real_10619.json`, fitted on seed 3 with LOAD and LMETRIC
+(frontend 10 ms + 4.4 ms/1k prompt tokens, +1.2 ms per batched step, +0.1 ms per running
+sequence, outputs not cached). Mean |SLO% sim − real|:
+
+| | fit set (seed 3, LOAD+LMETRIC, 8 runs) | held-out seed 4 (all 3 policies, 12) | held-out policy srtier (seed 3, 4) |
+|---|---|---|---|
+| uncalibrated | 4.3 pp | 3.5 pp | 2.7 pp |
+| **calibrated** | **1.1 pp** | **1.4 pp** | **1.5 pp** |
+
+- Calibration also fixes the latencies. Uncalibrated, chat TTFT p50 is 20-40 ms too low and TPOT
+  3-8 ms too low. Calibrated, both are within ~10 ms and ~1 ms.
+- Policy ranking is the same in sim and real at every load. The largest single error is srtier at
+  x1.25-s4 (sim 85.7 vs real 91.9: the simulator is pessimistic about chat there).
+- So the calibrated simulator transfers to a policy and a seed it was not fitted on, which
+  is what the SR search relies on.
+
+### SR on the calibrated simulator (job 10622)
+
+180 min, 1908 sims, ASHA rungs on training seeds 0-2 (x0.5-x1.25), human seed set,
+cluster config `A40_4_instances_realkv.json` (real KV capacity). Top of the leaderboard
+(training fitness, mean SLO% over 11 workloads; LMETRIC 88.0):
+
+| id | fit% | size | expression | origin |
+|---|---|---|---|---|
+| **13** | 96.2 | 7 | `add(mul(P, BS), mul(2000, N_looser))` | human seed |
+| 504 | 96.3 | 11 | `P*BS + (1980 + 16*N_same)*N_looser` | GP (const) |
+| 422 | 96.1 | 11 | `P*BS + 0.25*N_same + 2490*N_looser` | GP (augment) |
+| 271 / 298 | 95.9 | 7 | `P*BS + 2120*N_looser` / `P*BS + 2490*N_looser` | GP (const) |
+| srtier | rank 19 | 11 | `P*(BS + 8*N_looser + N_stricter)` | previous winner |
+
+Held-out (seeds 3 and 4, simulated), SLO% by load:
+
+| Policy | x0.5 | x0.75 | x1 | x1.25 | mean | Δ LMETRIC | T1 / T2 | TTFT / TPOT ms | goodput/s | L@90% | L@95% |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| LOAD | 89.1 | 79.4 | 67.0 | 61.2 | 74.2 | -15.1 | 51 / 83 | 352 / 52.4 | 1.85 | < 0.5 | < 0.5 |
+| LMETRIC | 99.2 | 97.1 | 82.1 | 78.7 | 89.2 | — | 61 / 100 | 205 / 47.6 | 2.35 | 0.87 | 0.78 |
+| srtier | 99.5 | 98.9 | 97.7 | 89.4 | 96.4 | +7.1 | 95 / 97 | 226 / 51.5 | 2.40 | 1.23 | 1.08 |
+| avoid `P*(BS+4*N_looser)` | 99.1 | 99.4 | 98.4 | 85.1 | 95.5 | +6.3 | 87 / 99 | 217 / 49.2 | 2.49 | 1.16 | 1.06 |
+| `P + BS` | 99.5 | 97.8 | 95.5 | 91.1 | 96.0 | +6.7 | 89 / 99 | 230 / 55.7 | 2.24 | ≥ 1.25 | 1.03 |
+| **srnew = sr#13** | 99.6 | 99.0 | 98.1 | 90.1 | **96.7** | **+7.5** | 91 / 99 | 217 / 49.5 | 2.51 | **≥ 1.25** | **1.10** |
+| sr#504 | 99.6 | 99.4 | 98.0 | 90.2 | 96.8 | +7.5 | 91 / 99 | 217 / 49.4 | 2.58 | ≥ 1.25 | 1.09 |
+
+- The new form: srnew adds a fixed cost of about 2000 prompt-token equivalents per looser-tier
+  request in flight; srtier instead multiplies P by the count. For an agent request (the loosest
+  tier), N_looser = 0, so agents are routed by plain LMETRIC and keep their prefix affinity.
+  For a chat request, each agent decoding on an instance costs as much as ~2000 queued
+  prefill tokens. The penalty no longer vanishes when P is small (a full prefix hit), which
+  srtier's product does.
+- Trade-off: srnew gives up a little chat attainment (T1 91 vs 95%) for agents
+  (T2 99 vs 97%). It has lower TTFT/TPOT and 5% more goodput than srtier.
+- Honest caveats for the paper:
+  - The held-out gap between srnew and srtier (+0.3 pp) is inside the seed-to-seed noise
+    (±7 pp spread of Δ across workloads).
+  - The winner is one of the human seeds. GP's own candidates (#504, #422, #298) reach the
+    same fitness with the same structure, but they win only on constants and lose on
+    parsimony.
+  - To show that SR finds this form itself, the ablations (`SR_SEED_SET=lmetric` /
+    `tierfree`) must run on the calibrated simulator.
+
+### srnew on the real GPUs (job 10623, seeds 3 and 4, 0 failed)
+
+Only srnew ran on the GPUs. LOAD, LMETRIC and srtier are copied from job 10619 (same
+router build, workloads and SLOs). Report: `~/sr_real/runs/20261202-005733-10623/report.md`.
+
+SLO% by load (simulator SLOs) [chat T1 / agent T2 % at x1.25]:
+
+| Policy | x0.5 | x0.75 | x1 | x1.25 | mean | Δ LMETRIC | TTFT / TPOT ms | goodput req/s | L@90% | L@95% |
+|---|---|---|---|---|---|---|---|---|---|---|
+| LOAD | 89.9 | 77.3 | 67.8 | 62.1 [17/78] | 74.3 | -14.9 | 337 / 53.1 | 1.86 | < x0.5 | < x0.5 |
+| LMETRIC | 99.5 | 96.4 | 81.9 | 78.7 [24/98] | 89.1 | — | 206 / 47.1 | 2.40 | x0.86 | x0.77 |
+| srtier | 99.2 | 98.6 | 97.2 | 90.6 [98/88] | 96.4 | +7.3 | 230 / 52.6 | 2.38 | ≥ x1.25 | x1.08 |
+| **srnew** | 99.3 | **99.4** | **97.4** | **94.5** [85/98] | **97.6** | **+8.5** | 214 / 48.7 | **2.54 (+6%)** | **≥ x1.25** | **x1.21 (+57%)** |
+
+With the SLOs fitted on the real GPUs: LMETRIC 91.5, srtier 98.1, srnew 99.2 (+7.7);
+L@95% x0.83 / x1.21 / ≥ x1.25.
+
+- The simulator predicted the real outcome: held-out sim 96.7 vs real 97.6 for srnew,
+  96.4 vs 96.4 for srtier, and 89.2 vs 89.1 for LMETRIC. The ranking srnew > srtier >
+  LMETRIC > LOAD is the same.
+- In the operating window x1-x1.25, srnew is +15.6 pp over LMETRIC (+15.8 pp at x1.25:
+  94.5 vs 78.7). It keeps agents at LMETRIC's level (T2 97-99%) and lifts chat from
+  20-38% to 77-96%.
+- srtier protects chat harder (T1 98-100%) but loses agents at x1.25 (T2 86-90%) and has
+  a high TPOT p99 (102-135 ms at x1-x1.25). srnew has p99 TPOT 80-103 ms, and mean TTFT/TPOT only
+  +8 ms / +1.6 ms over LMETRIC, so its goodput (SLO-met/s) is the highest of all four.
+- Caveat: srnew was a human seed (see above). srtier and srnew are both SR results that
+  start from hand-written tier-aware expressions, so they are not evidence that SR
+  finds the rule by itself.
+
 ## Next
 
+-1. Paper premise = SR from the raw features only. Run the calibrated-simulator search
+   unseeded (`SR_SEED_SET=lmetric`: P*BS + random trees, generic GP operators only) and
+   tier-free (`SR_SEED_SET=tierfree`: only P and BS), and deploy both winners on the GPUs.
+   Then human-seeded srtier/srnew become an "expert prior" ablation, and the tier-free
+   winner (expected ≈ P + BS) is the tier-unaware control. Baselines: LOAD (vLLM-style),
+   LMETRIC, PolyServe (todo).
 0. Tier-unaware SR baseline: the same search with only {P, BS}. Then compare it with SR
    using {P, BS, N_*}, to quantify the value of the tier features.
 1. Longer search (3-4 h), 3 training seeds, unseeded, to check whether SR alone reaches
