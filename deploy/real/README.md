@@ -11,6 +11,7 @@ policies run one after another, each on a freshly started cluster:
 | `lmetric` | `lmetric-q` | P · BS |
 | `srtier` | `sr-tier-q` (added by our patch) | P · (BS + 8·N_looser + N_stricter) |
 | `srnew` | `sr-expr-q` (added by our patch) | any SR expression, from `SR_EXPR` / `SR_EXPR_FILE` |
+| `srnocal` | `sr-expr-q` (same binary) | a second SR expression, from `SRNOCAL_EXPR` / `SRNOCAL_EXPR_FILE` (calibration ablation) |
 
 `srnew` runs only when listed in `POLICIES`. The router parses the expression
 at start-up, using the grammar of the simulator's CUSTOM policy, so the winner
@@ -61,7 +62,14 @@ POLICIES=srnew SR_EXPR_FILE=~/SRLLMServingSim/outputs/cluster/<simjob>/sr/winner
 BASE_RUN=~/sr_real/runs/<run> sbatch deploy/real/run_real_eval.sh
 ```
 
-`setup` builds all four router binaries. Re-run it after pulling a patch
+`BASE_RUN` may list several run directories; for each policy the first one
+that has its CSVs is used. To put runs of several jobs into one report:
+
+```bash
+bash deploy/real/run_real_eval.sh merge ~/sr_real/runs/<new-dir> <run1> <run2> ...
+```
+
+`setup` builds the four router binaries (all SR labels share `router-srnew`). Re-run it after pulling a patch
 update; this is safe while a job is running.
 
 Everything goes to `$WORK` (default `~/sr_real`): source clones, venv, router

@@ -510,12 +510,14 @@ L@95% x0.83 / x1.21 / ≥ x1.25.
 
 ## Next
 
--1. Paper premise = SR from the raw features only. Run the calibrated-simulator search
-   unseeded (`SR_SEED_SET=lmetric`: P*BS + random trees, generic GP operators only) and
-   tier-free (`SR_SEED_SET=tierfree`: only P and BS), and deploy both winners on the GPUs.
-   Then human-seeded srtier/srnew become an "expert prior" ablation, and the tier-free
-   winner (expected ≈ P + BS) is the tier-unaware control. Baselines: LOAD (vLLM-style),
-   LMETRIC, PolyServe (todo).
+-1. Paper premise = SR from the raw features only (P, BS, N_stricter, N_same, N_looser).
+   `deploy/sim/submit_sr_scratch.sh`: SR from scratch (random initial trees, generic GP
+   operators, no hand-written seeds) on the calibrated simulator (-> srnew) and, as the
+   calibration ablation, on the uncalibrated simulator (-> srnocal), same GP seed; then one
+   GPU job with both winners. Convergence plot per search (`sr/convergence.png`).
+   Final real table: LOAD, LMETRIC, PolyServe (todo: needs a latency predictor in the
+   simulator and the router), SR. srtier/srnew from the seeded runs become the
+   "hand-written prior" ablation.
 0. Tier-unaware SR baseline: the same search with only {P, BS}. Then compare it with SR
    using {P, BS, N_*}, to quantify the value of the tier features.
 1. Longer search (3-4 h), 3 training seeds, unseeded, to check whether SR alone reaches

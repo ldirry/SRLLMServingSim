@@ -27,6 +27,17 @@ from pathlib import Path
 TIER_NAMES = {0: "code", 1: "chat", 2: "agent"}
 
 
+def sr_exprs(run_dir: Path) -> dict:
+    """label -> expression of every SR policy in the run (expr_<label>.txt;
+    sr_expr.txt is the older name for srnew)."""
+    out = {}
+    if (run_dir / "sr_expr.txt").exists():
+        out["srnew"] = (run_dir / "sr_expr.txt").read_text().strip()
+    for f in sorted(run_dir.glob("expr_*.txt")):
+        out[f.stem[len("expr_"):]] = f.read_text().strip()
+    return out
+
+
 def score_table(ev, load_slos, run_dir: Path, wl_dir: Path, workloads, policies, title):
     out = [f"## {title}", ""]
     tiers_seen = set()
@@ -151,8 +162,8 @@ def main():
     lines = ["# Real-deployment routing comparison", "",
              f"Run dir: `{run_dir}`  ",
              f"Policies: {', '.join(args.policies)}  ",
-             *([f"srnew = `{(run_dir / 'sr_expr.txt').read_text().strip()}` (router sr-expr-q)  "]
-               if (run_dir / "sr_expr.txt").exists() else []),
+             *[f"{pol} = `{expr}` (router sr-expr-q)  " for pol, expr in sr_exprs(run_dir).items()
+               if pol in args.policies],
              "SLO met iff TTFT <= ttft_slo and TPOT <= tpot_slo; goodput = SLO-met requests / makespan.", ""]
     lines += score_table(evaluate_csv, load_slos, run_dir, Path(args.workload_dir), workloads,
                          args.policies, "SLOs from the simulator's isolated-latency model")

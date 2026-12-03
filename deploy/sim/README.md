@@ -22,7 +22,17 @@ bash deploy/real/run_real_eval.sh setup     # rebuilds the routers, incl. router
 
 # CPU job, after the real run with the router fix has finished
 sbatch --dependency=afterok:<real-jobid> deploy/sim/run_sim_sr.sh
+
+# paper runs: SR from scratch on the calibrated and on the uncalibrated simulator
+# (calibration ablation), then one GPU job with both winners (srnew, srnocal)
+bash deploy/sim/submit_sr_scratch.sh
 ```
+
+SR "from scratch" (`SR_SEED_SET=none`, the default) starts from random
+expressions only, one per parallel simulation, and uses only generic GP
+operators (crossover, subtree, point, constant, hoist). LMETRIC and LOAD are
+simulated on every rung as reference lines but never enter the population. The
+older seeded mode (`human`) started from hand-written tier-aware expressions.
 
 The real run defaults to the newest directory under `~/sr_real/runs` that has
 LOAD and LMETRIC CSVs (override with `REAL_RUN=`). If you exported `MODEL_ID`
@@ -38,7 +48,11 @@ inherits it.
 | `CAL_ROUNDS` | 4 | coordinate-search rounds (11 candidates × 8 sims each) |
 | `SR_BUDGET_MIN` | 180 | search phase; the held-out evaluation comes after |
 | `SR_RUNGS` | L1-s0 → L0.75/L1.25-s0 → 4 loads s1 → 4 loads s2 | successive-halving rungs |
-| `SR_SEED_SET` | `human` | `lmetric` = unseeded (P*BS + random trees), `tierfree` = only P and BS |
+| `SR_SEED_SET` | `none` | `none` = from scratch (random trees), `human` = hand-written seeds, `lmetric` = P*BS + random trees, `tierfree` = only P and BS |
+| `SR_SEED` / `SR_N_RANDOM` | 0 / `JOBS` | GP random seed (same seed = same initial population); random initial trees |
+| `CALIBRATION` | empty | JSON (skips `calibrate`), or `none` for the uncalibrated simulator |
+| `SR_LABEL` | `srnew` | label of this job's winner in the GPU job (`srnew` or `srnocal`) |
+| `REAL_EXTRA` | empty | more winners for the same GPU job, `label=path/winner.txt ...` |
 | `IMPORT_DIR` | this job's `calib/validate` | held-out baseline CSVs, e.g. `outputs/cluster/10622/calib/validate` when skipping `validate` |
 | `CLUSTER_CONFIG` | `A40_4_instances_realkv.json` | KV capacity of the real engines |
 | `CHAIN_REAL` | 1 | submit the srnew GPU job at the end |
@@ -69,8 +83,12 @@ held-out runs.
 - `sr/final.txt`: held-out seeds 3 and 4 in the calibrated simulator, with
   LMETRIC, LOAD, srtier and the top 3 new expressions. Columns: SLO %, Δ vs
   LMETRIC, per tier, TTFT, TPOT, goodput, and DistServe goodput (L@90%, L@95%).
-- `sr/winner.txt`: the best new expression, excluding srtier itself.
-  `sr/winner.json` also records where srtier ranked.
+- `sr/winner.txt`: the best new expression (in the seeded mode excluding srtier
+  itself; `sr/winner.json` records where srtier ranked).
+- `sr/convergence.png/.pdf/.csv`: SLO attainment of every candidate on the
+  first-rung workload and the best so far on the full training set, against
+  simulations finished, with LMETRIC and LOAD as reference lines
+  (`scripts/plot_sr_convergence.py`; data from `sr/history.jsonl`).
 
 These are the same workloads (byte-identical, checked in setup) and SLOs as
 the real run, so the final real report compares all four policies on equal

@@ -19,6 +19,8 @@
 #   srtier  = blitz-router sr-tier-q (patched in)   (P * (BS + 8*N_looser + N_stricter))
 #   srnew   = blitz-router sr-expr-q (patched in)   any SR expression, from SR_EXPR / SR_EXPR_FILE
 #             (e.g. the winner of deploy/sim/run_sim_sr.sh); only run when listed in POLICIES
+#   srnocal = same router build, a second expression (SRNOCAL_EXPR / SRNOCAL_EXPR_FILE):
+#             the winner of the search on the uncalibrated simulator (calibration ablation)
 #
 # Usage
 #   1) login node, once (needs internet; python3, git, curl):
@@ -31,6 +33,9 @@
 #   4) a new SR expression next to an earlier run's baselines (GPU time only for srnew):
 #        POLICIES=srnew SR_EXPR_FILE=$HOME/sr_sim/<sr-run>/winner.txt \
 #        BASE_RUN=$HOME/sr_real/runs/<run> sbatch deploy/real/run_real_eval.sh
+#      BASE_RUN may list several run dirs; the first one with a policy's CSVs wins.
+#   5) one report over several runs (e.g. baselines + SR jobs + PolyServe):
+#        bash deploy/real/run_real_eval.sh merge $HOME/sr_real/runs/<new-dir> <run1> <run2> ...
 #
 # All settings below can be overridden from the environment, e.g.
 #   LOADS="1 1.25" SEEDS="3" sbatch deploy/real/run_real_eval.sh   (quick: ~1 h)
@@ -49,7 +54,9 @@ SEEDS=${SEEDS:-"3 4"}                         # seeds 3, 4 = held out in the sim
 CALIBRATE=${CALIBRATE:-1}                     # 1: fit isolated latency on these GPUs first
 SR_EXPR=${SR_EXPR:-}                          # srnew: expression in the simulator's CUSTOM grammar
 SR_EXPR_FILE=${SR_EXPR_FILE:-}                # srnew: or a file holding it (first line)
-BASE_RUN=${BASE_RUN:-}                        # copy other policies' CSVs + logs from this run dir
+SRNOCAL_EXPR=${SRNOCAL_EXPR:-}                # srnocal: same, second expression
+SRNOCAL_EXPR_FILE=${SRNOCAL_EXPR_FILE:-}
+BASE_RUN=${BASE_RUN:-}                        # copy other policies' CSVs + logs from these run dirs
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-65536}
 BLITZ_BRANCH=${BLITZ_BRANCH:-osdi26-ae-workflow}
 BLITZ_COMMIT=${BLITZ_COMMIT:-99dab24}         # commit the patch was written against
@@ -67,8 +74,24 @@ BIN=$WORK/bin
 WL=$WORK/workloads
 PATCH=$REPO/deploy/real/blitz-router-sr-tier.patch
 
-declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=sr-tier-q [srnew]=sr-expr-q)
-ALL_POLICIES="load lmetric srtier srnew"     # report order; setup builds all of them
+declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=sr-tier-q
+                   [srnew]=sr-expr-q [srnocal]=sr-expr-q)
+ALL_POLICIES="load lmetric srtier srnew srnocal"   # report order
+SR_LABELS="srnew srnocal"                     # sr-expr-q labels: one binary, expression per label
+declare -A EXPRS=()
+
+bin_of() {  # policy label -> router binary name (all SR labels share router-srnew)
+  if [[ " $SR_LABELS " == *" $1 "* ]]; then echo srnew; else echo "$1"; fi
+}
+
+expr_for() {  # SR label -> expression from <LABEL>_EXPR or <LABEL>_EXPR_FILE (srnew: SR_EXPR*)
+  local up=${1^^} e f
+  local v=${up}_EXPR vf=${up}_EXPR_FILE
+  e=${!v:-}; f=${!vf:-}
+  if [ "$1" = srnew ]; then e=${e:-$SR_EXPR}; f=${f:-$SR_EXPR_FILE}; fi
+  [ -z "$e" ] && [ -n "$f" ] && e=$(head -1 "$f")
+  echo "$e"
+}
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -116,6 +139,7 @@ setup() {
     source "$HOME/.cargo/env"
   fi
   for pol in $ALL_POLICIES; do
+    [ "$(bin_of "$pol")" = "$pol" ] || continue   # SR labels share router-srnew
     feat=${FEATURE[$pol]:-}; [ -n "$feat" ] || die "unknown policy $pol"
     log "   cargo build --features $feat"
     (cd "$SRC/blitz-router" && cargo build --release -q -p router --features "$feat")
@@ -214,8 +238,8 @@ start_engines() {  # logdir
 }
 
 start_router() {  # policy logdir
-  # SR_EXPR is read by sr-expr-q (srnew) only; the other builds ignore it.
-  SR_EXPR="$SR_EXPR" setsid "$BIN/router-$1" --client-config "$2/engines.json" \
+  # SR_EXPR is read by sr-expr-q (the SR labels) only; the other builds ignore it.
+  SR_EXPR="${EXPRS[$1]:-}" setsid "$BIN/router-$(bin_of "$1")" --client-config "$2/engines.json" \
     --hostname 127.0.0.1 --port "$ROUTER_PORT" \
     --tokenizer-name "$MODEL_DIR" --use-tokenizer --model-name "$SERVED_NAME" \
     --kvcache-block-size 16 --max-concurrent-requests 8192 \
@@ -281,14 +305,16 @@ EOF
 experiment() {
   for pol in $POLICIES; do
     [ -n "${FEATURE[$pol]:-}" ] || die "unknown policy $pol (known: $ALL_POLICIES)"
-    [ -x "$BIN/router-$pol" ] || die "no router binary for $pol: run 'bash $0 setup' on the login node first"
+    [ -x "$BIN/router-$(bin_of "$pol")" ] \
+      || die "no router binary for $pol: run 'bash $0 setup' on the login node first"
+    if [[ " $SR_LABELS " == *" $pol "* ]]; then
+      EXPRS[$pol]=$(expr_for "$pol")
+      [ -n "${EXPRS[$pol]}" ] || die "policy $pol needs ${pol^^}_EXPR or ${pol^^}_EXPR_FILE"
+      check_expr "${EXPRS[$pol]}" || die "$pol: not a valid expression: ${EXPRS[$pol]}"
+    fi
   done
-  if [[ " $POLICIES " == *" srnew "* ]]; then
-    [ -z "$SR_EXPR" ] && [ -n "$SR_EXPR_FILE" ] && SR_EXPR=$(head -1 "$SR_EXPR_FILE")
-    [ -n "$SR_EXPR" ] || die "policy srnew needs SR_EXPR or SR_EXPR_FILE"
-    check_expr "$SR_EXPR" || die "SR_EXPR is not a valid expression: $SR_EXPR"
-  fi
-  [ -z "$BASE_RUN" ] || [ -d "$BASE_RUN" ] || die "BASE_RUN $BASE_RUN not found"
+  local b
+  for b in $BASE_RUN; do [ -d "$b" ] || die "BASE_RUN $b not found"; done
   for s in $SEEDS; do for L in $LOADS; do   # check before spending GPU time
     [ -s "$WL/mix-L$L-s$s.jsonl" ] \
       || die "missing $WL/mix-L$L-s$s.jsonl: run 'bash $0 setup' with the same LOADS/SEEDS first"
@@ -301,30 +327,18 @@ experiment() {
   trap 'exit 143' TERM
   log "run dir $run on $(hostname); policies: $POLICIES; loads: $LOADS; seeds: $SEEDS"
   nvidia-smi --query-gpu=index,name,memory.total --format=csv | tee "$run/gpus.txt"
-  if [[ " $POLICIES " == *" srnew "* ]]; then
-    echo "$SR_EXPR" > "$run/sr_expr.txt"
-    log "srnew = $SR_EXPR"
-  fi
+  for pol in $POLICIES; do
+    [ -n "${EXPRS[$pol]:-}" ] || continue
+    echo "${EXPRS[$pol]}" > "$run/expr_$pol.txt"
+    log "$pol = ${EXPRS[$pol]}"
+  done
   if [ -n "$BASE_RUN" ]; then
-    # Baselines from an earlier run (same engines, workloads and router fix):
+    # Baselines from earlier runs (same engines, workloads and router fix):
     # copy every policy CSV that this job does not run itself.
     log "baselines from $BASE_RUN"
     echo "$BASE_RUN" > "$run/base_run.txt"
-    for s in $SEEDS; do for L in $LOADS; do
-      local wl=mix-L$L-s$s
-      for pol in $ALL_POLICIES; do
-        [[ " $POLICIES " == *" $pol "* ]] && continue
-        [ -s "$BASE_RUN/$wl/$pol.csv" ] || continue
-        mkdir -p "$run/$wl" "$run/logs/$wl"
-        cp "$BASE_RUN/$wl/$pol.csv" "$run/$wl/$pol.csv"
-        [ -d "$BASE_RUN/logs/$wl/$pol" ] && cp -r "$BASE_RUN/logs/$wl/$pol" "$run/logs/$wl/"
-      done
-    done; done
-    if [ -s "$BASE_RUN/iso_real.json" ]; then   # reuse the real-GPU latency fit
-      cp "$BASE_RUN/iso_real.json" "$run/"
-      [ -d "$BASE_RUN/workloads_realslo" ] && cp -r "$BASE_RUN/workloads_realslo" "$run/"
-      CALIBRATE=0
-    fi
+    for b in $BASE_RUN; do copy_runs "$b" "$run" "$POLICIES"; done
+    [ -s "$run/iso_real.json" ] && CALIBRATE=0   # reuse the real-GPU latency fit
   fi
 
   if [ "$CALIBRATE" = 1 ]; then
@@ -351,6 +365,43 @@ experiment() {
   log "all runs done"
 }
 
+# Copy policy CSVs, logs and SR expressions of run dir $1 into $2, except the
+# policies listed in $3 and policies $2 already has (so the first source wins).
+copy_runs() {  # src dst skip-policies
+  local src=$1 dst=$2 skip=" $3 " d wl pol
+  for d in "$src"/mix-*/; do
+    [ -d "$d" ] || continue
+    wl=$(basename "$d")
+    for pol in $ALL_POLICIES; do
+      [[ "$skip" == *" $pol "* ]] && continue
+      [ -s "$src/$wl/$pol.csv" ] && [ ! -e "$dst/$wl/$pol.csv" ] || continue
+      mkdir -p "$dst/$wl" "$dst/logs/$wl"
+      cp "$src/$wl/$pol.csv" "$dst/$wl/$pol.csv"
+      [ -d "$src/logs/$wl/$pol" ] && cp -r "$src/logs/$wl/$pol" "$dst/logs/$wl/"
+      if [[ " $SR_LABELS " == *" $pol "* ]] && [ ! -e "$dst/expr_$pol.txt" ]; then
+        if [ -s "$src/expr_$pol.txt" ]; then cp "$src/expr_$pol.txt" "$dst/"
+        elif [ "$pol" = srnew ] && [ -s "$src/sr_expr.txt" ]; then cp "$src/sr_expr.txt" "$dst/expr_srnew.txt"
+        fi
+      fi
+    done
+  done
+  if [ -s "$src/iso_real.json" ] && [ ! -e "$dst/iso_real.json" ]; then
+    cp "$src/iso_real.json" "$dst/"
+    [ -d "$src/workloads_realslo" ] && cp -r "$src/workloads_realslo" "$dst/"
+  fi
+  return 0
+}
+
+merge() {  # out_dir run_dir...
+  local out=${1:?usage: $0 merge <out-dir> <run-dir>...}; shift
+  [ "$#" -gt 0 ] || die "usage: $0 merge <out-dir> <run-dir>..."
+  [ -e "$out" ] && die "$out exists; pick a new directory"
+  mkdir -p "$out"
+  printf '%s\n' "$@" > "$out/merged_from.txt"
+  local r; for r in "$@"; do [ -d "$r" ] || die "$r not found"; copy_runs "$r" "$out" ""; done
+  report "$out" | tee "$out/report_stdout.txt"
+}
+
 report() {  # run_dir [--slo-dir dir]
   local run=$1; shift
   local wls=() pols=()
@@ -371,6 +422,7 @@ report() {  # run_dir [--slo-dir dir]
 case "${1:-run}" in
   setup)  setup ;;
   report) report "${2:?usage: $0 report <run-dir>}" ;;
+  merge)  shift; merge "$@" ;;
   run)    experiment ;;
-  *)      die "usage: $0 [setup|run|report <run-dir>]" ;;
+  *)      die "usage: $0 [setup|run|report <run-dir>|merge <out-dir> <run-dir>...]" ;;
 esac

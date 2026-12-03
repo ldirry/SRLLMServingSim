@@ -226,6 +226,9 @@ class Cand:
         self.results: dict[str, dict] = {}
         self.pending: set[str] = set()
         self.promoted_to = 0
+        self.policy = "CUSTOM"     # builtin policy name for references such as LOAD
+        self.ref = False           # reference: simulated on every rung, never bred or ranked
+        self.label = None
 
     def rung_done(self) -> int:
         r = -1
@@ -341,9 +344,11 @@ class Search:
         self.cands: list[Cand] = []
         self.by_sig: dict[tuple, Cand] = {}
         self.queue: list[tuple[Cand, str]] = []    # promoted tasks waiting for a worker
-        # --seed-set lmetric (ablation): no tier-aware knowledge; start from
-        # P*BS plus random trees and use only generic GP operators.
-        if args.seed_set in ("lmetric", "tierfree"):
+        # --seed-set none: start from random trees only; LMETRIC and LOAD are
+        # simulated on every rung as references but never enter the population.
+        # --seed-set lmetric / tierfree: P*BS (+ P+BS) and random trees.
+        # All three use only generic GP operators (no tier-term templates).
+        if args.seed_set in ("none", "lmetric", "tierfree"):
             self.human = []
             self.random_init = args.n_random
             self.ops = [o for o in self.OPS if o[0] not in ("augment", "template")]
@@ -354,6 +359,15 @@ class Search:
         self.n_sims = self.n_failed = self.n_rejected = 0
         self.t0 = time.time()
         self.progress = (self.run_dir / "progress.log").open("a", buffering=1)
+        # one line per finished simulation, for the convergence plot
+        self.history = (self.run_dir / "history.jsonl").open("a", buffering=1)
+        (self.run_dir / "search.json").write_text(json.dumps(
+            {"seed_set": args.seed_set, "n_random": args.n_random, "seed": args.seed,
+             "budget_min": args.budget_min, "jobs": args.jobs, "eta": args.eta,
+             "rungs": RUNGS, "vars": VARS, "ops": self.ops, "parsimony": 0.02,
+             "max_size": MAX_SIZE, "max_depth": MAX_DEPTH,
+             "calibration": os.environ.get("SIM_CALIBRATION") or None,
+             "cluster_config": args.cluster_config}, indent=1))
 
     # ---------------------------------------------------------------- utils
     def log(self, msg):
@@ -405,17 +419,23 @@ class Search:
         return False
 
     def import_baselines(self):
+        none = self.args.seed_set == "none"
         for expr, label in IMPORTS.items():
-            if self.args.seed_set == "lmetric" and expr != LMETRIC_EXPR:
+            if self.args.seed_set in ("lmetric", "none") and expr != LMETRIC_EXPR:
                 continue
             if self.args.seed_set == "tierfree" and expr not in (LMETRIC_EXPR, "add(P, BS)"):
                 continue
-            c = self.add_cand(parse(expr), f"import:{label}")
+            c = self.add_cand(parse(expr), f"{'ref' if none else 'import'}:{label}")
             assert c is not None, expr
-            c.label = label
+            c.label, c.ref = label, none
+        # LOAD (builtin, not an expression): reference line for every rung
+        c = Cand(len(self.cands), ("var", "LOAD"), "ref:load", None)
+        c.policy, c.ref, c.label = "LOAD", True, "load"
+        self.cands.append(c)
+        for c in self.cands:
             for wl in sum(RUNGS, []):
                 dst = self.csv_for(c, wl)
-                self.import_csv(wl, label, dst)
+                self.import_csv(wl, c.label, dst)
                 if dst.exists():
                     res = self.score(wl, dst)
                     if res:
@@ -423,7 +443,7 @@ class Search:
             c.promoted_to = c.rung_done()
         # Baselines without an importable CSV (e.g. a fresh calibration) are
         # simulated first, on all rungs, so every rung has its LMETRIC reference.
-        for c in [c for c in self.cands if c.origin.startswith("import")]:
+        for c in [c for c in self.cands if c.origin.startswith(("import", "ref"))]:
             todo = [wl for wl in sum(RUNGS, []) if wl not in c.results]
             self.queue += [(c, wl) for wl in todo]
             if todo:
@@ -431,7 +451,8 @@ class Search:
         if self.queue:
             self.log(f"   {len(self.queue)} baseline sims queued (no CSV to import)")
         self.lmetric = self.by_sig[signature(parse(LMETRIC_EXPR))]
-        self.log(f"imported {len(IMPORTS)} baselines; LMETRIC rung fitness "
+        self.log(f"{sum(c.origin.startswith(('import', 'ref')) for c in self.cands)} baselines "
+                 f"({', '.join(c.label for c in self.cands)}); LMETRIC rung fitness "
                  + ", ".join(f"r{r}={self.lmetric.fitness(r):.1f}"
                              for r in range(self.lmetric.rung_done() + 1)))
 
@@ -443,9 +464,10 @@ class Search:
     # ---------------------------------------------------------- scheduling
     def promotable(self, c: Cand) -> bool:
         r = c.rung_done()
-        if r < 0 or r + 1 >= len(RUNGS) or c.pending or c.promoted_to > r:
+        if c.ref or r < 0 or r + 1 >= len(RUNGS) or c.pending or c.promoted_to > r:
             return False
-        peers = sorted((x.fitness(r) for x in self.cands if x.rung_done() >= r), reverse=True)
+        peers = sorted((x.fitness(r) for x in self.cands if x.rung_done() >= r and not x.ref),
+                       reverse=True)
         k = max(1, math.ceil(len(peers) / self.args.eta))
         return c.fitness(r) >= peers[k - 1]
 
@@ -476,10 +498,10 @@ class Search:
 
     # ------------------------------------------------------------ variation
     def parent_pool(self):
-        r1 = sorted((c for c in self.cands if c.rung_done() >= 1),
+        r1 = sorted((c for c in self.cands if c.rung_done() >= 1 and not c.ref),
                     key=lambda c: c.fitness(1) - 0.02 * c.size, reverse=True)[:10]
         if len(r1) < 6:
-            r0 = sorted((c for c in self.cands if c.rung_done() == 0),
+            r0 = sorted((c for c in self.cands if c.rung_done() == 0 and not c.ref),
                         key=lambda c: c.fitness(0) - 0.02 * c.size, reverse=True)
             r1 += r0[: 6 - len(r1)]
         return r1
@@ -553,11 +575,12 @@ class Search:
         return "[" + "#" * n + "-" * (width - n) + "]"
 
     def leaderboard(self):
-        rows = sorted((c for c in self.cands if c.rung_done() >= 0),
+        rows = sorted((c for c in self.cands if c.rung_done() >= 0 and not c.ref),
                       key=lambda c: c.best(), reverse=True)
+        refs = [c for c in self.cands if c.ref and c.rung_done() >= 0]
         lines = [f"{'id':>4} {'rung':>4} {'fit%':>6} {'dLM':>6} {'size':>4}  "
                  + " ".join(f"{w:>11}" for w in sum(RUNGS, [])) + "  expression (origin)"]
-        for c in rows[:25]:
+        for c in rows[:25] + refs:
             r = c.rung_done()
             per = " ".join(f"{c.results[w]['slo_pct']:>11.1f}" if w in c.results else f"{'':>11}"
                            for w in sum(RUNGS, []))
@@ -565,8 +588,9 @@ class Search:
                          f"{c.size:>4}  {per}  {c.expr}  ({c.origin})")
         (self.run_dir / "leaderboard.txt").write_text("\n".join(lines) + "\n")
         (self.run_dir / "candidates.json").write_text(json.dumps(
-            [{"id": c.id, "expr": c.expr, "origin": c.origin, "size": c.size,
-              "rung": c.rung_done(), "results": c.results} for c in self.cands], indent=1))
+            [{"id": c.id, "expr": c.expr, "origin": c.origin, "size": c.size, "ref": c.ref,
+              "policy": c.policy, "rung": c.rung_done(), "results": c.results}
+             for c in self.cands], indent=1))
         return rows
 
     def status(self, line):
@@ -601,7 +625,8 @@ class Search:
                         break
                     c, wl = job
                     c.pending.add(wl)
-                    fut = ex.submit(run_sim, wl, "CUSTOM", c.expr, self.csv_for(c, wl), self.args)
+                    fut = ex.submit(run_sim, wl, c.policy, c.expr if c.policy == "CUSTOM" else None,
+                                    self.csv_for(c, wl), self.args)
                     inflight[fut] = (c, wl)
                 if not inflight:
                     break
@@ -616,6 +641,12 @@ class Search:
                         self.n_failed += 1
                         res = {"slo_pct": 0.0, "failed": {-9999: "timeout", -9998: "rss-cap"}.get(rc, f"rc={rc}")}
                     c.results[wl] = res
+                    r = c.rung_done()
+                    self.history.write(json.dumps(
+                        {"t_min": round((time.time() - self.t0) / 60, 2), "id": c.id, "wl": wl,
+                         "slo": res["slo_pct"], "rung": r,
+                         "fit": round(c.fitness(r), 3) if r >= 0 else None,
+                         "ref": c.label if c.ref else None, "expr": c.expr}) + "\n")
                     tag = res.get("failed") or f"{res['slo_pct']:.1f}%"
                     self.status(f"#{c.id} {wl} {tag} ({wall:.0f}s, {gb:.2f} GB) {c.expr}")
         self.log(f"SEARCH done: {self.n_sims} sims, {len(self.cands)} candidates, "
@@ -624,8 +655,9 @@ class Search:
     def write_winner(self):
         """winner.txt = best searched expression other than srtier (the one
         already deployed); winner.json records where srtier itself ranked."""
-        rows = [c for c in self.leaderboard() if not c.origin.startswith("import")]
-        srt = to_str(parse(SRTIER_EXPR))
+        rows = [c for c in self.leaderboard() if not c.origin.startswith(("import", "ref"))]
+        # with hand-written seeds, srtier (already deployed) is not a new result
+        srt = to_str(parse(SRTIER_EXPR)) if self.args.seed_set == "human" else None
         new = [c for c in rows if c.expr != srt]
         if not new:
             self.log("no searched candidate finished rung 0; no winner")
@@ -636,7 +668,8 @@ class Search:
         info = {"expr": w.expr, "id": w.id, "origin": w.origin, "rung": r,
                 "fitness": w.fitness(r), "lmetric_fitness": self.lm(r),
                 "winner_rank": rows.index(w), "srtier_rank": rank_srtier,
-                "rungs": RUNGS, "calibration": os.environ.get("SIM_CALIBRATION"),
+                "rungs": RUNGS, "seed_set": self.args.seed_set,
+                "calibration": os.environ.get("SIM_CALIBRATION") or None,
                 "cluster_config": self.args.cluster_config}
         (self.run_dir / "winner.txt").write_text(w.expr + "\n")
         (self.run_dir / "winner.json").write_text(json.dumps(info, indent=1))
@@ -646,7 +679,7 @@ class Search:
 
     def holdout(self):
         rows = self.write_winner()
-        srt = to_str(parse(SRTIER_EXPR))
+        srt = to_str(parse(SRTIER_EXPR)) if self.args.seed_set == "human" else None
         finalists = [c for c in rows if c.expr != srt][: self.args.finalists]
         pols = [("LMETRIC", "LMETRIC", None), ("LOAD", "LOAD", None),
                 ("srtier", "CUSTOM", SRTIER_EXPR)]
@@ -758,11 +791,17 @@ def main():
     p.add_argument("--finalists", type=int, default=3)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--skip-holdout", action="store_true")
-    p.add_argument("--seed-set", choices=["human", "lmetric", "tierfree"], default="human",
-                   help="lmetric = ablation: only P*BS + random trees, generic operators; "
+    p.add_argument("--seed-set", choices=["none", "human", "lmetric", "tierfree"], default="human",
+                   help="none = random trees only (LMETRIC/LOAD only as references); "
+                        "human = hand-written tier-aware seeds; "
+                        "lmetric = P*BS + random trees, generic operators; "
                         "tierfree = same, but the search may only use P and BS")
-    p.add_argument("--n-random", type=int, default=10, help="random initial trees (lmetric)")
+    p.add_argument("--n-random", type=int, default=None,
+                   help="random initial trees (none/lmetric/tierfree); default: --jobs for "
+                        "none (one per worker), 10 otherwise")
     args = p.parse_args()
+    if args.n_random is None:
+        args.n_random = max(10, args.jobs) if args.seed_set == "none" else 10
     args.holdout = [w for w in args.holdout.split(",") if w]
     if args.seed_set == "tierfree":
         VARS[:] = ["P", "BS"]          # in place: rand_leaf/rand_tree defaults alias VARS

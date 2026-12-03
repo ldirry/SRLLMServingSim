@@ -22,7 +22,8 @@
 #              seeds 0-2, held-out seeds 3-4 (the real run's workloads);
 #              writes the best new expression to sr/winner.txt
 #   real       submit the GPU job that runs the winner on the real cluster
-#              (policy srnew) next to that real run's LOAD, LMETRIC and srtier
+#              (label SR_LABEL, default srnew) next to that real run's LOAD,
+#              LMETRIC and srtier; REAL_EXTRA adds winners of other SR jobs
 #
 # The simulator runs in an Apptainer image of the same Docker base image as
 # scripts/docker-sim.sh (ASTRA-Sim toolchain, Python 3.10); the repository is
@@ -43,7 +44,9 @@
 #        sbatch deploy/sim/run_sim_sr.sh
 #      e.g. queued behind a running GPU job:  sbatch --dependency=afterok:<jobid> deploy/sim/run_sim_sr.sh
 #   Overrides, e.g.  REAL_RUN=~/sr_real/runs/<run>  STAGES="validate sr real"  CALIBRATION=<json>
-#                    SR_BUDGET_MIN=120  CHAIN_REAL=0
+#                    SR_BUDGET_MIN=120  CHAIN_REAL=0  CALIBRATION=none (uncalibrated simulator)
+#   The paper runs (from-scratch SR, calibrated + uncalibrated, then one GPU job):
+#        bash deploy/sim/submit_sr_scratch.sh
 set -euo pipefail
 
 # ------------------------------------------------------------------ config
@@ -59,6 +62,7 @@ PY_PKGS="pyyaml pyinstrument rich pandas==1.5.3 numpy==1.23.5 matplotlib==3.5.3"
 STAGES=${STAGES:-"calibrate validate sr real"}
 REAL_RUN=${REAL_RUN:-}                            # default: newest run with LOAD + LMETRIC CSVs
 CALIBRATION=${CALIBRATION:-}                      # skip 'calibrate' and use this JSON (repo-relative)
+[ "$CALIBRATION" = none ] && CALIBRATION=""       # none = uncalibrated simulator
 CLUSTER_CONFIG=${CLUSTER_CONFIG:-configs/cluster/A40_4_instances_realkv.json}   # real KV capacity
 JOBS=${JOBS:-$(( ${SLURM_CPUS_PER_TASK:-8} > 8 ? ${SLURM_CPUS_PER_TASK:-8} - 4 : 4 ))}
 STAGGER_S=${STAGGER_S:-1.5}                       # gap between simulator launches
@@ -68,7 +72,11 @@ VAL_SEED=${VAL_SEED:-4}
 CAL_ROUNDS=${CAL_ROUNDS:-4}
 SR_BUDGET_MIN=${SR_BUDGET_MIN:-180}               # search phase; held-out runs come after
 SR_RUNGS=${SR_RUNGS:-"mix-L1-s0|mix-L0.75-s0,mix-L1.25-s0|mix-L0.5-s1,mix-L0.75-s1,mix-L1-s1,mix-L1.25-s1|mix-L0.5-s2,mix-L0.75-s2,mix-L1-s2,mix-L1.25-s2"}
-SR_SEED_SET=${SR_SEED_SET:-human}                 # human | lmetric | tierfree (ablations)
+SR_SEED_SET=${SR_SEED_SET:-none}                  # none = from scratch (random trees) | human | lmetric | tierfree
+SR_N_RANDOM=${SR_N_RANDOM:-}                      # random initial trees; default: one per parallel sim (none)
+SR_SEED=${SR_SEED:-0}                             # GP random seed (same seed = same initial population)
+SR_LABEL=${SR_LABEL:-srnew}                       # label of the winner in the real job (srnew | srnocal)
+REAL_EXTRA=${REAL_EXTRA:-}                        # more winners for the same GPU job: "label=winner.txt ..."
 IMPORT_DIR=${IMPORT_DIR:-}                        # held-out baseline CSVs; default: this job's calib/validate
 CHAIN_REAL=${CHAIN_REAL:-1}                       # 1: 'real' stage submits the GPU job
 TRACE_COMMIT=${TRACE_COMMIT:-12b8bb1~1}           # last commit that tracked the source traces
@@ -280,20 +288,31 @@ stage_sr() {
     --import-dir "${IMPORT_DIR:-$OUT_REL/calib/validate}" --rungs "$SR_RUNGS" --holdout "$holdout" \
     --cluster-config "$CLUSTER_CONFIG" --budget-min "$SR_BUDGET_MIN" --jobs "$JOBS" \
     --stagger-s "$STAGGER_S" --timeout 1200 --max-rss-gb 2 --min-avail-gb 8 \
-    --finalists 3 --seed-set "$SR_SEED_SET" > "$OUT/sr_stdout.txt" 2>&1 \
+    --finalists 3 --seed-set "$SR_SEED_SET" --seed "$SR_SEED" ${SR_N_RANDOM:+--n-random "$SR_N_RANDOM"} \
+    > "$OUT/sr_stdout.txt" 2>&1 \
     || { tail -30 "$OUT/sr_stdout.txt"; die "SR search failed"; }
+  cexec python3 scripts/plot_sr_convergence.py "$OUT_REL/sr" || log "   convergence plot failed"
   echo; echo "== leaderboard (top 15)"; head -16 "$OUT/sr/leaderboard.txt" || true
   echo; echo "== held-out (simulated) "; cat "$OUT/sr/final.txt" || true
   [ -s "$OUT/sr/winner.txt" ] && log "winner: $(cat "$OUT/sr/winner.txt")"
 }
 
 stage_real() {
-  local winner=$OUT/sr/winner.txt
-  [ -s "$winner" ] || { log "real: no winner.txt, nothing to deploy"; return 0; }
-  local cmd=(sbatch --export="ALL,POLICIES=srnew,SR_EXPR_FILE=$winner,BASE_RUN=$REAL_RUN,CALIBRATE=0"
-             "$REPO/deploy/real/run_real_eval.sh")
+  # label=winner-file pairs: this job's winner plus REAL_EXTRA (other SR jobs)
+  local pols="" envs=() pair label file
+  for pair in "$SR_LABEL=$OUT/sr/winner.txt" $REAL_EXTRA; do
+    label=${pair%%=*}; file=${pair#*=}
+    [[ "$file" = /* ]] || file=$REPO/$file
+    if [ ! -s "$file" ]; then log "real: no winner for $label ($file), skipped"; continue; fi
+    log "real: $label = $(head -1 "$file")"
+    pols+="${pols:+ }$label"
+    envs+=("${label^^}_EXPR_FILE=$file")
+  done
+  [ -n "$pols" ] || { log "real: nothing to deploy"; return 0; }
+  local cmd=(env POLICIES="$pols" "${envs[@]}" BASE_RUN="$REAL_RUN" CALIBRATE=0
+             sbatch --export=ALL "$REPO/deploy/real/run_real_eval.sh")
   if [ "$CHAIN_REAL" = 1 ] && [ -x "$REAL_WORK/bin/router-srnew" ] && command -v sbatch >/dev/null; then
-    log "real: submitting srnew ($(cat "$winner")) next to $REAL_RUN"
+    log "real: submitting $pols next to $REAL_RUN"
     "${cmd[@]}" || log "   sbatch failed; submit by hand: ${cmd[*]}"
   else
     [ -x "$REAL_WORK/bin/router-srnew" ] \
