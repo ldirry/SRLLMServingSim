@@ -21,6 +21,12 @@
 #             (e.g. the winner of deploy/sim/run_sim_sr.sh); only run when listed in POLICIES
 #   srnocal = same router build, a second expression (SRNOCAL_EXPR / SRNOCAL_EXPR_FILE):
 #             the winner of the search on the uncalibrated simulator (calibration ablation)
+#   polyserve = blitz-router polyserve-q (patched in): PolyServe as re-implemented by LMETRIC.
+#             Before its runs the job profiles its latency model on GPU 0
+#             (deploy/real/profile_polyserve.py) and tunes its SLO scale on training
+#             seed 0 (POLYSERVE_SLO_SCALES), unless POLYSERVE_MODEL_ENV / POLYSERVE_SLO_SCALE
+#             are given. E.g. next to an earlier run:
+#               POLICIES=polyserve BASE_RUN=$HOME/sr_real/runs/<run> sbatch deploy/real/run_real_eval.sh
 #
 # Usage
 #   1) login node, once (needs internet; python3, git, curl):
@@ -57,6 +63,10 @@ SR_EXPR_FILE=${SR_EXPR_FILE:-}                # srnew: or a file holding it (fir
 SRNOCAL_EXPR=${SRNOCAL_EXPR:-}                # srnocal: same, second expression
 SRNOCAL_EXPR_FILE=${SRNOCAL_EXPR_FILE:-}
 BASE_RUN=${BASE_RUN:-}                        # copy other policies' CSVs + logs from these run dirs
+POLYSERVE_MODEL_ENV=${POLYSERVE_MODEL_ENV:-}  # polyserve: fitted latency model (empty = profile in the job)
+POLYSERVE_SLO_SCALE=${POLYSERVE_SLO_SCALE:-}  # polyserve: SLO scale (empty = tune over POLYSERVE_SLO_SCALES)
+POLYSERVE_SLO_SCALES=${POLYSERVE_SLO_SCALES:-"0.6 0.8 1.0"}
+POLYSERVE_TUNE_WLS=${POLYSERVE_TUNE_WLS:-"mix-L1-s0 mix-L1.25-s0"}   # training seed, not a test seed
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-65536}
 BLITZ_BRANCH=${BLITZ_BRANCH:-osdi26-ae-workflow}
 BLITZ_COMMIT=${BLITZ_COMMIT:-99dab24}         # commit the patch was written against
@@ -75,8 +85,8 @@ WL=$WORK/workloads
 PATCH=$REPO/deploy/real/blitz-router-sr-tier.patch
 
 declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=sr-tier-q
-                   [srnew]=sr-expr-q [srnocal]=sr-expr-q)
-ALL_POLICIES="load lmetric srtier srnew srnocal"   # report order
+                   [srnew]=sr-expr-q [srnocal]=sr-expr-q [polyserve]=polyserve-q)
+ALL_POLICIES="load lmetric polyserve srtier srnew srnocal"   # report order
 SR_LABELS="srnew srnocal"                     # sr-expr-q labels: one binary, expression per label
 declare -A EXPRS=()
 
@@ -238,8 +248,13 @@ start_engines() {  # logdir
 }
 
 start_router() {  # policy logdir
-  # SR_EXPR is read by sr-expr-q (the SR labels) only; the other builds ignore it.
-  SR_EXPR="${EXPRS[$1]:-}" setsid "$BIN/router-$(bin_of "$1")" --client-config "$2/engines.json" \
+  # SR_EXPR is read by sr-expr-q (the SR labels) only, POLYSERVE_* by polyserve-q.
+  local envs=(SR_EXPR="${EXPRS[$1]:-}") kv
+  if [ "$1" = polyserve ]; then
+    while read -r kv; do [ -n "$kv" ] && envs+=("$kv"); done < "$POLYSERVE_MODEL_ENV"
+    envs+=(POLYSERVE_SLO_SCALE="$POLYSERVE_SLO_SCALE")
+  fi
+  env "${envs[@]}" setsid "$BIN/router-$(bin_of "$1")" --client-config "$2/engines.json" \
     --hostname 127.0.0.1 --port "$ROUTER_PORT" \
     --tokenizer-name "$MODEL_DIR" --use-tokenizer --model-name "$SERVED_NAME" \
     --kvcache-block-size 16 --max-concurrent-requests 8192 \
@@ -340,6 +355,9 @@ experiment() {
     for b in $BASE_RUN; do copy_runs "$b" "$run" "$POLICIES"; done
     [ -s "$run/iso_real.json" ] && CALIBRATE=0   # reuse the real-GPU latency fit
   fi
+  if [[ " $POLICIES " == *" polyserve "* ]]; then
+    polyserve_prepare "$run"
+  fi
 
   if [ "$CALIBRATE" = 1 ]; then
     log "calibration: isolated-latency probe on the real GPUs (LMETRIC)"
@@ -365,6 +383,62 @@ experiment() {
   log "all runs done"
 }
 
+slo_pct() {  # csv workload.jsonl -> SLO attainment (%)
+  "$PY" -c "import sys; sys.path.insert(0, sys.argv[3]); from pathlib import Path
+from eval_goodput import evaluate_csv, load_slos
+print(round(evaluate_csv(Path(sys.argv[1]), load_slos(Path(sys.argv[2])))['slo_pct'], 2))" \
+    "$1" "$2" "$REPO/scripts"
+}
+
+# PolyServe's latency model (profiled on GPU 0) and SLO scale (tuned on training
+# seed 0, like LMETRIC tuned its SLO bound); writes $run/polyserve/.
+polyserve_prepare() {  # run_dir
+  local d=$1/polyserve
+  mkdir -p "$d"
+  if [ -z "$POLYSERVE_MODEL_ENV" ]; then
+    log "polyserve: profiling the latency model on GPU 0 (~10 min)"
+    mkdir -p "$d/logs"
+    start_engines "$d/logs"
+    "$PY" "$REPO/deploy/real/profile_polyserve.py" --url "http://127.0.0.1:$BASE_PORT" \
+      --tokenizer "$MODEL_DIR" --model "$SERVED_NAME" --out-dir "$d" > "$d/profile.log" 2>&1 \
+      || { stop_all; tail -20 "$d/profile.log"; die "polyserve profiling failed"; }
+    stop_all
+    POLYSERVE_MODEL_ENV=$d/polyserve_model.env
+  else
+    cp "$POLYSERVE_MODEL_ENV" "$d/polyserve_model.env"
+    POLYSERVE_MODEL_ENV=$d/polyserve_model.env
+  fi
+  [ -s "$POLYSERVE_MODEL_ENV" ] || die "no PolyServe latency model"
+  [ -s "$d/polyserve_fit.txt" ] && sed 's/^/   /' "$d/polyserve_fit.txt"
+  if [ -z "$POLYSERVE_SLO_SCALE" ]; then
+    local wl L sd sc best="" best_v=-1 v tot
+    for wl in $POLYSERVE_TUNE_WLS; do
+      L=${wl#mix-L}; L=${L%-s*}; sd=${wl##*-s}
+      make_workload "$L" "$sd" "$REPO/configs/slo/A40_llama3.1-8b_iso.json" "$WL"
+    done
+    : > "$d/tuning.txt"
+    for sc in $POLYSERVE_SLO_SCALES; do
+      POLYSERVE_SLO_SCALE=$sc
+      tot=0
+      for wl in $POLYSERVE_TUNE_WLS; do
+        run_one polyserve "$WL/$wl.jsonl" "$d/tune/$sc/$wl.csv" "$d/tune/$sc/logs/$wl"
+        v=$(slo_pct "$d/tune/$sc/$wl.csv" "$WL/$wl.jsonl" 2>/dev/null) || v=0
+        [ -n "$v" ] || v=0
+        echo "scale $sc $wl SLO% $v" | tee -a "$d/tuning.txt"
+        tot=$("$PY" -c "print($tot + $v)")
+      done
+      if "$PY" -c "import sys; sys.exit(0 if $tot > $best_v else 1)"; then best=$sc; best_v=$tot; fi
+    done
+    POLYSERVE_SLO_SCALE=$best
+    log "polyserve: SLO scale $best (tuned on $POLYSERVE_TUNE_WLS)"
+  fi
+  {
+    echo "latency model: $(tr '\n' ' ' < "$POLYSERVE_MODEL_ENV")"
+    [ -s "$d/polyserve_fit.txt" ] && sed -n '2,3p' "$d/polyserve_fit.txt"
+    echo "SLO scale: $POLYSERVE_SLO_SCALE$( [ -s "$d/tuning.txt" ] && echo " (tuned on $POLYSERVE_TUNE_WLS over $POLYSERVE_SLO_SCALES)")"
+  } > "$d/summary.txt"
+}
+
 # Copy policy CSVs, logs and SR expressions of run dir $1 into $2, except the
 # policies listed in $3 and policies $2 already has (so the first source wins).
 copy_runs() {  # src dst skip-policies
@@ -378,6 +452,10 @@ copy_runs() {  # src dst skip-policies
       mkdir -p "$dst/$wl" "$dst/logs/$wl"
       cp "$src/$wl/$pol.csv" "$dst/$wl/$pol.csv"
       [ -d "$src/logs/$wl/$pol" ] && cp -r "$src/logs/$wl/$pol" "$dst/logs/$wl/"
+      if [ "$pol" = polyserve ] && [ -d "$src/polyserve" ] && [ ! -e "$dst/polyserve" ]; then
+        mkdir -p "$dst/polyserve"
+        cp "$src/polyserve/"*.txt "$src/polyserve/"*.env "$src/polyserve/"*.csv "$dst/polyserve/" 2>/dev/null || true
+      fi
       if [[ " $SR_LABELS " == *" $pol "* ]] && [ ! -e "$dst/expr_$pol.txt" ]; then
         if [ -s "$src/expr_$pol.txt" ]; then cp "$src/expr_$pol.txt" "$dst/"
         elif [ "$pol" = srnew ] && [ -s "$src/sr_expr.txt" ]; then cp "$src/sr_expr.txt" "$dst/expr_srnew.txt"

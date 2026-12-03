@@ -515,8 +515,9 @@ L@95% x0.83 / x1.21 / ≥ x1.25.
    operators, no hand-written seeds) on the calibrated simulator (-> srnew) and, as the
    calibration ablation, on the uncalibrated simulator (-> srnocal), same GP seed; then one
    GPU job with both winners. Convergence plot per search (`sr/convergence.png`).
-   Final real table: LOAD, LMETRIC, PolyServe (todo: needs a latency predictor in the
-   simulator and the router), SR. srtier/srnew from the seeded runs become the
+   Final real table: LOAD, LMETRIC, PolyServe (`polyserve-q`, real router only: LMETRIC's
+   re-implementation with a latency model profiled on the A40s and an SLO scale tuned on
+   seed 0; queued by the same wrapper), SR. srtier/srnew from the seeded runs become the
    "hand-written prior" ablation.
 0. Tier-unaware SR baseline: the same search with only {P, BS}. Then compare it with SR
    using {P, BS, N_*}, to quantify the value of the tier features.

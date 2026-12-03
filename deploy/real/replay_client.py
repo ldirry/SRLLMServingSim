@@ -4,8 +4,9 @@
 Reads the same JSONL the simulator consumes (scripts/make_mixed_workload.py):
 flat requests (chat) and agentic sessions (SWE-bench). Sessions run closed-loop
 exactly like the simulator: turn k+1 is sent tool_duration after turn k
-completes. Every request carries its `slo_tier` in the JSON body, which the
-patched router reads (policy `sr-tier-q`).
+completes. Every request carries its `slo_tier` and its own `ttft_slo_ms` /
+`tpot_slo_ms` in the JSON body; the patched router reads the tier (`sr-tier-q`,
+`sr-expr-q`) and the SLOs (`polyserve-q`), the other policies ignore them.
 
 Prompts: the workload has synthetic token ids (remapped so that clones do not
 share cache). Each id is mapped deterministically to a word that the model's
@@ -102,13 +103,24 @@ class Recorder:
         self.rows[rid] = kw
 
 
-async def send_one(session, args, rid, tier, in_ids, out_toks, words, rec, t0, app):
+def slos(row, parent=None):
+    """The request's SLO fields (ms), falling back to the session's."""
+    out = {}
+    for k in ("ttft_slo_ms", "tpot_slo_ms"):
+        v = row.get(k, (parent or {}).get(k))
+        if v is not None:
+            out[k] = float(v)
+    return out
+
+
+async def send_one(session, args, rid, tier, in_ids, out_toks, words, rec, t0, app, slo=None):
     body = {
         "model": args.model,
         "messages": [{"role": "user", "content": ids_to_text(in_ids, words)}],
         "max_tokens": int(max(1, out_toks)),
         "stream": True,
         "slo_tier": int(tier),
+        **(slo or {}),
     }
     t_send = time.perf_counter()
     t_first = None
@@ -159,7 +171,7 @@ async def send_one(session, args, rid, tier, in_ids, out_toks, words, rec, t0, a
 async def run_flat(session, args, row, rid, words, rec, t0):
     await _sleep_until(t0, row["arrival_time_ns"] / 1e9 / args.time_scale)
     await send_one(session, args, rid, row.get("slo_tier", 2), row["input_tok_ids"],
-                   row["output_toks"], words, rec, t0, row.get("app", "flat"))
+                   row["output_toks"], words, rec, t0, row.get("app", "flat"), slos(row))
 
 
 async def run_session(session, args, row, base, words, rec, t0):
@@ -167,7 +179,7 @@ async def run_session(session, args, row, base, words, rec, t0):
     s_tier = row.get("slo_tier", 2)
     for k, sub in enumerate(row["sub_requests"]):
         await send_one(session, args, base + k, sub.get("slo_tier", s_tier), sub["input_tok_ids"],
-                       sub["output_toks"], words, rec, t0, row.get("app", "agent"))
+                       sub["output_toks"], words, rec, t0, row.get("app", "agent"), slos(sub, row))
         tool = sub.get("tool_duration_ns", 0) / 1e9
         if tool > 0 and k + 1 < len(row["sub_requests"]):
             await asyncio.sleep(tool)

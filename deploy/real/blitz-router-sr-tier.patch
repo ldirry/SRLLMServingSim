@@ -1,18 +1,19 @@
 diff --git a/policy-dsl/src/check.rs b/policy-dsl/src/check.rs
-index b1f7c5d..3112444 100644
+index b1f7c5d..f88faa0 100644
 --- a/policy-dsl/src/check.rs
 +++ b/policy-dsl/src/check.rs
-@@ -40,6 +40,8 @@ const ALLOWED_FNS: &[&str] = &[
+@@ -40,6 +40,9 @@ const ALLOWED_FNS: &[&str] = &[
      "match_blocks",
      "hit_pct",
      "decode_blocks",
 +    "sr_tier_score",
 +    "sr_expr_score",
++    "polyserve_score",
      "preble_cost",
      "preble_update_after",
      // Helpers
 diff --git a/router/Cargo.toml b/router/Cargo.toml
-index 47acda0..809ee0a 100644
+index 47acda0..38ec3f4 100644
 --- a/router/Cargo.toml
 +++ b/router/Cargo.toml
 @@ -26,10 +26,16 @@ nohash-hasher = "0.2.0"
@@ -33,7 +34,7 @@ index 47acda0..809ee0a 100644
  tokio = { version = "1.32.0", features = [
      "rt",
      "rt-multi-thread",
-@@ -127,6 +133,11 @@ dynamo-po-q = []
+@@ -127,6 +133,13 @@ dynamo-po-q = []
  # lmetric/ — our system
  lmetric-q = []
  
@@ -41,6 +42,8 @@ index 47acda0..809ee0a 100644
 +sr-tier-q = []
 +# sr-expr — any SR expression, read from env SR_EXPR at start-up (SRLLMServingSim)
 +sr-expr-q = []
++# polyserve — PolyServe baseline as re-implemented by LMETRIC (SRLLMServingSim)
++polyserve-q = []
 +
  # preble/ — Preble baseline
  preble-q = []
@@ -145,20 +148,25 @@ index 81876af..8f45af9 100644
                      sctx.lmetric.all_tokens.saturating_add_signed(all_tokens_inc);
              }
 diff --git a/router/src/gateway/api_types.rs b/router/src/gateway/api_types.rs
-index 00131b1..3d4e75a 100644
+index 00131b1..014e2c5 100644
 --- a/router/src/gateway/api_types.rs
 +++ b/router/src/gateway/api_types.rs
-@@ -89,6 +89,9 @@ pub(crate) struct GenerateRequest {
+@@ -89,6 +89,14 @@ pub(crate) struct GenerateRequest {
      /// instead of wrapping `inputs` as a single user message.
      #[serde(skip)]
      pub(crate) chat_messages: Option<Vec<ChatMessage>>,
 +    /// SLO tier (smaller = stricter); see `ChatCompletionRequest::slo_tier`.
 +    #[serde(default)]
 +    pub(crate) slo_tier: Option<u32>,
++    /// Per-request SLOs; see `ChatCompletionRequest::ttft_slo_ms`.
++    #[serde(default)]
++    pub(crate) ttft_slo_ms: Option<f32>,
++    #[serde(default)]
++    pub(crate) tpot_slo_ms: Option<f32>,
  }
  
  #[derive(Debug, Serialize, ToSchema, Default)]
-@@ -131,6 +134,10 @@ pub(crate) struct ChatCompletionRequest {
+@@ -131,6 +139,16 @@ pub(crate) struct ChatCompletionRequest {
      pub seed: Option<u64>,
      #[serde(default)]
      pub repetition_penalty: Option<f32>,
@@ -166,47 +174,61 @@ index 00131b1..3d4e75a 100644
 +    /// tier-aware policies (`sr-tier-q`); ignored by all others.
 +    #[serde(default)]
 +    pub slo_tier: Option<u32>,
++    /// Per-request TTFT / TPOT SLO in ms. Read by `polyserve-q` (feasibility
++    /// filter); ignored by all other policies.
++    #[serde(default)]
++    pub ttft_slo_ms: Option<f32>,
++    #[serde(default)]
++    pub tpot_slo_ms: Option<f32>,
  }
  
  /// The `stop` field in OpenAI API can be a string or array of strings.
 diff --git a/router/src/gateway/server.rs b/router/src/gateway/server.rs
-index 8067439..56a6654 100644
+index 8067439..2901b6c 100644
 --- a/router/src/gateway/server.rs
 +++ b/router/src/gateway/server.rs
-@@ -165,6 +165,7 @@ async fn chat_completions(
+@@ -165,6 +165,9 @@ async fn chat_completions(
              ..default_parameters()
          },
          chat_messages: Some(req.messages),
 +        slo_tier: req.slo_tier,
++        ttft_slo_ms: req.ttft_slo_ms,
++        tpot_slo_ms: req.tpot_slo_ms,
      };
  
      if stream {
 diff --git a/router/src/gateway/validation.rs b/router/src/gateway/validation.rs
-index cf883f2..555ca4b 100644
+index cf883f2..9f2b178 100644
 --- a/router/src/gateway/validation.rs
 +++ b/router/src/gateway/validation.rs
-@@ -259,6 +259,7 @@ impl Validation {
+@@ -259,6 +259,8 @@ impl Validation {
          // Validate inputs
          // NOTE: received `inputs` should be rendered according to chat template
          //       in file `tokenizer_config.json`
 +        let slo_tier = request.slo_tier.unwrap_or(crate::scheduler::state::DEFAULT_SLO_TIER);
++        let (ttft_slo_ms, tpot_slo_ms) = (request.ttft_slo_ms, request.tpot_slo_ms);
          let (messages, inputs, input_length, max_new_tokens, input_tokens) =
              self.validate_input(request.inputs, truncate, max_new_tokens, request.chat_messages).await?;
  
-@@ -285,6 +286,7 @@ impl Validation {
+@@ -285,6 +287,9 @@ impl Validation {
              params,
              top_n_tokens,
              input_tokens,
 +            slo_tier,
++            ttft_slo_ms,
++            tpot_slo_ms,
          })
      }
  
-@@ -396,6 +398,8 @@ pub(crate) struct ValidGenerateRequest {
+@@ -396,6 +401,11 @@ pub(crate) struct ValidGenerateRequest {
      pub params: GenerationParams,
      pub top_n_tokens: u32,
      pub input_tokens: Vec<u32>,
 +    /// SLO tier (smaller = stricter); DEFAULT_SLO_TIER when the client sent none.
 +    pub slo_tier: u32,
++    /// Per-request TTFT / TPOT SLO in ms (None = not sent); `polyserve-q` only.
++    pub ttft_slo_ms: Option<f32>,
++    pub tpot_slo_ms: Option<f32>,
  }
  
  #[derive(Error, Debug)]
@@ -239,7 +261,7 @@ index 5d02756..bfed91b 100644
      ///
      /// # Returns:
 diff --git a/router/src/scheduler/policies/dsl_runtime.rs b/router/src/scheduler/policies/dsl_runtime.rs
-index 34e0592..863e741 100644
+index 34e0592..577be4d 100644
 --- a/router/src/scheduler/policies/dsl_runtime.rs
 +++ b/router/src/scheduler/policies/dsl_runtime.rs
 @@ -33,6 +33,11 @@ pub(crate) struct Observation {
@@ -280,7 +302,7 @@ index 34e0592..863e741 100644
          }
      });
      join_all(captures).await
-@@ -101,6 +114,238 @@ pub(crate) fn prefill_tokens(req: &ValidGenerateRequest, sctx: &Observation) ->
+@@ -101,6 +114,351 @@ pub(crate) fn prefill_tokens(req: &ValidGenerateRequest, sctx: &Observation) ->
      queued_tokens(sctx) + new_tokens(req, sctx)
  }
  
@@ -516,21 +538,137 @@ index 34e0592..863e741 100644
 +    }
 +}
 +
++/// Latency model of `polyserve-q` (PolyServe, Zhu et al. 2025, as re-implemented
++/// by LMETRIC §6.2 / App. A.2): per-replica TTFT and TPOT predicted for `req`
++/// if it were routed there, linear in the router's per-replica state:
++///   TTFT = ttft_ms + ttft_ms_per_tok * (queued + new uncached prefill tokens)
++///                  + ttft_ms_per_seq * in-flight requests
++///   TPOT = tpot_ms + tpot_ms_per_seq * (in-flight requests + 1)
++///                  + tpot_ms_per_ktok * (all tokens in flight + req tokens) / 1000
++/// Coefficients come from a profiling run on the serving GPUs
++/// (SRLLMServingSim `deploy/real/profile_polyserve.py`), passed as env vars
++/// POLYSERVE_{TTFT_MS, TTFT_MS_PER_TOK, TTFT_MS_PER_SEQ, TPOT_MS,
++/// TPOT_MS_PER_SEQ, TPOT_MS_PER_KTOK}. POLYSERVE_SLO_SCALE multiplies the
++/// request's SLOs in the feasibility test (PolyServe's tuned SLO bound).
++#[derive(Debug, Clone, Copy)]
++pub(crate) struct PolyServeModel {
++    pub ttft_ms: f64,
++    pub ttft_ms_per_tok: f64,
++    pub ttft_ms_per_seq: f64,
++    pub tpot_ms: f64,
++    pub tpot_ms_per_seq: f64,
++    pub tpot_ms_per_ktok: f64,
++    pub slo_scale: f64,
++}
++
++impl PolyServeModel {
++    /// (predicted TTFT ms, predicted TPOT ms) of `req` at `sctx`.
++    #[inline]
++    pub(crate) fn predict(&self, req: &ValidGenerateRequest, sctx: &Observation) -> (f64, f64) {
++        let ttft = self.ttft_ms
++            + self.ttft_ms_per_tok * prefill_tokens(req, sctx) as f64
++            + self.ttft_ms_per_seq * sctx.bs as f64;
++        let tpot = self.tpot_ms
++            + self.tpot_ms_per_seq * (sctx.bs + 1) as f64
++            + self.tpot_ms_per_ktok * (sctx.all_tokens + req.input_tokens.len()) as f64 / 1000.0;
++        (ttft, tpot)
++    }
++
++    /// PolyServe's filter: among replicas whose predicted TTFT and TPOT meet
++    /// the request's SLOs (scaled by `slo_scale`), the most loaded one (highest
++    /// predicted TPOT) wins; if none is feasible, the lowest predicted TPOT.
++    /// Encoded as one score for `select_min_by` (lower wins): feasible
++    /// replicas score -TPOT, infeasible ones 1e12 + TPOT. A request without
++    /// SLO fields has no bound on that metric.
++    #[inline]
++    pub(crate) fn score(&self, req: &ValidGenerateRequest, sctx: &Observation) -> f64 {
++        let (ttft, tpot) = self.predict(req, sctx);
++        polyserve_rank(ttft, tpot, req.ttft_slo_ms, req.tpot_slo_ms, self.slo_scale)
++    }
++}
++
++/// See `PolyServeModel::score`.
++#[inline]
++pub(crate) fn polyserve_rank(ttft: f64, tpot: f64, ttft_slo: Option<f32>, tpot_slo: Option<f32>,
++                             scale: f64) -> f64 {
++    let ok = |pred: f64, slo: Option<f32>| slo.map_or(true, |s| pred <= scale * s as f64);
++    if ok(ttft, ttft_slo) && ok(tpot, tpot_slo) { -tpot } else { 1e12 + tpot }
++}
++
++#[cfg(test)]
++mod polyserve_tests {
++    use super::polyserve_rank;
++
++    #[test]
++    fn most_loaded_feasible_else_lowest_tpot() {
++        let pick = |c: &[(f64, f64)], ts: f32, ps: f32| {
++            let s: Vec<f64> = c.iter().map(|&(a, b)| polyserve_rank(a, b, Some(ts), Some(ps), 1.0)).collect();
++            (0..s.len()).fold(0, |m, i| if s[i] < s[m] { i } else { m })
++        };
++        // replicas 0 and 2 feasible: the more loaded (higher TPOT) one, 2
++        assert_eq!(pick(&[(100.0, 30.0), (100.0, 60.0), (200.0, 45.0)], 300.0, 50.0), 2);
++        // TTFT bound rules out replica 2
++        assert_eq!(pick(&[(100.0, 30.0), (100.0, 60.0), (400.0, 45.0)], 300.0, 50.0), 0);
++        // none feasible: lowest predicted TPOT
++        assert_eq!(pick(&[(900.0, 70.0), (100.0, 60.0), (900.0, 45.0)], 300.0, 50.0), 2);
++        // no SLO on a metric = no bound on it
++        assert!(polyserve_rank(1e6, 40.0, None, Some(50.0), 1.0) < 0.0);
++        // the scale tightens the bound
++        assert!(polyserve_rank(100.0, 45.0, Some(300.0), Some(50.0), 0.8) > 1e11);
++    }
++}
++
++/// The `polyserve-q` latency model, read once from the environment. Defaults:
++/// the isolated-latency fit on 4x A40 / Llama-3.1-8B (SRLLMServingSim jobs
++/// 10615/10616) with rough batching terms; profile before use.
++pub(crate) fn polyserve_model() -> &'static PolyServeModel {
++    use std::sync::OnceLock;
++    static M: OnceLock<PolyServeModel> = OnceLock::new();
++    M.get_or_init(|| {
++        let get = |k: &str, d: f64| -> f64 {
++            match std::env::var(k) {
++                Ok(v) => v.trim().parse().unwrap_or_else(|_| panic!("{k}={v:?} is not a number")),
++                Err(_) => d,
++            }
++        };
++        let m = PolyServeModel {
++            ttft_ms: get("POLYSERVE_TTFT_MS", 40.0),
++            ttft_ms_per_tok: get("POLYSERVE_TTFT_MS_PER_TOK", 0.13),
++            ttft_ms_per_seq: get("POLYSERVE_TTFT_MS_PER_SEQ", 1.0),
++            tpot_ms: get("POLYSERVE_TPOT_MS", 29.0),
++            tpot_ms_per_seq: get("POLYSERVE_TPOT_MS_PER_SEQ", 0.2),
++            tpot_ms_per_ktok: get("POLYSERVE_TPOT_MS_PER_KTOK", 0.23),
++            slo_scale: get("POLYSERVE_SLO_SCALE", 1.0),
++        };
++        tracing::info!(model = ?m, "POLYSERVE_MODEL");
++        m
++    })
++}
++
++/// Score of `polyserve-q` (lower wins); see `PolyServeModel::score`.
++#[inline]
++pub(crate) fn polyserve_score(req: &ValidGenerateRequest, sctx: &Observation) -> f64 {
++    polyserve_model().score(req, sctx)
++}
++
  /// Number of cached prefix blocks that `req` already has at this replica.
  #[inline]
  pub(crate) fn hit_blocks(_req: &ValidGenerateRequest, sctx: &Observation) -> usize {
-@@ -403,4 +648,5 @@ pub(crate) async fn apply_default_after(
+@@ -403,4 +761,5 @@ pub(crate) async fn apply_default_after(
          prefill_tokens_inc: new_ntkns,
          all_tokens_inc: request.input_tokens.len(),
      };
 +    lmetric.tier_bs[crate::scheduler::state::tier_slot(request.slo_tier)] += 1;
  }
 diff --git a/router/src/scheduler/policies/mod.rs b/router/src/scheduler/policies/mod.rs
-index c5b8ece..34f5059 100644
+index c5b8ece..d6be685 100644
 --- a/router/src/scheduler/policies/mod.rs
 +++ b/router/src/scheduler/policies/mod.rs
-@@ -39,6 +39,8 @@ pub(crate) mod policy_runner;
+@@ -37,8 +37,11 @@ pub(crate) mod llm_d;
+ pub(crate) mod lmetric;
+ pub(crate) mod policy_runner;
  pub(crate) mod policy_trait;
++pub(crate) mod polyserve;
  pub(crate) mod preble;
  pub(crate) mod simple;
 +pub(crate) mod srexpr;
@@ -538,7 +676,13 @@ index c5b8ece..34f5059 100644
  pub(crate) mod vllm;
  
  // Re-export concrete policy structs (each emitted by `policy!`).
-@@ -64,6 +66,10 @@ pub(crate) use preble::PrebleQ;
+@@ -60,10 +63,16 @@ pub(crate) use llm_d::{
+ #[allow(unused_imports)]
+ pub(crate) use lmetric::LmetricQ;
+ #[allow(unused_imports)]
++pub(crate) use polyserve::PolyServeQ;
++#[allow(unused_imports)]
+ pub(crate) use preble::PrebleQ;
  #[allow(unused_imports)]
  pub(crate) use simple::{JBoundMostHitQ2, JLeastWaitTokenQ, RandomQ, RoundRobinQ};
  #[allow(unused_imports)]
@@ -549,7 +693,7 @@ index c5b8ece..34f5059 100644
  pub(crate) use vllm::JShortestWeightQ;
  
  use super::kvcache::BlockHashState;
-@@ -191,6 +197,10 @@ pub(crate) type TaskAssigner = PolicyRunner<RoundRobinQ>;
+@@ -191,6 +200,12 @@ pub(crate) type TaskAssigner = PolicyRunner<RoundRobinQ>;
  pub(crate) type TaskAssigner = PolicyRunner<RandomQ>;
  #[cfg(feature = "least-ttft-q")]
  pub(crate) type TaskAssigner = PolicyRunner<LeastTtftQ>;
@@ -557,18 +701,51 @@ index c5b8ece..34f5059 100644
 +pub(crate) type TaskAssigner = PolicyRunner<SrTierQ>;
 +#[cfg(feature = "sr-expr-q")]
 +pub(crate) type TaskAssigner = PolicyRunner<SrExprQ>;
++#[cfg(feature = "polyserve-q")]
++pub(crate) type TaskAssigner = PolicyRunner<PolyServeQ>;
  // `join-shortest-weight-q` is also the catch-all default — vLLM's
  // `4·sctx.waiting + sctx.bs` formula.
  #[cfg(any(
-@@ -214,6 +224,8 @@ pub(crate) type TaskAssigner = PolicyRunner<LeastTtftQ>;
+@@ -214,6 +229,9 @@ pub(crate) type TaskAssigner = PolicyRunner<LeastTtftQ>;
          feature = "round-robin-q",
          feature = "random-q",
          feature = "least-ttft-q",
 +        feature = "sr-tier-q",
 +        feature = "sr-expr-q",
++        feature = "polyserve-q",
      ))
  ))]
  pub(crate) type TaskAssigner = PolicyRunner<JShortestWeightQ>;
+diff --git a/router/src/scheduler/policies/polyserve.rs b/router/src/scheduler/policies/polyserve.rs
+new file mode 100644
+index 0000000..c98fec7
+--- /dev/null
++++ b/router/src/scheduler/policies/polyserve.rs
+@@ -0,0 +1,24 @@
++//! `polyserve-q` — PolyServe (Zhu et al., "PolyServe: Efficient Multi-SLO
++//! Serving at Scale", arXiv 2507.17769), in the form LMETRIC re-implemented
++//! as a baseline (OSDI'26, §6.2 and App. A.2):
++//!
++//! ```text
++//! F = { replicas whose predicted TTFT <= scale·SLO_TTFT(req)
++//!                   and predicted TPOT <= scale·SLO_TPOT(req) }
++//! F non-empty: Select max by predicted TPOT over F   (most loaded feasible)
++//! otherwise:   Select min by predicted TPOT          (load balancing)
++//! ```
++//!
++//! The request's SLOs come from the `ttft_slo_ms` / `tpot_slo_ms` JSON fields.
++//! The latency predictor is a linear model of the replica's queued prefill
++//! tokens, in-flight requests and in-flight tokens, profiled on the serving
++//! GPUs (see `dsl_runtime::PolyServeModel`), instead of the Vidur-grid
++//! simulator, which needs per-operator profiles of the model.
++
++use policy_dsl::policy;
++
++policy! {
++    name: PolyServeQ,
++    gctx: (),
++    body: { select_min_by(&root_target(&observations), |o| polyserve_score(req, o)) },
++}
 diff --git a/router/src/scheduler/policies/srexpr.rs b/router/src/scheduler/policies/srexpr.rs
 new file mode 100644
 index 0000000..4589050

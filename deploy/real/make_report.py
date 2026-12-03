@@ -164,6 +164,10 @@ def main():
              f"Policies: {', '.join(args.policies)}  ",
              *[f"{pol} = `{expr}` (router sr-expr-q)  " for pol, expr in sr_exprs(run_dir).items()
                if pol in args.policies],
+             *([f"polyserve = PolyServe (router polyserve-q); "
+                + "; ".join((run_dir / "polyserve" / "summary.txt").read_text().strip().splitlines()) + "  "]
+               if "polyserve" in args.policies and (run_dir / "polyserve" / "summary.txt").exists()
+               else []),
              "SLO met iff TTFT <= ttft_slo and TPOT <= tpot_slo; goodput = SLO-met requests / makespan.", ""]
     lines += score_table(evaluate_csv, load_slos, run_dir, Path(args.workload_dir), workloads,
                          args.policies, "SLOs from the simulator's isolated-latency model")

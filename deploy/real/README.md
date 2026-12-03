@@ -9,6 +9,7 @@ policies run one after another, each on a freshly started cluster:
 |---|---|---|
 | `load` | `join-shortest-weight-q` | 4·waiting + bs (the simulator's LOAD) |
 | `lmetric` | `lmetric-q` | P · BS |
+| `polyserve` | `polyserve-q` (added by our patch) | PolyServe, as re-implemented by LMETRIC (see below) |
 | `srtier` | `sr-tier-q` (added by our patch) | P · (BS + 8·N_looser + N_stricter) |
 | `srnew` | `sr-expr-q` (added by our patch) | any SR expression, from `SR_EXPR` / `SR_EXPR_FILE` |
 | `srnocal` | `sr-expr-q` (same binary) | a second SR expression, from `SRNOCAL_EXPR` / `SRNOCAL_EXPR_FILE` (calibration ablation) |
@@ -69,7 +70,31 @@ that has its CSVs is used. To put runs of several jobs into one report:
 bash deploy/real/run_real_eval.sh merge ~/sr_real/runs/<new-dir> <run1> <run2> ...
 ```
 
-`setup` builds the four router binaries (all SR labels share `router-srnew`). Re-run it after pulling a patch
+`setup` builds the five router binaries (all SR labels share `router-srnew`).
+
+## PolyServe baseline
+
+PolyServe (Zhu et al., arXiv 2507.17769) is not open source. LMETRIC (OSDI '26,
+§6.2 and App. A.2) re-implemented it in blitz-router: predict each replica's
+TTFT and TPOT for the request; among replicas that meet the request's SLOs, pick
+the most loaded one (highest predicted TPOT); if none does, pick the lowest
+predicted TPOT. `polyserve-q` does the same, with the request's own SLOs (the
+client sends `ttft_slo_ms` / `tpot_slo_ms`, as in the workload) and a linear
+latency model of the router's per-replica state instead of the Vidur-grid
+predictor, which would need per-operator profiles of the model:
+
+    TTFT = a + b·(queued + new prefill tokens) + c·in-flight requests
+    TPOT = d + e·(in-flight requests + 1) + f·in-flight tokens / 1000
+
+When `POLICIES` contains `polyserve`, the job first profiles the model on GPU 0
+(`profile_polyserve.py`, ~10 min: TPOT over batch size × context, TTFT over
+prompt size × queued prompts × background decoders; fit and R² in
+`<run>/polyserve/`). It then tunes the SLO scale used in the feasibility test,
+as LMETRIC tuned PolyServe's SLO bound: `POLYSERVE_SLO_SCALES` (default
+0.6 0.8 1.0) on the training workloads `POLYSERVE_TUNE_WLS` (seed 0), about
+40 min. Then it runs the test grid. To reuse a fit or a scale, set
+`POLYSERVE_MODEL_ENV=<run>/polyserve/polyserve_model.env` and/or
+`POLYSERVE_SLO_SCALE`. Re-run it after pulling a patch
 update; this is safe while a job is running.
 
 Everything goes to `$WORK` (default `~/sr_real`): source clones, venv, router
