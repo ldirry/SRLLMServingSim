@@ -579,6 +579,11 @@ router's queued-prefill counter is broken.**
   included. On preemption, add the request's tokens back.
 - **Re-runs needed.** All P-based policies must be re-run on the fixed router; the old
   real LMETRIC/srtier/srnew numbers used the leaking counter.
+- **Fix verified** (sr#351, mix-L1-s4, fixed router). The queued counter stays at 0-220
+  and returns to 0 on idle replicas. Requests per engine were 297 / 159 / 390 / 99, close
+  to the simulator's 312 / 116 / 420 / 97 (before the fix: 83 / 85 / 697 / 80).
+  Cache-view errors (pred>act) went from 45% to 0% and full re-prefills from 46% to 2.9%.
+  The decisions now span the 5-6 min arrival window instead of 12 min of backlog.
 
 PolyServe job 10628 failed in profiling (aiohttp ServerDisconnectedError when reusing an
 idle keep-alive connection). Fixed: no connection reuse, retry before the first token.
