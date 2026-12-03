@@ -508,6 +508,50 @@ L@95% x0.83 / x1.21 / ≥ x1.25.
   start from hand-written tier-aware expressions, so they are not evidence that SR
   finds the rule by itself.
 
+## SR from scratch on the calibrated simulator (job 10627) and on the real GPUs (job 10629)
+
+Search: seed set `none` (random trees only, LMETRIC/LOAD only as references), 120 min,
+375 candidates, 1543 sims. Convergence plot: `outputs/cluster/10627/sr/convergence.png`.
+It beats LMETRIC on the first rung after ~15 sims and on the full training set after
+~210 sims. Final training fitness 95.8% vs LMETRIC 88.0%.
+
+Winner sr#351: `sub(add(P, mul(add(add(N_looser, BS), P), P)), N_looser)`
+= P^2 + P*(BS + N_looser + 1) - N_looser. P = queued + uncached prefill tokens,
+usually 10^2-10^4, so P^2 dominates: in effect "fewest pending prefill tokens", with BS
+and N_looser as tie-breakers only. The runner-ups have the same shape (P + P*(...) or 2P + BS + ...).
+
+| SLO % (simulator SLOs, seeds 3+4) | x0.5 | x0.75 | x1 | x1.25 | mean |
+|---|---|---|---|---|---|
+| LMETRIC, real | 99.5 | 96.4 | 81.9 | 78.7 | 89.1 |
+| sr#351, simulated (held-out) | 99.8 | 99.3 | 97.5 | 85.9 | 95.6 |
+| sr#351, real (job 10629) | 99.2 | 98.1 | **63.3** | 94.3 | 88.7 |
+
+The real run collapses at x1 in both seeds (p99 TTFT 8.8 s / 13.1 s, TPOT mean 103 / 139 ms).
+Root cause from the logs (mix-L1-s4):
+- Routing hot spot: 697 of 945 requests went to engine 2 (83 / 85 / 80 to the others).
+  LMETRIC spreads them 242 / 206 / 290 / 207.
+- Engine 2 ran out of KV memory: KV cache usage reached 99.6% with 90 preemptions. The
+  other engines stayed at 12-13%; LMETRIC's engines peaked at 32-41% with none.
+- The router's cache view went stale. It predicted a cached prefix that the engine had
+  already evicted for 45% of the long prompts, and 46% were full re-prefills (LMETRIC 2%).
+
+At x1.25 the skew is weaker (560 / 406 / 120 / 117, max KV 91.5%, no preemption), so
+the collapse is a threshold effect, not a smooth degradation.
+
+**Why:** with a P^2 term, a request moves away from a replica holding its prefix only
+when that replica's BS exceeds roughly n^2/p, versus n/p for LMETRIC's P*BS. Here n is
+the uncached prompt length elsewhere and p is the remaining prefill on the cached replica.
+So sessions that share a cached prefix pile onto one replica, and nothing in the score
+reacts to its KV memory.
+
+The calibrated simulator did not reproduce this (97-98% at x1). It models preemption, but
+the calibration was fitted only on balanced policies (LOAD, LMETRIC, srtier), never on a
+replica near full KV. This is a sim-to-real gap in the hot-spot regime, and the search
+exploited it.
+
+PolyServe job 10628 failed in profiling (aiohttp ServerDisconnectedError when reusing an
+idle keep-alive connection). Fixed: no connection reuse, retry before the first token.
+
 ## Next
 
 -1. Paper premise = SR from the raw features only (P, BS, N_stricter, N_same, N_looser).

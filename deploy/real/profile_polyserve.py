@@ -59,7 +59,21 @@ class Engine:
         return ids_to_text([self.rng.randrange(self.vocab) for _ in range(n)], self.words)
 
     async def request(self, n_in, n_out, stop: asyncio.Event | None = None):
-        """-> (t_send, t_first, t_end, token times) of one streamed completion."""
+        """-> (t_send, t_first, t_end, token times) of one streamed completion.
+
+        Retried (fresh prompt, fresh connection) if the server drops the
+        connection before the first token; a drop mid-stream is not retried.
+        """
+        for attempt in range(4):
+            try:
+                return await self._request_once(n_in, n_out, stop)
+            except (aiohttp.ServerDisconnectedError, aiohttp.ClientOSError) as e:
+                if attempt == 3 or (stop is not None and stop.is_set()):
+                    raise
+                print(f"   retry after {type(e).__name__} (n_in={n_in})", flush=True)
+                await asyncio.sleep(1 + attempt)
+
+    async def _request_once(self, n_in, n_out, stop):
         body = {"model": self.a.model, "prompt": self.prompt(n_in), "max_tokens": n_out,
                 "min_tokens": n_out, "ignore_eos": True, "stream": True, "temperature": 0}
         t_send = time.perf_counter()
@@ -155,8 +169,12 @@ def main():
 
         async def run():
             timeout = aiohttp.ClientTimeout(total=1800)
-            async with aiohttp.ClientSession(timeout=timeout,
-                                             connector=aiohttp.TCPConnector(limit=0)) as s:
+            # force_close: no keep-alive reuse. The server closes idle pooled
+            # connections (between the TTFT phases), and reusing one of those
+            # raised ServerDisconnectedError (job 10628).
+            async with aiohttp.ClientSession(
+                    timeout=timeout,
+                    connector=aiohttp.TCPConnector(limit=0, force_close=True)) as s:
                 eng = Engine(s, a, words)
                 await eng.request(64, 8)            # warm-up
                 await profile_tpot(eng, rows)

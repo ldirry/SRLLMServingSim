@@ -401,7 +401,8 @@ polyserve_prepare() {  # run_dir
     start_engines "$d/logs"
     "$PY" "$REPO/deploy/real/profile_polyserve.py" --url "http://127.0.0.1:$BASE_PORT" \
       --tokenizer "$MODEL_DIR" --model "$SERVED_NAME" --out-dir "$d" > "$d/profile.log" 2>&1 \
-      || { stop_all; tail -20 "$d/profile.log"; die "polyserve profiling failed"; }
+      || { stop_all; tail -20 "$d/profile.log"; echo "-- engine0.log:"; tail -40 "$d/logs/engine0.log"
+           die "polyserve profiling failed"; }
     stop_all
     POLYSERVE_MODEL_ENV=$d/polyserve_model.env
   else
