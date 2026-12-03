@@ -549,6 +549,37 @@ the calibration was fitted only on balanced policies (LOAD, LMETRIC, srtier), ne
 replica near full KV. This is a sim-to-real gap in the hot-spot regime, and the search
 exploited it.
 
+**Root cause found (diagnostic job 10630, same workload, the router logs every
+candidate's features at every decision; `deploy/real/analyze_sr_features.py`): the real
+router's queued-prefill counter is broken.**
+
+| minute | engine-2 queued counter | engine 2 won | hit% e2 / others | mean P e2 / others |
+|---|---|---|---|---|
+| 0 | -62k | 86 of 206 | 35 / 0 | 957 / ~1850 |
+| 2 | -732k | 117 of 117 | 86 / 0 | 525 / ~4140 |
+| 12 | -2.2M | 9 of 9 | 95 / 0 | 846 / 14524 |
+
+- **How the engine reports prefill.** For a request scheduled out of its waiting queue,
+  yaullm reports `num_new_tokens + num_computed_tokens`, so its prefix-cache hits are
+  included (`v1/core/sched/scheduler.py`). The router's increment at dispatch excludes
+  the predicted hits, and the router assumes the report does too (comment in
+  `colocation.rs`).
+- **The leak.** Every request removes its hit tokens from the counter one extra time,
+  and preempted requests are reported again when they resume. The counter is negative on
+  every replica; `queued_tokens()` clamps it at 0, so **the real router's P has been
+  "new tokens only" in every real run**, for every P-based policy.
+- **Who is affected.** LMETRIC (P·(BS+1)), srtier, srnew and PolyServe (TTFT prediction).
+  LOAD is unaffected.
+- **Why the simulator differs.** It computes queued prefill from the real waiting queue.
+  That queued term is what stops sr#351 from overloading one replica: with P² it grows
+  fast on a busy replica. On the real router the term is missing, so once agent sessions
+  share a prefix cached on engine 2, P there is ~500 vs ~5000 elsewhere and every
+  request goes to it.
+- **Fix (router patch).** At a request's PREFILL output, remove the hit tokens the report
+  included. On preemption, add the request's tokens back.
+- **Re-runs needed.** All P-based policies must be re-run on the fixed router; the old
+  real LMETRIC/srtier/srnew numbers used the leaking counter.
+
 PolyServe job 10628 failed in profiling (aiohttp ServerDisconnectedError when reusing an
 idle keep-alive connection). Fixed: no connection reuse, retry before the first token.
 

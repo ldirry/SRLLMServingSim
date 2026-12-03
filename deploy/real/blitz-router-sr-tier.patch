@@ -49,7 +49,7 @@ index 47acda0..38ec3f4 100644
  preble-q = []
  
 diff --git a/router/src/engine/colocation.rs b/router/src/engine/colocation.rs
-index 81876af..8f45af9 100644
+index 81876af..92e1155 100644
 --- a/router/src/engine/colocation.rs
 +++ b/router/src/engine/colocation.rs
 @@ -62,6 +62,7 @@ mod task_assignment {
@@ -60,23 +60,61 @@ index 81876af..8f45af9 100644
      };
      use super::super::client::{EngineClient, EngineStepReceiver, RequestStepOutput};
  
-@@ -480,6 +481,7 @@ mod task_assignment {
+@@ -459,6 +460,23 @@ mod task_assignment {
+             // NOTE: `prefill_tokens` doesn't count hit tokens, while
+             //       `all_tokens` does count hit tokens
+             metric_delta.prefill_tokens_dec = m.prefill_tokens as isize;
++            // [SR-tier patch] Queued-prefill bookkeeping. yaullm reports, for a
++            // request scheduled out of its waiting queue, num_new_tokens +
++            // num_computed_tokens, i.e. the prompt INCLUDING its prefix-cache hits
++            // (v1/core/sched/scheduler.py: `prefill_tokens += num_new_tokens +
++            // num_computed_tokens`), contrary to the NOTE above; the dispatch-time
++            // increment excludes the predicted hits. Unfixed, the counter lost every
++            // request's hit tokens (job 10630: -2.2M on the cache-hot replica), so
++            // queued prefill read 0 on every replica. Two corrections:
++            //  (1) here: a preempted request goes back to waiting and is reported
++            //      again in full when it resumes, so add its tokens back now;
++            //  (2) at its PREFILL output: remove the hit tokens the report included.
++            for id in &m.preempted_ids {
++                if let Some(entry) = entries.get(id).or_else(|| except_context.entries.get(id)) {
++                    metric_delta.prefill_tokens_dec -=
++                        entry.request.input_length as isize + entry.generated_token_cnt as isize;
++                }
++            }
+             for request_status in &m.outputs {
+                 let RequestStepOutput {
+                     request_id,
+@@ -480,13 +498,20 @@ mod task_assignment {
                              if let Some(entry) = entries.get_mut(&request_id) {
                                  let input_length = entry.request.input_length as isize;
                                  metric_delta.bs_dec += 1;
 +                                metric_delta.tier_bs_dec[tier_slot(entry.request.slo_tier)] += 1;
                                  metric_delta.all_tokens_inc -= input_length as isize;
++                                // (2) without the hit correction: report - predicted hits
++                                metric_delta.prefill_tokens_dec -=
++                                    entry.block_hash_state.pred_hit_tokens() as isize;
                              } else if let Some(entry) =
                                  except_context
-@@ -487,6 +489,7 @@ mod task_assignment {
+                                     .put(ExtState::Exit(request_id))
                              {
                                  let input_length = entry.request.input_length as isize;
++                                metric_delta.prefill_tokens_dec -=
++                                    entry.block_hash_state.pred_hit_tokens() as isize;
                                  metric_delta.bs_dec += 1;
 +                                metric_delta.tier_bs_dec[tier_slot(entry.request.slo_tier)] += 1;
                                  metric_delta.all_tokens_inc -= input_length as isize;
                                  // NOTE:
                                  temp_leaving_entries.0.push(request_id);
-@@ -537,6 +540,7 @@ mod task_assignment {
+@@ -520,6 +545,8 @@ mod task_assignment {
+                             );
+                             metric_delta.prefill_tokens_dec += inc_hit_nblks
+                                 * entry.block_hash_state.get_block_size() as isize;
++                            // (2) see above: the engine's report included the hits
++                            metric_delta.prefill_tokens_dec -= hit_token_cnt as isize;
+                             entry.append_state(new_tokens, &tbt);
+                             } else {
+                                 tracing::warn!(
+@@ -537,6 +564,7 @@ mod task_assignment {
                              if let Some(entry) = entries.get_mut(&request_id) {
                                  let request = &entry.request;
                                  metric_delta.bs_dec += 1;
@@ -84,7 +122,7 @@ index 81876af..8f45af9 100644
                                  // NOTE: `generated_token_cnt` has not been appended, so just make decrement
                                  metric_delta.all_tokens_inc -= request.input_length
                                      as isize
-@@ -548,6 +552,7 @@ mod task_assignment {
+@@ -548,6 +576,7 @@ mod task_assignment {
                              {
                                  let request = &entry.request;
                                  metric_delta.bs_dec += 1;
@@ -92,7 +130,7 @@ index 81876af..8f45af9 100644
                                  // NOTE: `generated_token_cnt` has not been appended, so just make decrement
                                  metric_delta.all_tokens_inc -= request.input_length
                                      as isize
-@@ -642,16 +647,18 @@ mod task_assignment {
+@@ -642,16 +671,18 @@ mod task_assignment {
                          temp_leaving_entries.1.get_mut(i).unwrap()
                      })
                  });
@@ -115,7 +153,7 @@ index 81876af..8f45af9 100644
                          total_inserted += n;
                      }
                      Err(backend_bids) => {
-@@ -795,6 +802,7 @@ mod task_assignment {
+@@ -795,6 +826,7 @@ mod task_assignment {
              // Requests to be marked as terminated with backend abort ACK-ed
              let mut bs_dec = 0;
              let mut all_tokens_inc = 0;
@@ -123,7 +161,7 @@ index 81876af..8f45af9 100644
              term_requests
                  .into_iter()
                  .map(|term_id| {
-@@ -804,18 +812,23 @@ mod task_assignment {
+@@ -804,18 +836,23 @@ mod task_assignment {
                  .filter_map(|x| x)
                  .for_each(|entry| {
                      bs_dec += 1;
