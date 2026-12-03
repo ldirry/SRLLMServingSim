@@ -261,7 +261,7 @@ index 5d02756..bfed91b 100644
      ///
      /// # Returns:
 diff --git a/router/src/scheduler/policies/dsl_runtime.rs b/router/src/scheduler/policies/dsl_runtime.rs
-index 34e0592..577be4d 100644
+index 34e0592..8e8c385 100644
 --- a/router/src/scheduler/policies/dsl_runtime.rs
 +++ b/router/src/scheduler/policies/dsl_runtime.rs
 @@ -33,6 +33,11 @@ pub(crate) struct Observation {
@@ -302,7 +302,7 @@ index 34e0592..577be4d 100644
          }
      });
      join_all(captures).await
-@@ -101,6 +114,351 @@ pub(crate) fn prefill_tokens(req: &ValidGenerateRequest, sctx: &Observation) ->
+@@ -101,6 +114,370 @@ pub(crate) fn prefill_tokens(req: &ValidGenerateRequest, sctx: &Observation) ->
      queued_tokens(sctx) + new_tokens(req, sctx)
  }
  
@@ -512,6 +512,25 @@ index 34e0592..577be4d 100644
 +        sctx.n_looser as f64,
 +    ];
 +    let s = sr_expr().eval(&v);
++    // One line per (request, candidate): the features the expression saw.
++    // queued_raw is the router's signed queued-prefill counter (P clamps it at 0).
++    tracing::info!(
++        target: "sr_features",
++        request_id = req.request_id,
++        engine = sctx.idx,
++        p = v[0],
++        queued_raw = sctx.queued_tokens,
++        new_tokens = new_tokens(req, sctx),
++        input_len = req.input_tokens.len(),
++        hit_blocks = sctx.hit_blocks,
++        bs = sctx.bs,
++        waiting = sctx.waiting,
++        n_stricter = sctx.n_stricter,
++        n_same = sctx.n_same,
++        n_looser = sctx.n_looser,
++        score = s,
++        "SR_FEATURES"
++    );
 +    if s.is_finite() { s } else { f64::INFINITY }
 +}
 +
@@ -654,7 +673,7 @@ index 34e0592..577be4d 100644
  /// Number of cached prefix blocks that `req` already has at this replica.
  #[inline]
  pub(crate) fn hit_blocks(_req: &ValidGenerateRequest, sctx: &Observation) -> usize {
-@@ -403,4 +761,5 @@ pub(crate) async fn apply_default_after(
+@@ -403,4 +780,5 @@ pub(crate) async fn apply_default_after(
          prefill_tokens_inc: new_ntkns,
          all_tokens_inc: request.input_tokens.len(),
      };
