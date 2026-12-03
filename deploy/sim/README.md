@@ -23,9 +23,10 @@ bash deploy/real/run_real_eval.sh setup     # rebuilds the routers, incl. router
 # CPU job, after the real run with the router fix has finished
 sbatch --dependency=afterok:<real-jobid> deploy/sim/run_sim_sr.sh
 
-# paper runs: SR from scratch on the calibrated and on the uncalibrated simulator
-# (calibration ablation), then one GPU job with both winners (srnew, srnocal)
+# paper run: SR from scratch on the calibrated simulator (2 h search), then the
+# GPU job with its winner (srnew), and the PolyServe GPU job
 bash deploy/sim/submit_sr_scratch.sh
+# ABLATION=1: also the same search on the uncalibrated simulator (srnocal)
 ```
 
 SR "from scratch" (`SR_SEED_SET=none`, the default) starts from random

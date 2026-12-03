@@ -512,9 +512,9 @@ L@95% x0.83 / x1.21 / ≥ x1.25.
 
 -1. Paper premise = SR from the raw features only (P, BS, N_stricter, N_same, N_looser).
    `deploy/sim/submit_sr_scratch.sh`: SR from scratch (random initial trees, generic GP
-   operators, no hand-written seeds) on the calibrated simulator (-> srnew) and, as the
-   calibration ablation, on the uncalibrated simulator (-> srnocal), same GP seed; then one
-   GPU job with both winners. Convergence plot per search (`sr/convergence.png`).
+   operators, no hand-written seeds) on the calibrated simulator, 2 h search (-> srnew),
+   then its GPU job. Later (`ABLATION=1`): the same search on the uncalibrated simulator
+   (-> srnocal, same GP seed) as the calibration ablation. Convergence plot per search (`sr/convergence.png`).
    Final real table: LOAD, LMETRIC, PolyServe (`polyserve-q`, real router only: LMETRIC's
    re-implementation with a latency model profiled on the A40s and an SLO scale tuned on
    seed 0; queued by the same wrapper), SR. srtier/srnew from the seeded runs become the
