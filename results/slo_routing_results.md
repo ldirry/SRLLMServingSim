@@ -656,6 +656,52 @@ With the SLOs fitted on the real GPUs, the means are:
   - Its TTFT model is the weak part (MAE 521 ms). P-based TTFT is hard to fit linearly
     over a prefix-cached, mixed-length workload.
 
+## Workload v4 (branch traces-bailian): Qwen-Bailian production traces
+
+These are the traces LMETRIC is evaluated on:
+github.com/alibaba-edu/qwen-bailian-usagetraces-anon, Apache 2.0, pinned commit 5f7439c.
+Fetch them with `scripts/fetch_qwen_traces.sh` and convert them with
+`scripts/make_trace_workload.py`.
+
+Each request record has a real timestamp (s), input/output length, type, turn,
+`parent_chat_id` and salted hashes of its 16-token prompt blocks. The block size is
+the same as our router's. Each file covers 2 hours.
+
+| trace | requests | req/s | input p50 / p99 | output p50 / p99 | multi-turn | prefix hit (infinite cache) |
+|---|---|---|---|---|---|---|
+| traceA (to-C chat) | 43,058 | 6.0 | 1,046 / 14,372 | 376 / 1,642 | 46 % of requests are follow-ups | 59 % |
+| traceB (to-B API) | 172,800 | 24.0 | 574 / 6,295 | 39 / 1,008 | none | 61 % |
+| coder | 43,011 | 6.0 | 4,540 / 14,407 | 469 / 5,843 | 39 % | 66 % |
+| thinking | 10,812 | 1.5 | 3,680 / 24,974 | 1,666 / 34,706 | 11 % | 46 % |
+
+- **Conversations are linear chains.** No parent has more than one child, and every follow-up
+  starts with all of its parent's prompt blocks.
+- **Turns are paced by people.** The gap between turns is 27 s / 111 s / 719 s
+  (p10 / p50 / p90) for chat. So follow-up turns are replayed closed-loop, with think time
+  = gap − parent output × 20 ms. Fewer than 1 % of chat/coder turns need clamping to 0.
+- **Prefix sharing is real.** One system prompt opens 51 % of chat requests and 70 % of coder
+  requests.
+
+### The converter (`make_trace_workload.py`)
+
+- **Apps and tiers:** one tier per app — code = coder trace (tier 0), chat = traceA (tier 1),
+  api = traceB (tier 2).
+- **Windows:** 10-minute windows. Seeds 0-2 start at 5 / 20 / 35 min (training); seeds 3-4
+  start at 75 / 100 min (test). The test workloads therefore contain other requests and
+  conversations, not only other arrival times.
+- **Load:** whole conversations are sampled down to the target rate. A higher load keeps a
+  superset of a lower one.
+- **Tokens:** hashes become token ids per app, so prefix sharing is exact and apps never share
+  blocks. Output ids are always fresh.
+- **Load 1 (provisional: 1.0 / 1.5 / 3.0 req/s for code / chat / api):** about 3,350
+  requests per run (600 code, 930 chat, 1,800 api). That is about the token load of the old
+  mix at x1, but over 10 minutes.
+- **To do before use:**
+  - load sweep in the simulator (find the knee);
+  - revisit the tier specs: the code tier's TTFT SLO (median 279 ms) is looser than chat's,
+    because its prompts are long;
+  - wire the generator into `run_sim_sr.sh` / `run_real_eval.sh`.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):
