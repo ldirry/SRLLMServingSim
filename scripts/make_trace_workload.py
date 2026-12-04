@@ -47,8 +47,8 @@ How a trace becomes a workload:
              exceeds --max-model-len is dropped with the rest of its conversation.
 
   python3 scripts/make_trace_workload.py --traces-dir outputs/ext/qwen-bailian-traces \\
-      --iso-model configs/slo/A40_llama3.1-8b_iso.json --load 1 --seed 0 \\
-      --output workloads/trace/trace-L1-s0.jsonl
+      --iso-model configs/slo/A40_llama3.1-8b_iso.json --load 0.5 1 1.5 --seed 0 1 2 3 4 \\
+      --output 'workloads/slo/trace-L{load}-s{seed}.jsonl'
 """
 
 from __future__ import annotations
@@ -155,35 +155,13 @@ def build_app(app_idx, app, rows, root, args, model, out_counter, stats):
     return out, f, trace_rate
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--traces-dir", type=Path, required=True)
-    p.add_argument("--app", type=parse_app, action="append", default=None,
-                   help="NAME=FILE@TIER_SPEC@RATE (repeatable; default: chat, api, code)")
-    p.add_argument("--iso-model", type=Path, required=True, help="scripts/isolated_latency.py fit")
-    p.add_argument("--load", type=float, default=1.0, help="scales every app's rate")
-    p.add_argument("--seed", type=int, default=0, help="picks the window (WINDOWS) and the sample")
-    p.add_argument("--start-s", type=float, default=None, help="window start (default: by seed)")
-    p.add_argument("--duration", type=float, default=600.0, help="window length [s]")
-    p.add_argument("--max-output", type=int, default=8192)
-    p.add_argument("--max-model-len", type=int, default=65536)
-    p.add_argument("--prod-tpot-ms", type=float, default=20.0,
-                   help="decode speed assumed for the production cluster (think-time estimate)")
-    p.add_argument("--output", type=Path, required=True)
-    args = p.parse_args()
-    apps = args.app or [parse_app(s) for s in DEFAULT_APPS]
-    if args.start_s is None:
-        if args.seed not in WINDOWS:
-            raise SystemExit(f"no default window for seed {args.seed}; pass --start-s")
-        args.start_s = 60.0 * WINDOWS[args.seed]
-    model = json.loads(args.iso_model.read_text())
-
+def write_one(args, apps, traces, model):
+    """One workload file for args.load / args.seed / args.start_s."""
     rows_out, out_counter = [], [0]
     summary = []
     for a, app in enumerate(apps):
         stats = Counter()
-        rows, root = load_trace(args.traces_dir / app["file"])
+        rows, root = traces[app["file"]]
         convs, f, trace_rate = build_app(a, app, rows, root, args, model, out_counter, stats)
         tier = app["tier"]
         seen = set()            # ideal prefix reuse for the isolated latency: every
@@ -233,13 +211,66 @@ def main() -> None:
 
     rows_out.sort(key=lambda r: r["arrival_time_ns"])
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("w", encoding="utf-8", newline="\n") as fo:
+    tmp = args.output.with_suffix(".part")
+    with tmp.open("w", encoding="utf-8", newline="\n") as fo:
         for r in rows_out:
             fo.write(json.dumps(r, separators=(",", ":")) + "\n")
+    tmp.replace(args.output)
     print(f"wrote {args.output}: window {args.start_s / 60:.0f}-{(args.start_s + args.duration) / 60:.0f} min, "
-          f"load x{args.load}, seed {args.seed}")
+          f"load x{args.load:g}, seed {args.seed}")
     for s in summary:
         print("  " + s)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--traces-dir", type=Path, required=True)
+    p.add_argument("--app", type=parse_app, action="append", default=None,
+                   help="NAME=FILE@TIER_SPEC@RATE (repeatable; default: chat, api, code)")
+    p.add_argument("--iso-model", type=Path, required=True, help="scripts/isolated_latency.py fit")
+    p.add_argument("--load", type=float, nargs="+", default=[1.0], help="scales every app's rate")
+    p.add_argument("--seed", type=int, nargs="+", default=[0],
+                   help="picks the window (WINDOWS) and the sample")
+    p.add_argument("--start-s", type=float, default=None,
+                   help="window start (default: by seed; only with a single seed)")
+    p.add_argument("--duration", type=float, default=600.0, help="window length [s]")
+    p.add_argument("--max-output", type=int, default=8192)
+    p.add_argument("--max-model-len", type=int, default=65536)
+    p.add_argument("--prod-tpot-ms", type=float, default=20.0,
+                   help="decode speed assumed for the production cluster (think-time estimate)")
+    p.add_argument("--output", required=True,
+                   help="output path; with several loads/seeds use {load} and {seed}, "
+                        "e.g. workloads/slo/trace-L{load}-s{seed}.jsonl")
+    p.add_argument("--force", action="store_true", help="rewrite existing files")
+    args = p.parse_args()
+    apps = args.app or [parse_app(s) for s in DEFAULT_APPS]
+    multi = len(args.load) > 1 or len(args.seed) > 1
+    if multi and not ("{load}" in args.output and "{seed}" in args.output):
+        raise SystemExit("several --load/--seed values need {load} and {seed} in --output")
+    if args.start_s is not None and len(args.seed) > 1:
+        raise SystemExit("--start-s needs a single --seed")
+    for sd in args.seed:
+        if args.start_s is None and sd not in WINDOWS:
+            raise SystemExit(f"no default window for seed {sd}; pass --start-s")
+    model = json.loads(args.iso_model.read_text())
+
+    todo = []
+    for sd in args.seed:
+        for ld in args.load:
+            out = Path(args.output.format(load=f"{ld:g}", seed=sd))
+            if out.exists() and not args.force:
+                print(f"exists {out}")    # deterministic: never rewrite under a running job
+                continue
+            a = argparse.Namespace(**vars(args))
+            a.load, a.seed, a.output = ld, sd, out
+            a.start_s = args.start_s if args.start_s is not None else 60.0 * WINDOWS[sd]
+            todo.append(a)
+    if not todo:
+        return
+    traces = {app["file"]: load_trace(args.traces_dir / app["file"]) for app in apps}
+    for a in todo:
+        write_one(a, apps, traces, model)
 
 
 if __name__ == "__main__":

@@ -62,6 +62,15 @@ WHEELS=$SIMWORK/wheels                            # cp310 wheels, installed offl
 PYLIB=$SIMWORK/pylib
 PY_PKGS="pyyaml pyinstrument rich pandas==1.5.3 numpy==1.23.5 matplotlib==3.5.3"   # = scripts/Dockerfile.sim
 STAGES=${STAGES:-"calibrate validate sr real"}
+# Workload set: mix = ShareGPT + SWE-bench (scripts/make_mixed_workload.py, 2 min)
+#               trace = Qwen-Bailian production traces (scripts/make_trace_workload.py, 10 min)
+WL_SET=${WL_SET:-mix}
+case $WL_SET in mix|trace) ;; *) echo "WL_SET must be mix or trace" >&2; exit 1 ;; esac
+WLP=$WL_SET                                       # workload names: <WLP>-L<load>-s<seed>
+STAGE_LIST=" $STAGES "
+NEED_WL=0; NEED_REAL=0                            # 'sweep' needs neither the grid workloads nor a real run
+for st in calibrate validate sr; do [[ "$STAGE_LIST" == *" $st "* ]] && NEED_WL=1; done
+for st in calibrate validate real; do [[ "$STAGE_LIST" == *" $st "* ]] && NEED_REAL=1; done
 REAL_RUN=${REAL_RUN:-}                            # default: newest run with LOAD + LMETRIC CSVs
 CALIBRATION=${CALIBRATION:-}                      # skip 'calibrate' and use this JSON (repo-relative)
 [ "$CALIBRATION" = none ] && CALIBRATION=""       # none = uncalibrated simulator
@@ -73,7 +82,7 @@ CAL_SEED=${CAL_SEED:-3}                           # fit seed; the other real see
 VAL_SEED=${VAL_SEED:-4}
 CAL_ROUNDS=${CAL_ROUNDS:-4}
 SR_BUDGET_MIN=${SR_BUDGET_MIN:-180}               # search phase; held-out runs come after
-SR_RUNGS=${SR_RUNGS:-"mix-L1-s0|mix-L0.75-s0,mix-L1.25-s0|mix-L0.5-s1,mix-L0.75-s1,mix-L1-s1,mix-L1.25-s1|mix-L0.5-s2,mix-L0.75-s2,mix-L1-s2,mix-L1.25-s2"}
+SR_RUNGS=${SR_RUNGS:-"$WLP-L1-s0|$WLP-L0.75-s0,$WLP-L1.25-s0|$WLP-L0.5-s1,$WLP-L0.75-s1,$WLP-L1-s1,$WLP-L1.25-s1|$WLP-L0.5-s2,$WLP-L0.75-s2,$WLP-L1-s2,$WLP-L1.25-s2"}
 SR_SEED_SET=${SR_SEED_SET:-none}                  # none = from scratch (random trees) | human | lmetric | tierfree
 SR_N_RANDOM=${SR_N_RANDOM:-}                      # random initial trees; default: one per parallel sim (none)
 SR_SEED=${SR_SEED:-0}                             # GP random seed (same seed = same initial population)
@@ -82,6 +91,13 @@ REAL_EXTRA=${REAL_EXTRA:-}                        # more winners for the same GP
 IMPORT_DIR=${IMPORT_DIR:-}                        # held-out baseline CSVs; default: this job's calib/validate
 CHAIN_REAL=${CHAIN_REAL:-1}                       # 1: 'real' stage submits the GPU job
 TRACE_COMMIT=${TRACE_COMMIT:-12b8bb1~1}           # last commit that tracked the source traces
+QWEN_TRACES=${QWEN_TRACES:-$SIMWORK/src/qwen-bailian}   # scripts/fetch_qwen_traces.sh (setup)
+ISO_MODEL=configs/slo/A40_llama3.1-8b_iso.json
+# 'sweep' stage (WL_SET=trace): where does the cluster saturate? Training windows only.
+SWEEP_LOADS=${SWEEP_LOADS:-"0.2 0.3 0.4 0.5 0.6 0.7 0.8 1"}   # local 2 min check: LMETRIC 98.6 % at x0.3, 92.9 % at x0.5, 59 % at x1
+SWEEP_SEEDS=${SWEEP_SEEDS:-"0 1"}
+SWEEP_POLICIES=${SWEEP_POLICIES:-"lmetric load srtier"}
+SWEEP_JOBS=${SWEEP_JOBS:-24}                      # 10 min workloads: more memory per simulation
 SRTIER_EXPR="mul(P, add(BS, add(mul(8, N_looser), N_stricter)))"
 SR351_EXPR="sub(add(P, mul(add(add(N_looser, BS), P), P)), N_looser)"   # from-scratch winner, job 10627
 # Policies the calibration is fitted to (CAL_POLICIES) and only validated on
@@ -132,6 +148,7 @@ setup() {
   for f in sharegpt-llama-3.1-8b-300-sps10.jsonl swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
     [ -s "$SIMWORK/src/$f" ] || git -C "$REPO" show "$TRACE_COMMIT:workloads/$f" > "$SIMWORK/src/$f"
   done
+  bash "$REPO/scripts/fetch_qwen_traces.sh" "$QWEN_TRACES"   # Qwen-Bailian traces (WL_SET=trace)
 
   log "3/4 image $IMAGE -> $IMAGE_TAR"
   if [ -s "$SIF" ] || [ -s "$IMAGE_TAR" ]; then
@@ -199,7 +216,7 @@ node_setup() {
   ln -sfn "$ck/schema" "$PYLIB/chakra/schema"
   cexec python3 -c "from chakra.src.converter.llm_converter import LLMConverter" \
     || die "chakra import failed inside the image"
-  make_workloads
+  [ "$NEED_WL" = 1 ] && make_workloads
   if [ ! -s "$SIMWORK/.smoke_ok" ]; then
     log "node setup: smoke test (40 requests)"
     mkdir -p "$REPO/outputs/cluster"
@@ -214,6 +231,18 @@ node_setup() {
 
 make_workloads() {
   local src=$SIMWORK/src
+  if [ "$WL_SET" = trace ]; then
+    [ -s "$QWEN_TRACES/qwen_traceA_blksz_16.jsonl" ] \
+      || die "missing $QWEN_TRACES: run 'bash $0 setup' on the login node first"
+    mkdir -p "$REPO/workloads/slo"
+    # identical to deploy/real/run_real_eval.sh make_workload (existing files are kept)
+    cexec python3 scripts/make_trace_workload.py --traces-dir "$QWEN_TRACES" --iso-model "$ISO_MODEL" \
+      --load $LOADS --seed 0 1 2 3 4 --output "workloads/slo/trace-L{load}-s{seed}.jsonl" \
+      > "$SIMWORK/make_trace_workload.log" 2>&1 \
+      || { tail -20 "$SIMWORK/make_trace_workload.log"; die "trace workload generation failed"; }
+    check_real_copies
+    return 0
+  fi
   for f in sharegpt-llama-3.1-8b-300-sps10.jsonl swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
     [ -s "$src/$f" ] || die "missing trace $src/$f: run 'bash $0 setup' on the login node first"
   done
@@ -227,18 +256,24 @@ make_workloads() {
       --iso-model configs/slo/A40_llama3.1-8b_iso.json --duration 120 --chat-rps 2 --agent-sps 0.4 \
       --load "$L" --seed "$s" --chat-tier 1:3:1.75:250:0 --output "$out" > /dev/null
   done; done
+  check_real_copies
+}
+
+check_real_copies() {
   # The real job's copies must be the same files, or request ids would not line up.
-  for f in "$REAL_WORK"/workloads/mix-L*-s*.jsonl; do
+  local f
+  for f in "$REAL_WORK"/workloads/"$WLP"-L*-s*.jsonl; do
     [ -f "$f" ] || continue
+    [ -f "$REPO/workloads/slo/$(basename "$f")" ] || continue
     cmp -s "$f" "$REPO/workloads/slo/$(basename "$f")" \
       || die "$(basename "$f") differs between $REAL_WORK/workloads and workloads/slo"
   done
 }
 
 # ------------------------------------------------------------------ stages (CPU job)
-wl_list() {  # seed -> "mix-L0.5-s<seed> ..."
+wl_list() {  # seed -> "<WLP>-L0.5-s<seed> ..."
   local out=()
-  for L in $LOADS; do out+=("mix-L$L-s$1"); done
+  for L in $LOADS; do out+=("$WLP-L$L-s$1"); done
   echo "${out[@]}"
 }
 
@@ -335,6 +370,33 @@ stage_sr() {
   [ -s "$OUT/sr/winner.txt" ] && log "winner: $(cat "$OUT/sr/winner.txt")"
 }
 
+stage_sweep() {
+  # LOAD / LMETRIC / srtier over SWEEP_LOADS on training windows: where is the
+  # 90 % knee, and which rate should load 1 be? Workloads are generated into the
+  # job dir (not workloads/slo), so a later change of the per-app rates can never
+  # mix with these files.
+  [ "$WL_SET" = trace ] || die "sweep: set WL_SET=trace"
+  [ -s "$QWEN_TRACES/qwen_traceA_blksz_16.jsonl" ] \
+    || die "missing $QWEN_TRACES: run 'bash $0 setup' on the login node first"
+  pol_check $SWEEP_POLICIES
+  local d=$OUT_REL/sweep wld=$OUT_REL/sweep/workloads p s L pols=() wls=()
+  mkdir -p "$REPO/$wld"
+  log "sweep: workloads, loads $SWEEP_LOADS, seeds $SWEEP_SEEDS"
+  cexec python3 scripts/make_trace_workload.py --traces-dir "$QWEN_TRACES" --iso-model "$ISO_MODEL" \
+    --load $SWEEP_LOADS --seed $SWEEP_SEEDS --output "$wld/trace-L{load}-s{seed}.jsonl" \
+    > "$OUT/sweep_workloads.txt" 2>&1 \
+    || { tail -20 "$OUT/sweep_workloads.txt"; die "sweep workload generation failed"; }
+  grep -E "^wrote|^  " "$OUT/sweep_workloads.txt" | sed "s/^/   /" | head -12 || true
+  for s in $SWEEP_SEEDS; do for L in $SWEEP_LOADS; do wls+=("$wld/trace-L$L-s$s.jsonl"); done; done
+  for p in $SWEEP_POLICIES; do pols+=(--policy "$p=${SIM_POL[$p]}"); done
+  log "sweep: ${#wls[@]} workloads x $SWEEP_POLICIES, $SWEEP_JOBS parallel, calibration ${CALIBRATION:-none}"
+  SIM_CALIBRATION=$CALIBRATION cexec python3 scripts/slo_sweep.py --out-dir "$d" \
+    --workloads "${wls[@]}" "${pols[@]}" --jobs "$SWEEP_JOBS" --cluster-config "$CLUSTER_CONFIG" \
+    > "$OUT/sweep_sims.txt" 2>&1 || log "   some sweep sims failed (see sweep_sims.txt)"
+  cexec python3 scripts/sweep_knee.py "$REPO/$d/summary.json" | tee "$OUT/sweep_knee.txt" \
+    || log "   sweep_knee failed (see sweep_sims.txt)"
+}
+
 stage_real() {
   # label=winner-file pairs: this job's winner plus REAL_EXTRA (other SR jobs)
   local pols="" envs=() pair label file
@@ -363,28 +425,35 @@ stage_real() {
 run() {
   node_setup
   cd "$REPO"
-  for s in 0 1 2 "$CAL_SEED" "$VAL_SEED"; do for w in $(wl_list "$s"); do
-    [ -s "workloads/slo/$w.jsonl" ] || die "missing workloads/slo/$w.jsonl: run setup first"
-  done; done
-  if [ -z "$REAL_RUN" ]; then
+  if [ "$NEED_WL" = 1 ]; then
+    for s in 0 1 2 "$CAL_SEED" "$VAL_SEED"; do for w in $(wl_list "$s"); do
+      [ -s "workloads/slo/$w.jsonl" ] || die "missing workloads/slo/$w.jsonl: run setup first"
+    done; done
+  fi
+  if [ -z "$REAL_RUN" ] && [ "$NEED_REAL" = 1 ]; then
     REAL_RUN=$(ls -d "$REAL_WORK"/runs/*/ 2>/dev/null | sort | while read -r d; do
-      [ -s "$d/mix-L1-s$CAL_SEED/lmetric.csv" ] && [ -s "$d/mix-L1-s$CAL_SEED/load.csv" ] && echo "${d%/}"
+      [ -s "$d/$WLP-L1-s$CAL_SEED/lmetric.csv" ] && [ -s "$d/$WLP-L1-s$CAL_SEED/load.csv" ] && echo "${d%/}"
     done | tail -1)
   fi
-  [ -n "$REAL_RUN" ] && [ -d "$REAL_RUN" ] || die "no real run found; set REAL_RUN"
-  mkdir -p "$OUT"
-  log "out dir $OUT on $(hostname), $(nproc) cpus, $JOBS parallel sims; stages: $STAGES"
-  log "real run: $REAL_RUN"
-  if [ -s "$REAL_RUN/router_cache.txt" ]; then   # router fix check: pred% tok ~ hit% tok
-    echo "   router prefix-cache check of that run:"; head -8 "$REAL_RUN/router_cache.txt" | sed 's/^/   /'
+  if [ "$NEED_REAL" = 1 ]; then
+    [ -n "$REAL_RUN" ] && [ -d "$REAL_RUN" ] || die "no real run found; set REAL_RUN"
   fi
-  echo "$REAL_RUN" > "$OUT/real_run.txt"
+  mkdir -p "$OUT"
+  log "out dir $OUT on $(hostname), $(nproc) cpus, $JOBS parallel sims; stages: $STAGES; workloads: $WL_SET"
+  if [ -n "$REAL_RUN" ]; then
+    log "real run: $REAL_RUN"
+    if [ -s "$REAL_RUN/router_cache.txt" ]; then   # router fix check: pred% tok ~ hit% tok
+      echo "   router prefix-cache check of that run:"; head -8 "$REAL_RUN/router_cache.txt" | sed 's/^/   /'
+    fi
+    echo "$REAL_RUN" > "$OUT/real_run.txt"
+  fi
   for st in $STAGES; do
     case $st in
       calibrate) stage_calibrate ;;
       validate)  stage_validate ;;
       sr)        stage_sr ;;
       real)      stage_real ;;
+      sweep)     stage_sweep ;;
       *)         die "unknown stage $st" ;;
     esac
   done

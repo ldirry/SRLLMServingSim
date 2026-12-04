@@ -703,7 +703,17 @@ the same as our router's. Each file covers 2 hours.
   mix at x1, but over 10 minutes.
 - **To do before use:**
   - load sweep in the simulator (find the knee);
-  - wire the generator into `run_sim_sr.sh` / `run_real_eval.sh`.
+  - ~~wire the generator into `run_sim_sr.sh` / `run_real_eval.sh`~~: done (`WL_SET=trace`).
+- **Local simulator check** (LMETRIC, calibration real_10619, window 5-7 min of seed 0):
+
+  | load (provisional rates) | SLO % | chat T0 / api T1 / code T2 |
+  |---|---|---|
+  | x0.3 | 98.6 | 98.5 / 98.1 / 100 |
+  | x0.5 | 92.9 | 88.8 / 93.2 / 98.4 |
+  | x1 | 59.2 | 8.2 / 73.0 / 89.4 |
+
+  The provisional load 1 is far past the knee: the rates will shrink by roughly 2x. The
+  `sweep` stage (x0.2-x1, seeds 0-1, 10 min windows) sets the final factor.
 
 ## Next
 

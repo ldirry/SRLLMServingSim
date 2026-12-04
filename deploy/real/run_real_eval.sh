@@ -57,6 +57,11 @@ MODEL_ID=${MODEL_ID:-meta-llama/Llama-3.1-8B}
 MODEL_DIR=${MODEL_DIR:-$WORK/models/${MODEL_ID##*/}}   # one folder per model id
 SERVED_NAME=${SERVED_NAME:-llama-3.1-8b}
 POLICIES=${POLICIES:-"load lmetric srtier"}
+# Workload set: mix = ShareGPT + SWE-bench (2 min) | trace = Qwen-Bailian traces (10 min;
+# the same files as deploy/sim/run_sim_sr.sh with WL_SET=trace)
+WL_SET=${WL_SET:-mix}
+case $WL_SET in mix|trace) ;; *) echo "WL_SET must be mix or trace" >&2; exit 1 ;; esac
+WLP=$WL_SET                                   # workload names: <WLP>-L<load>-s<seed>
 LOADS=${LOADS:-"0.5 0.75 1 1.25"}            # DistServe goodput needs loads below the 90% knee
 SEEDS=${SEEDS:-"3 4"}                         # seeds 3, 4 = held out in the simulator study
 CALIBRATE=${CALIBRATE:-1}                     # 1: fit isolated latency on these GPUs first
@@ -70,7 +75,7 @@ BASE_RUN=${BASE_RUN:-}                        # copy other policies' CSVs + logs
 POLYSERVE_MODEL_ENV=${POLYSERVE_MODEL_ENV:-}  # polyserve: fitted latency model (empty = profile in the job)
 POLYSERVE_SLO_SCALE=${POLYSERVE_SLO_SCALE:-}  # polyserve: SLO scale (empty = tune over POLYSERVE_SLO_SCALES)
 POLYSERVE_SLO_SCALES=${POLYSERVE_SLO_SCALES:-"0.6 0.8 1.0"}
-POLYSERVE_TUNE_WLS=${POLYSERVE_TUNE_WLS:-"mix-L1-s0 mix-L1.25-s0"}   # training seed, not a test seed
+POLYSERVE_TUNE_WLS=${POLYSERVE_TUNE_WLS:-"$WLP-L1-s0 $WLP-L1.25-s0"}   # training seed, not a test seed
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-65536}
 BLITZ_BRANCH=${BLITZ_BRANCH:-osdi26-ae-workflow}
 BLITZ_COMMIT=${BLITZ_COMMIT:-99dab24}         # commit the patch was written against
@@ -86,6 +91,7 @@ PY=$VENV/bin/python
 SRC=$WORK/src
 BIN=$WORK/bin
 WL=$WORK/workloads
+QWEN_TRACES=${QWEN_TRACES:-$WL/src/qwen-bailian}   # scripts/fetch_qwen_traces.sh (setup)
 PATCH=$REPO/deploy/real/blitz-router-sr-tier.patch
 
 declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=sr-tier-q
@@ -181,6 +187,7 @@ t = get_tokenizer(sys.argv[1]); print('   ok: transformers', transformers.__vers
   for f in sharegpt-llama-3.1-8b-300-sps10.jsonl swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
     [ -s "$WL/src/$f" ] || git -C "$REPO" show "$TRACE_COMMIT:workloads/$f" > "$WL/src/$f"
   done
+  [ "$WL_SET" = trace ] && bash "$REPO/scripts/fetch_qwen_traces.sh" "$QWEN_TRACES"
   for s in $SEEDS; do for L in $LOADS; do
     make_workload "$L" "$s" "$REPO/configs/slo/A40_llama3.1-8b_iso.json" "$WL"
   done; done
@@ -211,7 +218,13 @@ ensure_build_tools() {
 }
 
 make_workload() {  # load seed iso_model outdir
-  [ -s "$4/mix-L$1-s$2.jsonl" ] && return 0   # deterministic; never rewrite under a running job
+  [ -s "$4/$WLP-L$1-s$2.jsonl" ] && return 0   # deterministic; never rewrite under a running job
+  if [ "$WL_SET" = trace ]; then
+    [ -s "$QWEN_TRACES/qwen_traceA_blksz_16.jsonl" ] || die "missing $QWEN_TRACES: run setup first"
+    "$PY" "$REPO/scripts/make_trace_workload.py" --traces-dir "$QWEN_TRACES" --iso-model "$3" \
+      --load "$1" --seed "$2" --output "$4/trace-L$1-s$2.jsonl"
+    return
+  fi
   "$PY" "$REPO/scripts/make_mixed_workload.py" \
     --chat "$WL/src/sharegpt-llama-3.1-8b-300-sps10.jsonl" \
     --agent "$WL/src/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl" \
@@ -335,8 +348,8 @@ experiment() {
   local b
   for b in $BASE_RUN; do [ -d "$b" ] || die "BASE_RUN $b not found"; done
   for s in $SEEDS; do for L in $LOADS; do   # check before spending GPU time
-    [ -s "$WL/mix-L$L-s$s.jsonl" ] \
-      || die "missing $WL/mix-L$L-s$s.jsonl: run 'bash $0 setup' with the same LOADS/SEEDS first"
+    [ -s "$WL/$WLP-L$L-s$s.jsonl" ] \
+      || die "missing $WL/$WLP-L$L-s$s.jsonl: run 'bash $0 setup' with the same LOADS/SEEDS first"
   done; done
   local run=$WORK/runs/$(date +%Y%m%d-%H%M%S)-${SLURM_JOB_ID:-local}
   mkdir -p "$run"
@@ -378,7 +391,7 @@ experiment() {
   fi
 
   for s in $SEEDS; do for L in $LOADS; do
-    local wl=mix-L$L-s$s
+    local wl=$WLP-L$L-s$s
     [ -s "$WL/$wl.jsonl" ] || die "missing $WL/$wl.jsonl (run setup with the same LOADS/SEEDS)"
     for pol in $POLICIES; do
       run_one "$pol" "$WL/$wl.jsonl" "$run/$wl/$pol.csv" "$run/logs/$wl/$pol"
@@ -418,7 +431,7 @@ polyserve_prepare() {  # run_dir
   if [ -z "$POLYSERVE_SLO_SCALE" ]; then
     local wl L sd sc best="" best_v=-1 v tot
     for wl in $POLYSERVE_TUNE_WLS; do
-      L=${wl#mix-L}; L=${L%-s*}; sd=${wl##*-s}
+      L=${wl#"$WLP"-L}; L=${L%-s*}; sd=${wl##*-s}
       make_workload "$L" "$sd" "$REPO/configs/slo/A40_llama3.1-8b_iso.json" "$WL"
     done
     : > "$d/tuning.txt"
@@ -448,7 +461,7 @@ polyserve_prepare() {  # run_dir
 # policies listed in $3 and policies $2 already has (so the first source wins).
 copy_runs() {  # src dst skip-policies
   local src=$1 dst=$2 skip=" $3 " d wl pol
-  for d in "$src"/mix-*/; do
+  for d in "$src"/mix-*/ "$src"/trace-*/; do
     [ -d "$d" ] || continue
     wl=$(basename "$d")
     for pol in $ALL_POLICIES; do
@@ -488,10 +501,10 @@ merge() {  # out_dir run_dir...
 report() {  # run_dir [--slo-dir dir]
   local run=$1; shift
   local wls=() pols=()
-  for d in "$run"/mix-*; do [ -d "$d" ] && wls+=("$(basename "$d")"); done
+  for d in "$run"/mix-* "$run"/trace-*; do [ -d "$d" ] && wls+=("$(basename "$d")"); done
   [ ${#wls[@]} -gt 0 ] || { echo "no finished runs in $run"; return 0; }
   for pol in $ALL_POLICIES; do   # every policy with at least one CSV (incl. BASE_RUN copies)
-    compgen -G "$run/mix-*/$pol.csv" >/dev/null && pols+=("$pol")
+    { compgen -G "$run/mix-*/$pol.csv" || compgen -G "$run/trace-*/$pol.csv"; } >/dev/null && pols+=("$pol")
   done
   [ "$#" -eq 0 ] && [ -d "$run/workloads_realslo" ] && set -- --slo-dir "$run/workloads_realslo"
   "$PY" "$REPO/deploy/real/make_report.py" --repo "$REPO" --run-dir "$run" \

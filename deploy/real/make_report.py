@@ -96,8 +96,8 @@ def score_table(ev, load_slos, run_dir: Path, wl_dir: Path, workloads, policies,
 
 
 def parse_wl(name):
-    """mix-L1.25-s3 -> (1.25, 3); None for other names."""
-    m = re.fullmatch(r"mix3?-L([0-9.]+)-s(\d+)", name)
+    """mix-L1.25-s3 / trace-L1.25-s3 -> (1.25, 3); None for other names."""
+    m = re.fullmatch(r"(?:mix3?|trace)-L([0-9.]+)-s(\d+)", name)
     return (float(m.group(1)), int(m.group(2))) if m else None
 
 
