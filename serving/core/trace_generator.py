@@ -1350,7 +1350,8 @@ def _emit_final_layers(ctx, bctx, rows, batch_tag='NONE'):
     # sampling) that the kernel profiles do not contain. It is folded into the
     # step's last layer, so it delays this batch only. Off unless SIM_CALIBRATION
     # sets it (serving/core/calibration.py).
-    overhead_ns = calibration.step_overhead_ns(len(bctx.batch.requests), bctx.kv_prefill)
+    overhead_ns = calibration.step_overhead_ns(len(bctx.batch.requests), bctx.kv_prefill,
+                                               bctx.n_decode * bctx.kv_decode_mean)
     if overhead_ns > 0 and head_layers:
         last = rows[-1]
         rows[-1] = (last[0], str(int(last[1]) + overhead_ns)) + tuple(last[2:])

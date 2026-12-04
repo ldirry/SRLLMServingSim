@@ -685,6 +685,10 @@ class Search:
                 ("srtier", "CUSTOM", SRTIER_EXPR)]
         pols += [(IMPORTS[e], "CUSTOM", e) for e in IMPORTS if e != LMETRIC_EXPR
                  and IMPORTS[e] in ("mixsym", "avoid", "pplusbs")]
+        for ref in self.args.holdout_ref:
+            label, _, expr = ref.partition("=")
+            parse(expr)   # fail early on a bad expression
+            pols.append((label, "CUSTOM", expr))
         pols += [(f"sr#{c.id}", "CUSTOM", c.expr) for c in finalists]
         wls = [w for w in self.args.holdout if (REPO / "workloads" / "slo" / f"{w}.jsonl").exists()]
         hdir = self.run_dir / "holdout"
@@ -789,6 +793,10 @@ def main():
     p.add_argument("--stagger-s", type=float, default=4.0, help="min gap between sim launches")
     p.add_argument("--eta", type=float, default=3.0, help="ASHA: top 1/eta promoted")
     p.add_argument("--finalists", type=int, default=3)
+    p.add_argument("--holdout-ref", action="append", default=[], metavar="LABEL=EXPR",
+                   help="extra reference expression in the held-out table (e.g. an earlier "
+                        "winner); its CSVs are imported from --import-dir as <wl>__<label>.csv "
+                        "when they exist")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--skip-holdout", action="store_true")
     p.add_argument("--seed-set", choices=["none", "human", "lmetric", "tierfree"], default="human",

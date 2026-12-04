@@ -658,6 +658,18 @@ With the SLOs fitted on the real GPUs, the means are:
 
 ## Next
 
+-2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):
+   - CPU job A refits the simulator to the fixed-router run 10632 (seed 3).
+     - It fits LOAD, LMETRIC and sr#351. sr#351 adds the hot-replica regime that
+       LOAD and LMETRIC never produce.
+     - It starts from real_10619. The new knob `step_ms_per_decode_kctx` covers the TPOT
+       growth with the KV in flight.
+     - Validation: seed 4 and srtier (never fitted), for the new calibration, real_10619
+       and none.
+   - CPU job B searches from scratch for 2 h on the new calibration.
+     - Fitness: x1 and x1.25 of seeds 0-2 only.
+     - Held out: seeds 3-4 at all loads, with sr#351 as a reference.
+     - Its winner then runs on the GPUs as `srhigh`, next to 10632's policies.
 -1. Paper premise = SR from the raw features only (P, BS, N_stricter, N_same, N_looser).
    `deploy/sim/submit_sr_scratch.sh`: SR from scratch (random initial trees, generic GP
    operators, no hand-written seeds) on the calibrated simulator, 2 h search (-> srnew),

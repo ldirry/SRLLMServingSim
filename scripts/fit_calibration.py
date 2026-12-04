@@ -52,6 +52,7 @@ STEPS = {
     "step_ms": (1.0, 0.0),
     "step_ms_per_seq": (0.05, 0.0),
     "step_ms_per_prefill_kctx": (1.5, 0.0),
+    "step_ms_per_decode_kctx": (0.01, 0.0),
 }
 SCALES = {"slo": 5.0, "ttft_p50": 0.15, "ttft_p90": 0.15, "tpot_mean": 0.05, "tpot_p90": 0.10}
 

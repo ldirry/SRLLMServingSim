@@ -22,6 +22,13 @@ Knobs, fitted against a real deployment (see scripts/fit_calibration.py):
       ``frontend_ms_per_ktok`` for the extra long-context TTFT seen on the real
       GPUs. Unlike the front-end delay, it also stalls the decodes that share
       the step, so the loaded runs can tell the two explanations apart.
+  step_ms_per_decode_kctx
+      Also added to a step: this many ms per 1k tokens of KV context of the
+      requests decoding in it (n_decode x mean decode KV length). On the real
+      A40s the TPOT grows with the KV in flight (PolyServe's fit in job 10632:
+      0.23 ms per in-flight ktok, R^2 0.994). This covers whatever part of that
+      growth the profiled attention kernels miss, which matters on a replica
+      that holds most of the cluster's long sessions.
   uncached_outputs
       The KV of a request's generated tokens is not reusable by the next turn of
       its session. In a trace replay the model's real output differs from the
@@ -44,6 +51,7 @@ KNOBS = {
     "step_ms": 0.0,
     "step_ms_per_seq": 0.0,
     "step_ms_per_prefill_kctx": 0.0,
+    "step_ms_per_decode_kctx": 0.0,
     "uncached_outputs": False,
 }
 
@@ -77,10 +85,11 @@ def frontend_delay_ns(prompt_tokens):
     return int(round((c["frontend_ms"] + c["frontend_ms_per_ktok"] * prompt_tokens / 1000.0) * 1e6))
 
 
-def step_overhead_ns(num_seqs, prefill_kv_tokens=0):
+def step_overhead_ns(num_seqs, prefill_kv_tokens=0, decode_kv_tokens=0):
     c = get()
     return int(round((c["step_ms"] + c["step_ms_per_seq"] * num_seqs
-                      + c["step_ms_per_prefill_kctx"] * prefill_kv_tokens / 1000.0) * 1e6))
+                      + c["step_ms_per_prefill_kctx"] * prefill_kv_tokens / 1000.0
+                      + c["step_ms_per_decode_kctx"] * decode_kv_tokens / 1000.0) * 1e6))
 
 
 def uncached_outputs():

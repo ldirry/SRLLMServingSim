@@ -19,6 +19,8 @@
 #   srtier  = blitz-router sr-tier-q (patched in)   (P * (BS + 8*N_looser + N_stricter))
 #   srnew   = blitz-router sr-expr-q (patched in)   any SR expression, from SR_EXPR / SR_EXPR_FILE
 #             (e.g. the winner of deploy/sim/run_sim_sr.sh); only run when listed in POLICIES
+#   srhigh  = same router build, another expression (SRHIGH_EXPR / SRHIGH_EXPR_FILE): the
+#             winner of the search scored on the high loads only (deploy/sim/submit_recal_highload.sh)
 #   srnocal = same router build, a second expression (SRNOCAL_EXPR / SRNOCAL_EXPR_FILE):
 #             the winner of the search on the uncalibrated simulator (calibration ablation)
 #   polyserve = blitz-router polyserve-q (patched in): PolyServe as re-implemented by LMETRIC.
@@ -62,6 +64,8 @@ SR_EXPR=${SR_EXPR:-}                          # srnew: expression in the simulat
 SR_EXPR_FILE=${SR_EXPR_FILE:-}                # srnew: or a file holding it (first line)
 SRNOCAL_EXPR=${SRNOCAL_EXPR:-}                # srnocal: same, second expression
 SRNOCAL_EXPR_FILE=${SRNOCAL_EXPR_FILE:-}
+SRHIGH_EXPR=${SRHIGH_EXPR:-}                  # srhigh: same, another expression
+SRHIGH_EXPR_FILE=${SRHIGH_EXPR_FILE:-}
 BASE_RUN=${BASE_RUN:-}                        # copy other policies' CSVs + logs from these run dirs
 POLYSERVE_MODEL_ENV=${POLYSERVE_MODEL_ENV:-}  # polyserve: fitted latency model (empty = profile in the job)
 POLYSERVE_SLO_SCALE=${POLYSERVE_SLO_SCALE:-}  # polyserve: SLO scale (empty = tune over POLYSERVE_SLO_SCALES)
@@ -85,9 +89,9 @@ WL=$WORK/workloads
 PATCH=$REPO/deploy/real/blitz-router-sr-tier.patch
 
 declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=sr-tier-q
-                   [srnew]=sr-expr-q [srnocal]=sr-expr-q [polyserve]=polyserve-q)
-ALL_POLICIES="load lmetric polyserve srtier srnew srnocal"   # report order
-SR_LABELS="srnew srnocal"                     # sr-expr-q labels: one binary, expression per label
+                   [srnew]=sr-expr-q [srhigh]=sr-expr-q [srnocal]=sr-expr-q [polyserve]=polyserve-q)
+ALL_POLICIES="load lmetric polyserve srtier srnew srhigh srnocal"   # report order
+SR_LABELS="srnew srhigh srnocal"              # sr-expr-q labels: one binary, expression per label
 declare -A EXPRS=()
 
 bin_of() {  # policy label -> router binary name (all SR labels share router-srnew)

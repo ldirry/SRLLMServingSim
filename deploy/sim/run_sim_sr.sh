@@ -12,11 +12,13 @@
 # Stage 2 of the sim-to-real pipeline, CPU only (no GPUs requested):
 #
 #   calibrate  fit the simulator's sim-to-real knobs (serving/core/calibration.py)
-#              to a real run of deploy/real/run_real_eval.sh: LOAD + LMETRIC on
-#              seed 3 (coordinate search, CAL_ROUNDS rounds)
-#   validate   simulate all real workloads and policies with and without the
-#              calibration; compare with the real run on the fit set, on
-#              held-out seed 4 and on held-out srtier
+#              to a real run of deploy/real/run_real_eval.sh: CAL_POLICIES
+#              (default LOAD + LMETRIC) on seed 3 (coordinate search, CAL_ROUNDS
+#              rounds, starting from CAL_INIT)
+#   validate   simulate all real workloads and policies with the new calibration,
+#              with PREV_CALIBRATION (if set) and uncalibrated; compare with the
+#              real run on the fit set, on held-out seed 4 and on the held-out
+#              policies VAL_POLICIES (default srtier)
 #   sr         symbolic-regression search (scripts/sr_search.py) on the
 #              calibrated simulator, ~60 simulations in parallel; training
 #              seeds 0-2, held-out seeds 3-4 (the real run's workloads);
@@ -81,6 +83,18 @@ IMPORT_DIR=${IMPORT_DIR:-}                        # held-out baseline CSVs; defa
 CHAIN_REAL=${CHAIN_REAL:-1}                       # 1: 'real' stage submits the GPU job
 TRACE_COMMIT=${TRACE_COMMIT:-12b8bb1~1}           # last commit that tracked the source traces
 SRTIER_EXPR="mul(P, add(BS, add(mul(8, N_looser), N_stricter)))"
+SR351_EXPR="sub(add(P, mul(add(add(N_looser, BS), P), P)), N_looser)"   # from-scratch winner, job 10627
+# Policies the calibration is fitted to (CAL_POLICIES) and only validated on
+# (VAL_POLICIES), by simulator label. SIM_POL = simulator policy; REAL_LABEL =
+# the label of its CSVs in REAL_RUN when that differs (job 10632 ran sr#351 as srnew).
+CAL_POLICIES=${CAL_POLICIES:-"lmetric load"}
+VAL_POLICIES=${VAL_POLICIES:-"srtier"}
+declare -A SIM_POL=([lmetric]=LMETRIC [load]=LOAD [srtier]="CUSTOM:$SRTIER_EXPR"
+                    [sr351]="CUSTOM:$SR351_EXPR")
+declare -A REAL_LABEL=([sr351]=${SR351_REAL_LABEL:-srnew})
+CAL_INIT=${CAL_INIT:-configs/calibration/iso_init.json}   # starting point of the fit
+PREV_CALIBRATION=${PREV_CALIBRATION:-}            # also validate this older calibration (before/after)
+HOLDOUT_REFS=${HOLDOUT_REFS:-}                    # extra held-out references in the SR stage, e.g. sr351
 
 OUT_REL=outputs/cluster/${SLURM_JOB_ID:-local-$(date +%Y%m%d-%H%M%S)}   # repo-relative
 OUT=$REPO/$OUT_REL
@@ -228,12 +242,18 @@ wl_list() {  # seed -> "mix-L0.5-s<seed> ..."
   echo "${out[@]}"
 }
 
+real_label() { echo "${REAL_LABEL[$1]:-$1}"; }
+pol_check() { local p; for p in "$@"; do [ -n "${SIM_POL[$p]:-}" ] || die "unknown policy $p (known: ${!SIM_POL[*]})"; done; }
+
 stage_calibrate() {
-  local cal=$OUT_REL/calib
-  log "calibrate: fit on $REAL_RUN (seed $CAL_SEED, LOAD + LMETRIC), $JOBS parallel"
+  local cal=$OUT_REL/calib p pols=()
+  pol_check $CAL_POLICIES
+  # the search names its sims by the real CSV label
+  for p in $CAL_POLICIES; do pols+=(--policy "$(real_label "$p")=${SIM_POL[$p]}"); done
+  log "calibrate: fit on $REAL_RUN (seed $CAL_SEED, $CAL_POLICIES), from $CAL_INIT, $JOBS parallel"
   cexec python3 scripts/fit_calibration.py search --real-dir "$REAL_RUN" --out-dir "$cal" \
-    --workloads $(wl_list "$CAL_SEED") --policy lmetric=LMETRIC --policy load=LOAD \
-    --init configs/calibration/iso_init.json --rounds "$CAL_ROUNDS" --jobs "$JOBS" \
+    --workloads $(wl_list "$CAL_SEED") "${pols[@]}" \
+    --init "$CAL_INIT" --rounds "$CAL_ROUNDS" --jobs "$JOBS" \
     --cluster-config "$CLUSTER_CONFIG" > "$OUT/calibrate.txt" 2>&1 \
     || { tail -30 "$OUT/calibrate.txt"; die "calibration search failed"; }
   [ -s "$REPO/$cal/best.json" ] || die "calibration wrote no best.json"
@@ -244,32 +264,43 @@ stage_calibrate() {
 stage_validate() {
   [ -n "$CALIBRATION" ] || die "validate needs a calibration (stage calibrate or CALIBRATION=)"
   [ -s "$REPO/$CALIBRATION" ] || die "calibration file $CALIBRATION not found (repo-relative path)"
-  local cal=$OUT_REL/calib
+  local cal=$OUT_REL/calib p
   mkdir -p "$REPO/$cal"
-  # Same simulations with and without the fit, on all real workloads and
-  # policies; srtier and seed $VAL_SEED never entered the fit.
+  pol_check $CAL_POLICIES $VAL_POLICIES
+  # Same simulations with the new fit, the previous one and none, on all real
+  # workloads and policies; VAL_POLICIES and seed $VAL_SEED never entered the fit.
   local wls=() s
   for s in "$CAL_SEED" "$VAL_SEED"; do for w in $(wl_list "$s"); do wls+=("workloads/slo/$w.jsonl"); done; done
-  local pols=(--policy lmetric=LMETRIC --policy load=LOAD --policy "srtier=CUSTOM:$SRTIER_EXPR")
-  log "calibrate: validation sims (calibrated + uncalibrated)"
-  SIM_CALIBRATION=$CALIBRATION cexec python3 scripts/slo_sweep.py --out-dir "$cal/validate" \
-    --workloads "${wls[@]}" "${pols[@]}" --jobs "$JOBS" --cluster-config "$CLUSTER_CONFIG" \
-    > "$OUT/validate_sims.txt" 2>&1 || log "   some calibrated validation sims failed (see validate_sims.txt)"
-  SIM_CALIBRATION= cexec python3 scripts/slo_sweep.py --out-dir "$cal/validate_nocal" \
-    --workloads "${wls[@]}" "${pols[@]}" --jobs "$JOBS" --cluster-config "$CLUSTER_CONFIG" \
-    > "$OUT/validate_nocal_sims.txt" 2>&1 || log "   some uncalibrated validation sims failed"
+  local pols=() cmp_fit=() cmp_val=() cmp_all=()
+  for p in $CAL_POLICIES $VAL_POLICIES; do pols+=(--policy "$p=${SIM_POL[$p]}"); cmp_all+=("$(real_label "$p")=$p"); done
+  for p in $CAL_POLICIES; do cmp_fit+=("$(real_label "$p")=$p"); done
+  for p in $VAL_POLICIES; do cmp_val+=("$(real_label "$p")=$p"); done
+  local dirs=("validate=$CALIBRATION")
+  [ -n "$PREV_CALIBRATION" ] && dirs+=("validate_prev=$PREV_CALIBRATION")
+  dirs+=("validate_nocal=")
+  local pair d c
+  for pair in "${dirs[@]}"; do
+    d=${pair%%=*}; c=${pair#*=}
+    log "validate: $d sims (calibration: ${c:-none})"
+    SIM_CALIBRATION=$c cexec python3 scripts/slo_sweep.py --out-dir "$cal/$d" \
+      --workloads "${wls[@]}" "${pols[@]}" --jobs "$JOBS" --cluster-config "$CLUSTER_CONFIG" \
+      > "$OUT/${d}_sims.txt" 2>&1 || log "   some $d sims failed (see ${d}_sims.txt)"
+  done
   {
-    for d in validate validate_nocal; do
-      echo "=== simulator $( [ $d = validate ] && echo CALIBRATED || echo UNCALIBRATED ) vs real ($REAL_RUN)"
-      echo "--- fit set: seed $CAL_SEED, LOAD + LMETRIC"
+    for pair in "${dirs[@]}"; do
+      d=${pair%%=*}; c=${pair#*=}
+      echo "=== simulator $d (calibration: ${c:-none}) vs real ($REAL_RUN)"
+      echo "--- fit set: seed $CAL_SEED, $CAL_POLICIES"
       cexec python3 scripts/fit_calibration.py compare --real-dir "$REAL_RUN" --sim-dir "$cal/$d" \
-        --workloads $(wl_list "$CAL_SEED") --policy lmetric=lmetric load=load || true
+        --workloads $(wl_list "$CAL_SEED") --policy "${cmp_fit[@]}" || true
       echo "--- held out: seed $VAL_SEED, all policies"
       cexec python3 scripts/fit_calibration.py compare --real-dir "$REAL_RUN" --sim-dir "$cal/$d" \
-        --workloads $(wl_list "$VAL_SEED") --policy lmetric=lmetric load=load srtier=srtier || true
-      echo "--- held out: srtier, seed $CAL_SEED"
-      cexec python3 scripts/fit_calibration.py compare --real-dir "$REAL_RUN" --sim-dir "$cal/$d" \
-        --workloads $(wl_list "$CAL_SEED") --policy srtier=srtier || true
+        --workloads $(wl_list "$VAL_SEED") --policy "${cmp_all[@]}" || true
+      if [ ${#cmp_val[@]} -gt 0 ]; then
+        echo "--- held out: policies $VAL_POLICIES, seed $CAL_SEED"
+        cexec python3 scripts/fit_calibration.py compare --real-dir "$REAL_RUN" --sim-dir "$cal/$d" \
+          --workloads $(wl_list "$CAL_SEED") --policy "${cmp_val[@]}" || true
+      fi
       echo
     done
   } > "$OUT/calibration_validation.txt" 2>&1
@@ -284,11 +315,18 @@ stage_sr() {
   log "    held out: $holdout; calibration: ${CALIBRATION:-none}"
   # Held-out baselines reuse the calibrated validation sims (same files, labels
   # lmetric/load/srtier); the search simulates its own training baselines.
+  local refs=() p
+  pol_check $HOLDOUT_REFS
+  for p in $HOLDOUT_REFS; do
+    [[ "${SIM_POL[$p]}" == CUSTOM:* ]] || die "HOLDOUT_REFS: $p is not an expression"
+    refs+=(--holdout-ref "$p=${SIM_POL[$p]#CUSTOM:}")
+  done
   SIM_CALIBRATION=$CALIBRATION cexec python3 scripts/sr_search.py --run-dir "$OUT_REL/sr" \
     --import-dir "${IMPORT_DIR:-$OUT_REL/calib/validate}" --rungs "$SR_RUNGS" --holdout "$holdout" \
     --cluster-config "$CLUSTER_CONFIG" --budget-min "$SR_BUDGET_MIN" --jobs "$JOBS" \
     --stagger-s "$STAGGER_S" --timeout 1200 --max-rss-gb 2 --min-avail-gb 8 \
     --finalists 3 --seed-set "$SR_SEED_SET" --seed "$SR_SEED" ${SR_N_RANDOM:+--n-random "$SR_N_RANDOM"} \
+    ${refs[@]+"${refs[@]}"} \
     > "$OUT/sr_stdout.txt" 2>&1 \
     || { tail -30 "$OUT/sr_stdout.txt"; die "SR search failed"; }
   cexec python3 scripts/plot_sr_convergence.py "$OUT_REL/sr" || log "   convergence plot failed"
