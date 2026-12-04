@@ -684,8 +684,13 @@ the same as our router's. Each file covers 2 hours.
 
 ### The converter (`make_trace_workload.py`)
 
-- **Apps and tiers:** one tier per app — code = coder trace (tier 0), chat = traceA (tier 1),
-  api = traceB (tier 2).
+- **Apps and tiers:** one tier per app, strictest first.
+
+  | tier | app (trace) | SLO spec (k_TTFT / k_TPOT, TTFT floor) | median TTFT / TPOT SLO (s3, x1) |
+  |---|---|---|---|
+  | 0 | chat (traceA) | 3x / 1.75x, 250 ms | 250 ms / 50 ms |
+  | 1 | api (traceB) | 4x / 3x, 400 ms | 400 ms / 85 ms |
+  | 2 | code (coder) | 6x / 4x, 500 ms | 1,117 ms / 116 ms |
 - **Windows:** 10-minute windows. Seeds 0-2 start at 5 / 20 / 35 min (training); seeds 3-4
   start at 75 / 100 min (test). The test workloads therefore contain other requests and
   conversations, not only other arrival times.
@@ -693,13 +698,11 @@ the same as our router's. Each file covers 2 hours.
   superset of a lower one.
 - **Tokens:** hashes become token ids per app, so prefix sharing is exact and apps never share
   blocks. Output ids are always fresh.
-- **Load 1 (provisional: 1.0 / 1.5 / 3.0 req/s for code / chat / api):** about 3,350
-  requests per run (600 code, 930 chat, 1,800 api). That is about the token load of the old
+- **Load 1 (provisional: 1.5 / 3.0 / 1.0 req/s for chat / api / code):** about 3,350
+  requests per run (930 chat, 1,800 api, 600 code). That is about the token load of the old
   mix at x1, but over 10 minutes.
 - **To do before use:**
   - load sweep in the simulator (find the knee);
-  - revisit the tier specs: the code tier's TTFT SLO (median 279 ms) is looser than chat's,
-    because its prompts are long;
   - wire the generator into `run_sim_sr.sh` / `run_real_eval.sh`.
 
 ## Next

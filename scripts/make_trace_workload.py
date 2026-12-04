@@ -7,10 +7,13 @@ timestamp, input/output token counts, the conversation link (parent_chat_id,
 turn) and salted hashes of the prompt's 16-token blocks. Each application is
 one trace file; each gets its own SLO tier, as in scripts/make_mixed_workload.py:
 
-  app    trace                          default tier           rate at load 1
-  code   qwen_coder_blksz_16.jsonl      0  1.5x/1.75x, 150 ms   1.0 req/s
-  chat   qwen_traceA_blksz_16.jsonl     1  3x/1.75x,   250 ms   1.5 req/s
-  api    qwen_traceB_blksz_16.jsonl     2  6x/4x,      500 ms   3.0 req/s
+  app    trace                          default tier            rate at load 1
+  chat   qwen_traceA_blksz_16.jsonl     0  3x/1.75x, 250 ms      1.5 req/s
+         (a person reads the stream: tight TTFT and TPOT)
+  api    qwen_traceB_blksz_16.jsonl     1  4x/3x,    400 ms      3.0 req/s
+         (a program waits for a short answer: TTFT matters, TPOT less)
+  code   qwen_coder_blksz_16.jsonl      2  6x/4x,    500 ms      1.0 req/s
+         (coding agent / assistant on long contexts: loosest)
 
 (TIER:K_TTFT:K_TPOT:TTFT_FLOOR_MS[:TPOT_FLOOR_MS], SLO = max(floor, k x
 isolated latency); the rates are a first guess with about the token load of
@@ -65,10 +68,10 @@ BLOCK = 16
 APP_BASE = 1 << 28          # trace hash ids are < 2^24 (max 5.2M), so 16 h + j < 2^28
 OUT_BASE = 6 * APP_BASE     # fresh output ids; everything stays below 2^31
 
-DEFAULT_APPS = [
-    "code=qwen_coder_blksz_16.jsonl@0:1.5:1.75:150:0@1.0",
-    "chat=qwen_traceA_blksz_16.jsonl@1:3:1.75:250:0@1.5",
-    "api=qwen_traceB_blksz_16.jsonl@2:6:4:500:0@3.0",
+DEFAULT_APPS = [   # tier 0 = strictest (the router's N_stricter / N_looser compare tiers)
+    "chat=qwen_traceA_blksz_16.jsonl@0:3:1.75:250:0@1.5",
+    "api=qwen_traceB_blksz_16.jsonl@1:4:3:400:0@3.0",
+    "code=qwen_coder_blksz_16.jsonl@2:6:4:500:0@1.0",
 ]
 # seed -> window start (min); 10 min windows: train 5-45 min, test 75-110 min
 WINDOWS = {0: 5, 1: 20, 2: 35, 3: 75, 4: 100}
@@ -157,7 +160,7 @@ def main() -> None:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--traces-dir", type=Path, required=True)
     p.add_argument("--app", type=parse_app, action="append", default=None,
-                   help="NAME=FILE@TIER_SPEC@RATE (repeatable; default: code, chat, api)")
+                   help="NAME=FILE@TIER_SPEC@RATE (repeatable; default: chat, api, code)")
     p.add_argument("--iso-model", type=Path, required=True, help="scripts/isolated_latency.py fit")
     p.add_argument("--load", type=float, default=1.0, help="scales every app's rate")
     p.add_argument("--seed", type=int, default=0, help="picks the window (WINDOWS) and the sample")
