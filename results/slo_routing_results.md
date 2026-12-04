@@ -744,6 +744,37 @@ Cells are SLO % (mean of the two seeds).
   between workloads, which is an argument for searching one per workload (SR).
 - **Overload regime.** Past x0.8, TTFT explodes for every policy (mean 13-19 s at x1).
 
+### First real run on the trace workloads (job 10651: LOAD + LMETRIC, seeds 3-4, final rates)
+
+Run dir `~/sr_real/runs/20261204-204023-10651`; 10 min windows, 4 x A40, Llama-3.1-8B.
+No failed requests. SLOs from the simulator's isolated-latency model (the GPU-fitted
+SLOs give +2-4 pp for both policies, same ranking).
+
+| policy | x0.5 | x0.75 | x1 | x1.25 | mean | L@90% | L@95% | TTFT mean | TPOT mean | goodput req/s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| LOAD | 94.2 | 90.6 | 79.2 | 64.8 | 82.2 | x0.76 | < x0.5 | 402 | 47.9 | 1.435 |
+| LMETRIC | 98.9 | 96.4 | 87.3 | 70.2 | 88.2 | x0.93 | x0.79 | 338 | 46.2 | 1.564 |
+
+Per tier, LMETRIC (mean of seeds 3-4): chat T0 98.0 / 90.6 / 62.0 / 16.2, api T1 99.3 / 98.9 /
+96.9 / 88.6, code T2 99.0 / 97.6 / 96.3 / 94.2 at x0.5 / 0.75 / 1 / 1.25.
+(The report of job 10651 labels the tiers code/chat/agent, the old mix's names;
+make_report.py now names them per workload family.)
+
+- **The knee is where it was meant to be:** real LMETRIC L@90 = x0.93 (target x0.88).
+- **The simulator transfers to the new workloads without refitting.** Sweep 10650
+  (calibration real_10619, training windows 0-1) at the same loads (sweep x0.25 / 0.375 /
+  0.5 / 0.625, interpolated) vs real (held-out windows 3-4):
+  LMETRIC sim 97.5 / 93.7 / 85.6 / 72.6 vs real 98.9 / 96.4 / 87.3 / 70.2;
+  LOAD sim 93.1 / 88.4 / 79.1 / 66.0 vs real 94.2 / 90.6 / 79.2 / 64.8 (different windows,
+  so only indicative). Chat at x1.25 is the largest miss: sim 31 % vs real 16 %.
+- **Headroom for SR is in chat:** at x1 / x1.25 LMETRIC keeps api and code >= 89 % but meets
+  chat for only 62 / 16 %. A policy that steers chat away from busy replicas can gain there.
+- **Prefix cache:** router predictions match the engines (within one block for >= 99.4 %
+  of prompts >= 2k tokens); LMETRIC gets 27-37 % token hits vs LOAD 15-21 %.
+
+Next: `deploy/sim/submit_trace_sr.sh` - calibration on job 10651 (seed 3, from real_10619),
+then SR from scratch with fitness on x1 / x1.25 and the GPU run of its winner.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):

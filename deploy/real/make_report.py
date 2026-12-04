@@ -24,7 +24,14 @@ import statistics as st
 import sys
 from pathlib import Path
 
-TIER_NAMES = {0: "code", 1: "chat", 2: "agent"}
+# tier names per workload family (prefix of <family>-L<load>-s<seed>)
+TIER_NAMES = {"mix": {0: "code", 1: "chat", 2: "agent"},
+              "trace": {0: "chat", 1: "api", 2: "code"}}
+
+
+def tier_names(workloads) -> dict:
+    fams = {w.split("-")[0].rstrip("0123456789") for w in workloads}
+    return TIER_NAMES.get(fams.pop(), {}) if len(fams) == 1 else {}
 
 
 def sr_exprs(run_dir: Path) -> dict:
@@ -59,7 +66,7 @@ def score_table(ev, load_slos, run_dir: Path, wl_dir: Path, workloads, policies,
             tiers_seen |= set(r["tiers"])
     tiers = sorted(tiers_seen)
     hdr = (["workload", "policy", "SLO %", "Δ vs lmetric (pp)"]
-           + [f"T{t} {TIER_NAMES.get(t, '')} %" for t in tiers]
+           + [f"T{t} {tier_names(workloads).get(t, '')} %" for t in tiers]
            + ["TTFT mean / p50 / p99 ms", "TPOT mean / p50 / p99 ms",
               "goodput req/s", "throughput req/s", "failed"])
     out += ["| " + " | ".join(hdr) + " |", "|" + "---|" * len(hdr)]

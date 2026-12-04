@@ -76,6 +76,7 @@ CALIBRATION=${CALIBRATION:-}                      # skip 'calibrate' and use thi
 [ "$CALIBRATION" = none ] && CALIBRATION=""       # none = uncalibrated simulator
 CLUSTER_CONFIG=${CLUSTER_CONFIG:-configs/cluster/A40_4_instances_realkv.json}   # real KV capacity
 JOBS=${JOBS:-$(( ${SLURM_CPUS_PER_TASK:-8} > 8 ? ${SLURM_CPUS_PER_TASK:-8} - 4 : 4 ))}
+[ "$WL_SET" = trace ] && [ "$JOBS" -gt 32 ] && JOBS=32   # 10 min traces: more memory per simulation (160 GB node)
 STAGGER_S=${STAGGER_S:-1.5}                       # gap between simulator launches
 LOADS=${LOADS:-"0.5 0.75 1 1.25"}
 CAL_SEED=${CAL_SEED:-3}                           # fit seed; the other real seed validates
@@ -86,6 +87,9 @@ SR_RUNGS=${SR_RUNGS:-"$WLP-L1-s0|$WLP-L0.75-s0,$WLP-L1.25-s0|$WLP-L0.5-s1,$WLP-L
 SR_SEED_SET=${SR_SEED_SET:-none}                  # none = from scratch (random trees) | human | lmetric | tierfree
 SR_N_RANDOM=${SR_N_RANDOM:-}                      # random initial trees; default: one per parallel sim (none)
 SR_SEED=${SR_SEED:-0}                             # GP random seed (same seed = same initial population)
+# per simulation: 10 min trace workloads take more memory and time than the 2 min mix
+if [ "$WL_SET" = trace ]; then SR_MAX_RSS_GB=${SR_MAX_RSS_GB:-6}; SR_TIMEOUT_S=${SR_TIMEOUT_S:-3600}
+else SR_MAX_RSS_GB=${SR_MAX_RSS_GB:-2}; SR_TIMEOUT_S=${SR_TIMEOUT_S:-1200}; fi
 SR_LABEL=${SR_LABEL:-srnew}                       # label of the winner in the real job (srnew | srnocal)
 REAL_EXTRA=${REAL_EXTRA:-}                        # more winners for the same GPU job: "label=winner.txt ..."
 IMPORT_DIR=${IMPORT_DIR:-}                        # held-out baseline CSVs; default: this job's calib/validate
@@ -359,7 +363,7 @@ stage_sr() {
   SIM_CALIBRATION=$CALIBRATION cexec python3 scripts/sr_search.py --run-dir "$OUT_REL/sr" \
     --import-dir "${IMPORT_DIR:-$OUT_REL/calib/validate}" --rungs "$SR_RUNGS" --holdout "$holdout" \
     --cluster-config "$CLUSTER_CONFIG" --budget-min "$SR_BUDGET_MIN" --jobs "$JOBS" \
-    --stagger-s "$STAGGER_S" --timeout 1200 --max-rss-gb 2 --min-avail-gb 8 \
+    --stagger-s "$STAGGER_S" --timeout "$SR_TIMEOUT_S" --max-rss-gb "$SR_MAX_RSS_GB" --min-avail-gb 8 \
     --finalists 3 --seed-set "$SR_SEED_SET" --seed "$SR_SEED" ${SR_N_RANDOM:+--n-random "$SR_N_RANDOM"} \
     ${refs[@]+"${refs[@]}"} \
     > "$OUT/sr_stdout.txt" 2>&1 \
