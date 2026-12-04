@@ -8,16 +8,18 @@ turn) and salted hashes of the prompt's 16-token blocks. Each application is
 one trace file; each gets its own SLO tier, as in scripts/make_mixed_workload.py:
 
   app    trace                          default tier            rate at load 1
-  chat   qwen_traceA_blksz_16.jsonl     0  3x/1.75x, 250 ms      1.5 req/s
+  chat   qwen_traceA_blksz_16.jsonl     0  3x/1.75x, 250 ms      0.75 req/s
          (a person reads the stream: tight TTFT and TPOT)
-  api    qwen_traceB_blksz_16.jsonl     1  4x/3x,    400 ms      3.0 req/s
+  api    qwen_traceB_blksz_16.jsonl     1  4x/3x,    400 ms      1.5 req/s
          (a program waits for a short answer: TTFT matters, TPOT less)
-  code   qwen_coder_blksz_16.jsonl      2  6x/4x,    500 ms      1.0 req/s
+  code   qwen_coder_blksz_16.jsonl      2  6x/4x,    500 ms      0.5 req/s
          (coding agent / assistant on long contexts: loosest)
 
 (TIER:K_TTFT:K_TPOT:TTFT_FLOOR_MS[:TPOT_FLOOR_MS], SLO = max(floor, k x
-isolated latency); the rates are a first guess with about the token load of
-the old ShareGPT + SWE-bench mix at load 1 and must be checked with a load sweep.)
+isolated latency). Rates: load sweep in the calibrated simulator (job 10650,
+seeds 0-1, 10 min) put LMETRIC's 90 % knee at x0.44 of the first guess
+(1.5 / 3.0 / 1.0 req/s); these rates are half of it, so the knee is at about
+x0.88, as for the old ShareGPT + SWE-bench mix, and the grid x0.5-x1.25 spans it.)
 
 How a trace becomes a workload:
 
@@ -69,9 +71,9 @@ APP_BASE = 1 << 28          # trace hash ids are < 2^24 (max 5.2M), so 16 h + j 
 OUT_BASE = 6 * APP_BASE     # fresh output ids; everything stays below 2^31
 
 DEFAULT_APPS = [   # tier 0 = strictest (the router's N_stricter / N_looser compare tiers)
-    "chat=qwen_traceA_blksz_16.jsonl@0:3:1.75:250:0@1.5",
-    "api=qwen_traceB_blksz_16.jsonl@1:4:3:400:0@3.0",
-    "code=qwen_coder_blksz_16.jsonl@2:6:4:500:0@1.0",
+    "chat=qwen_traceA_blksz_16.jsonl@0:3:1.75:250:0@0.75",
+    "api=qwen_traceB_blksz_16.jsonl@1:4:3:400:0@1.5",
+    "code=qwen_coder_blksz_16.jsonl@2:6:4:500:0@0.5",
 ]
 # seed -> window start (min); 10 min windows: train 5-45 min, test 75-110 min
 WINDOWS = {0: 5, 1: 20, 2: 35, 3: 75, 4: 100}

@@ -715,6 +715,35 @@ the same as our router's. Each file covers 2 hours.
   The provisional load 1 is far past the knee: the rates will shrink by roughly 2x. The
   `sweep` stage (x0.2-x1, seeds 0-1, 10 min windows) sets the final factor.
 
+### Load sweep (job 10650: calibrated simulator, seeds 0-1, 10 min windows)
+
+Loads are in units of the provisional rates (1.5 / 3.0 / 1.0 req/s for chat / api / code).
+Cells are SLO % (mean of the two seeds).
+
+| policy | x0.2 | x0.3 | x0.4 | x0.5 | x0.6 | x0.7 | x0.8 | x1 | L@90% | L@95% |
+|---|---|---|---|---|---|---|---|---|---|---|
+| LOAD | 94.6 | 91.5 | 87.4 | 79.1 | 68.9 | 57.2 | 40.7 | 21.1 | x0.34 | < x0.2 |
+| LMETRIC | 98.4 | 96.6 | 92.7 | 85.6 | 75.2 | 64.8 | 48.3 | 24.0 | x0.44 | x0.34 |
+| srtier | 98.0 | 95.4 | 91.5 | 81.9 | 71.0 | 64.9 | 52.8 | 29.3 | x0.42 | x0.31 |
+| LMETRIC chat T0 | 98.1 | 94.3 | 84.0 | 64.9 | 39.9 | 22.7 | 10.7 | 3.4 | | |
+| LMETRIC api T1 | 98.3 | 97.3 | 95.8 | 93.1 | 87.1 | 78.1 | 59.5 | 30.6 | | |
+| LMETRIC code T2 | 99.5 | 97.8 | 96.4 | 94.9 | 91.7 | 87.2 | 71.7 | 35.1 | | |
+| srtier chat T0 | 97.0 | 89.7 | 77.6 | 50.4 | 18.3 | 10.6 | 5.7 | 4.1 | | |
+
+- **Final rates:** half the provisional ones, i.e. **0.75 / 1.5 / 0.5 req/s** for
+  chat / api / code. LMETRIC's 90 % knee then sits at about x0.88, as in the old mix, and
+  the grid x0.5-x1.25 corresponds to x0.25-x0.62 of this sweep.
+- **Requests per 10 min run** (seed 3): 1,638 at x1 (459 chat, 902 api, 277 code) and
+  2,054 at x1.25.
+- **Chat (tier 0) is the binding tier**, as in the old mix. Its TPOT SLO (~50 ms) breaks
+  first: LMETRIC's mean TPOT is 45.7 ms at x0.5 of the sweep. Api and code keep >= 93 % there.
+- **srtier does not transfer to this workload.** The rule hand-tuned on the old 2-tier mix,
+  `P*(BS + 8*N_looser + N_stricter)`, is worse than LMETRIC (chat T0 50 vs 65 % at x0.5).
+  With api traffic (tier 1) on every replica, chat's N_looser penalty is high everywhere
+  and no longer separates the replicas. A fixed tier-aware formula does not carry over
+  between workloads, which is an argument for searching one per workload (SR).
+- **Overload regime.** Past x0.8, TTFT explodes for every policy (mean 13-19 s at x1).
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):
