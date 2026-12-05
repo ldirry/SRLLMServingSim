@@ -9,9 +9,10 @@
 #    fitness = mean SLO% over x1 / x1.25 (+ x0.75 in the last rung) of windows 0-2;
 #    held out: windows 3-4 in the simulator, with the hand-picked tier rules as references
 #    (srtier, mixsym, avoid are always included; c5, c6, sr136 added here).
-# Afterwards the SR winner (and the best hand-picked rule) runs on the GPUs next to job 2:
-#   WL_SET=trace2 POLICIES=srnew SR_EXPR_FILE=outputs/cluster/<3>/sr/winner.txt CALIBRATE=0 \
-#     BASE_RUN=~/sr_real/runs/<run of 2> sbatch --export=ALL deploy/real/run_real_eval.sh
+# 4) GPU job, ~4 h, starts when 2) and 3) succeeded: the SR winner (srnew) and the best
+#    hand-written reference of 3)'s held-out table (hand), on windows 3-4 next to 2)'s
+#    LOAD / LMETRIC (copied from 2)'s run dir; the report covers all four).
+# 2) and 3) do not depend on each other, so they run at the same time.
 set -euo pipefail
 REPO=${REPO:-$HOME/SRLLMServingSim}
 cd "$REPO"
@@ -29,3 +30,9 @@ S=$(STAGES=sr CALIBRATION=$CAL SR_SEED_SET=none SR_BUDGET_MIN=${SR_BUDGET_MIN:-2
     SR_RUNGS="$RUNGS" HOLDOUT_REFS="c5 c6 sr136" \
     sbatch --parsable --export=ALL --job-name=trace2-sr deploy/sim/run_sim_sr.sh)
 echo "CPU job $S: SR from scratch on trace2 -> outputs/cluster/$S/sr/final.txt"
+
+W=$(POLICIES="srnew hand" CALIBRATE=0 BASE_RUN_JOBS=$G \
+    SR_EXPR_FILE=$REPO/outputs/cluster/$S/sr/winner.txt HAND_FROM_FINAL=$REPO/outputs/cluster/$S/sr/final.txt \
+    sbatch --parsable --export=ALL --job-name=trace2-winner --dependency=afterok:$G:$S \
+    deploy/real/run_real_eval.sh)
+echo "GPU job $W: SR winner + best hand-written rule, after $G and $S -> ~/sr_real/runs/*-$W/report.md"
