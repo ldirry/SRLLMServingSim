@@ -23,6 +23,9 @@
 #              calibrated simulator, ~60 simulations in parallel; training
 #              seeds 0-2, held-out seeds 3-4 (the real run's workloads);
 #              writes the best new expression to sr/winner.txt
+#   regime     (no real run needed) when do the tier features pay off? chat + one loose
+#              app (code or API) x chat share, each regime at its own LMETRIC knee:
+#              LMETRIC, P+BS, P+BS+N_looser, srtier (scripts/regime_grid.py)
 #   real       submit the GPU job that runs the winner on the real cluster
 #              (label SR_LABEL, default srnew) next to that real run's LOAD,
 #              LMETRIC and srtier; REAL_EXTRA adds winners of other SR jobs
@@ -103,6 +106,10 @@ SWEEP_LOADS=${SWEEP_LOADS:-"0.4 0.6 0.8 1 1.2 1.4 1.6 2"}   # job 10650: LMETRIC
 SWEEP_SEEDS=${SWEEP_SEEDS:-"0 1"}
 SWEEP_POLICIES=${SWEEP_POLICIES:-"lmetric load srtier"}
 SWEEP_JOBS=${SWEEP_JOBS:-24}                      # 10 min workloads: more memory per simulation
+# 'regime' stage: policies by label, parallel sims, extra args for scripts/regime_grid.py
+REGIME_POLICIES=${REGIME_POLICIES:-"lmetric pbs pbsnl srtier"}
+REGIME_JOBS=${REGIME_JOBS:-24}
+REGIME_ARGS=${REGIME_ARGS:-}                      # e.g. "--shares 0.25 0.5 --loose api"
 SRTIER_EXPR="mul(P, add(BS, add(mul(8, N_looser), N_stricter)))"
 SR351_EXPR="sub(add(P, mul(add(add(N_looser, BS), P), P)), N_looser)"   # from-scratch winner, job 10627
 # Policies the calibration is fitted to (CAL_POLICIES) and only validated on
@@ -114,7 +121,8 @@ source "$REPO/deploy/trace_candidates.sh"   # SR136_EXPR, C1_EXPR ... C6_EXPR
 declare -A SIM_POL=([lmetric]=LMETRIC [load]=LOAD [srtier]="CUSTOM:$SRTIER_EXPR"
                     [sr351]="CUSTOM:$SR351_EXPR" [sr136]="CUSTOM:$SR136_EXPR"
                     [c1]="CUSTOM:$C1_EXPR" [c2]="CUSTOM:$C2_EXPR" [c3]="CUSTOM:$C3_EXPR"
-                    [c4]="CUSTOM:$C4_EXPR" [c5]="CUSTOM:$C5_EXPR" [c6]="CUSTOM:$C6_EXPR")
+                    [c4]="CUSTOM:$C4_EXPR" [c5]="CUSTOM:$C5_EXPR" [c6]="CUSTOM:$C6_EXPR"
+                    [pbs]="CUSTOM:add(P, BS)" [pbsnl]="CUSTOM:add(add(N_looser, BS), P)")
 declare -A REAL_LABEL=([sr351]=${SR351_REAL_LABEL:-srnew} [sr136]=srnew)
 CAL_INIT=${CAL_INIT:-configs/calibration/iso_init.json}   # starting point of the fit
 PREV_CALIBRATION=${PREV_CALIBRATION:-}            # also validate this older calibration (before/after)
@@ -405,6 +413,17 @@ stage_sweep() {
     || log "   sweep_knee failed (see sweep_sims.txt)"
 }
 
+stage_regime() {
+  [ -s "$QWEN_TRACES/qwen_traceB_blksz_16.jsonl" ] && [ -s "$QWEN_TRACES/qwen_coder_blksz_16.jsonl" ]     || die "missing $QWEN_TRACES: run 'bash $0 setup' on the login node first"
+  pol_check $REGIME_POLICIES
+  local pols=() p
+  for p in $REGIME_POLICIES; do pols+=(--policy "$p=${SIM_POL[$p]}"); done
+  log "regime: $REGIME_POLICIES, $REGIME_JOBS parallel, calibration ${CALIBRATION:-none} ${REGIME_ARGS}"
+  # shellcheck disable=SC2086
+  SIM_CALIBRATION=$CALIBRATION cexec python3 scripts/regime_grid.py --traces-dir "$QWEN_TRACES"     --iso-model "$ISO_MODEL" --out-dir "$OUT_REL/regime" --cluster-config "$CLUSTER_CONFIG"     --jobs "$REGIME_JOBS" "${pols[@]}" $REGIME_ARGS > "$OUT/regime_stdout.txt" 2>&1     || { tail -30 "$OUT/regime_stdout.txt"; die "regime grid failed"; }
+  cat "$OUT/regime/report.txt"
+}
+
 stage_real() {
   # label=winner-file pairs: this job's winner plus REAL_EXTRA (other SR jobs)
   local pols="" envs=() pair label file
@@ -462,6 +481,7 @@ run() {
       sr)        stage_sr ;;
       real)      stage_real ;;
       sweep)     stage_sweep ;;
+      regime)    stage_regime ;;
       *)         die "unknown stage $st" ;;
     esac
   done

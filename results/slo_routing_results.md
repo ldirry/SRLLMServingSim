@@ -936,6 +936,58 @@ With two tiers the tier-relative features become exact tier counts:
 - **Next:** `deploy/submit_trace2.sh` - GPU LOAD + LMETRIC on windows 3-4, and in parallel
   SR from scratch on the simulator.
 
+### SR on trace2, intermediate leaderboard (training windows 0-2, all 9 workloads)
+
+| expression | fit % | Δ LMETRIC |
+|---|---|---|
+| #38 `P + BS + N_looser` | 83.3 | +4.2 |
+| #45 `P + BS` | 80.6 | +1.5 |
+| LMETRIC `P*BS` | 79.1 | - |
+| LOAD | 68.3 | -10.7 |
+
+#38 is the same rule the unseeded search found on mix3 (run 6). Its gain is at x1.25 of
+windows 0-1 (+12.5 / +15.9 pp), the workloads it was selected on. On the 6 workloads
+not used for its selection it is +1.7 pp. The tier-free part (P + BS) gives +1.5 here vs
++7.7 on the old mix.
+
+### Why the traces leave less room than the old mix (window 3, x1)
+
+| | old mix (ShareGPT + SWE-bench) | trace2 (Qwen chat + code) |
+|---|---|---|
+| arrival window | 120 s | 600 s |
+| requests strict / loose | 27 % chat / 73 % agent | 62 % chat / 38 % code |
+| strict tier mean prompt / output | 838 / 654 | 2,630 / 415 |
+| loose tier mean prompt / output | 5,323 / 158 | 5,696 / 848 |
+| prompt/output ratio, loose over strict | 26x | 1.1x |
+| strict tier's share of prompt tokens | 5 % | 43 % |
+| prefix reuse in the strict tier | none (ids remapped) | multi-turn sessions + shared system prompt |
+| arrivals, var/mean of 10 s counts | 0.85 / 0.85 | 0.93 / 0.65 |
+
+- Arrivals are near-Poisson in both workloads, so burstiness does not explain the gap.
+- The old agents were prefill-heavy (short outputs), so the interference was asymmetric:
+  agent prefill chunks broke chat's TPOT, and keeping chat away removed it. Coder requests
+  decode as long as chat, so moving chat only moves the same interference.
+- Chat is the majority now, so pushing it away piles it up (srtier, sweep 10657).
+- Chat now has prefix reuse, so moving it costs re-prefills: tier separation and cache
+  affinity pull in opposite directions.
+- The 62 % chat share was inherited from the first-guess 3-tier rates, not chosen. The
+  trace itself has about 1 : 1 chat : code requests.
+
+Hypothesis: the tier features pay off when (1) the loose tier is much more prefill-heavy
+than the strict one, (2) the strict tier is a minority (fits on 1-2 of 4 instances),
+(3) G/T >= 2, and (4) the strict tier is cache-light and the loose tier cache-sticky.
+
+### Regime grid (`deploy/sim/submit_regime_grid.sh`, `scripts/regime_grid.py`)
+
+Tests (1) and (2) in the calibrated simulator. Chat (tier 0) plus one loose app (tier 1,
+always 6x / 4x, 500 ms): code (prompt/output ~1.3x chat's) or API traceB (~2x), times
+chat share 25 / 50 / 62 %. Each regime is run at its own LMETRIC 90 % knee (window 0,
+x2 bracketing). Then LMETRIC, P+BS, P+BS+N_looser and srtier on windows 0-1 at
+x0.6-x1.7 of the knee. Report: gain of P+BS over LMETRIC (tier-free) and of the best
+tier rule over P+BS, as L@90 and as mean SLO % at loads >= the knee.
+Even chat + API reaches only ~2x asymmetry; the old mix (26x) stays the high-asymmetry
+anchor point.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):
