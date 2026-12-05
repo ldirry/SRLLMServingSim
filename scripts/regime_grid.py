@@ -13,6 +13,14 @@ loose app (tier 1, always 6x / 4x, 500 ms, so only the token shape changes):
            of the loose tier's decode share.
 
 crossed with the strict tier's share of the requests (--shares, e.g. 0.25 0.5 0.62).
+
+--family mix: the ShareGPT + SWE-bench mix of the earlier experiments instead
+(scripts/make_mixed_workload.py: chat = ShareGPT, tier 1, 3x / 1.75x, 250 ms; agents =
+SWE-bench sessions, tier 2, 6x / 4x, 500 ms), crossed with the arrival window
+(--windows, seconds) instead of the loose app. A share s of the requests is chat:
+chat s * base-rate req/s, agent sessions (1 - s) * base-rate / --calls-per-session per s
+(base-rate 8, calls 15: 2 req/s + 0.4 sessions/s, the old x1 at s = 0.25).
+Regime names: w<window>c<chat %>, e.g. w120c25.
 Each regime gets its own load scale, so all are compared at the same point
 relative to their own capacity:
 
@@ -50,6 +58,9 @@ LOOSE = {"code": "code=qwen_coder_blksz_16.jsonl@1:6:4:500:0@{rate}",
          "api": "api=qwen_traceB_blksz_16.jsonl@1:6:4:500:0@{rate}"}
 APP = {"code": "code", "codecap": "code", "api": "api"}   # app name inside the workload
 TIER_FREE = "pbs"           # tier-unaware reference for the tier rules
+MIX_SRC = {"chat": "sharegpt-llama-3.1-8b-300-sps10.jsonl",
+           "agent": "swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl"}
+MIX_CHAT_TIER = "1:3:1.75:250:0"   # = deploy/sim/run_sim_sr.sh / deploy/real/run_real_eval.sh
 
 
 def fmt(x: float) -> str:
@@ -67,7 +78,12 @@ class Grid:
         rj = self.out / "results.json"
         if rj.exists():
             self.res = json.loads(rj.read_text())
-        self.regimes = [(lo, s) for lo in a.loose for s in a.shares]
+        self.mix = a.family == "mix"
+        self.chat_tier = "1" if self.mix else "0"     # tier key of the chat app in the results
+        if self.mix:
+            self.regimes = [(f"w{fmt(w)}", s) for w in a.windows for s in a.shares]
+        else:
+            self.regimes = [(lo, s) for lo in a.loose for s in a.shares]
         self.log = (self.out / "progress.log").open("a", buffering=1)
 
     def say(self, msg):
@@ -76,7 +92,10 @@ class Grid:
 
     @staticmethod
     def name(lo, s):
-        return f"{lo}{round(100 * s)}"
+        return f"{lo}{'c' if lo[-1].isdigit() else ''}{round(100 * s)}"
+
+    def loose_app(self, lo):
+        return "agent" if self.mix else APP[lo]
 
     def stem(self, lo, s, load, seed):
         return f"{self.name(lo, s)}-L{fmt(load)}-s{seed}"
@@ -92,11 +111,21 @@ class Grid:
         if bad.exists():
             return None
         r = self.a.base_rate
-        cmd = [sys.executable, "scripts/make_trace_workload.py", "--traces-dir", self.a.traces_dir,
-               "--iso-model", self.a.iso_model, "--load", fmt(load), "--seed", str(seed),
-               "--app", STRICT.format(rate=f"{s * r:.6g}"),
-               "--app", LOOSE[lo].format(rate=f"{(1 - s) * r:.6g}", cap=self.a.cap_output),
-               "--output", str(path)]
+        if self.mix:
+            src = Path(self.a.src_dir)
+            cmd = [sys.executable, "scripts/make_mixed_workload.py",
+                   "--chat", str(src / MIX_SRC["chat"]), "--agent", str(src / MIX_SRC["agent"]),
+                   "--iso-model", self.a.iso_model, "--duration", lo[1:],
+                   "--chat-rps", f"{s * r:.6g}",
+                   "--agent-sps", f"{(1 - s) * r / self.a.calls_per_session:.6g}",
+                   "--load", fmt(load), "--seed", str(seed), "--chat-tier", MIX_CHAT_TIER,
+                   "--output", str(path)]
+        else:
+            cmd = [sys.executable, "scripts/make_trace_workload.py", "--traces-dir", self.a.traces_dir,
+                   "--iso-model", self.a.iso_model, "--load", fmt(load), "--seed", str(seed),
+                   "--app", STRICT.format(rate=f"{s * r:.6g}"),
+                   "--app", LOOSE[lo].format(rate=f"{(1 - s) * r:.6g}", cap=self.a.cap_output),
+                   "--output", str(path)]
         p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True)
         if p.returncode != 0:
             msg = (p.stderr or p.stdout).strip().splitlines()[-1:] or ["?"]
@@ -231,8 +260,9 @@ class Grid:
             n_all = sum(v[0] for v in st.values()) or 1
             ratio = {a: v[1] / max(v[2], 1) for a, v in st.items()}
             share = st.get("chat", [0])[0] / n_all
-            asym = ratio.get(APP[lo], float("nan")) / ratio.get("chat", float("nan"))
-            lines.append(f"\n=== {nm}: chat + {lo}, chat share {100 * share:.0f} % of requests; "
+            asym = ratio.get(self.loose_app(lo), float("nan")) / ratio.get("chat", float("nan"))
+            what = f"chat + agents, {lo[1:]} s arrival window" if self.mix else f"chat + {lo}"
+            lines.append(f"\n=== {nm}: {what}, chat share {100 * share:.0f} % of requests; "
                          f"LMETRIC knee x{k:.3g} = {k * self.a.base_rate:.2f} req/s")
             for a, v in st.items():
                 lines.append(f"    {a:5} {v[0]:5d} req, mean prompt {v[1] / max(v[0], 1):6.0f}, "
@@ -240,13 +270,13 @@ class Grid:
             lines.append(f"    asymmetry (loose prompt/output over chat's): {asym:.1f}x")
             rls = self.a.rel_loads
             lines.append(f"    {'policy':8} " + " ".join(f"{'x%g' % rl:>7}" for rl in rls)
-                         + "   L@90    L@95   mean>=1  chat T0 @x1 / x1.2 / x1.4")
+                         + "   L@90    L@95   mean>=1  chat % @x1 / x1.2 / x1.4")
             row = {}
             for lbl in labels:
                 pts, t0 = [], {}
                 for rl in rls:
                     ys = [y for sd in self.a.seeds if (y := self.slo(lo, s, k * rl, sd, lbl)) is not None]
-                    cs = [r["tiers"].get("0") for sd in self.a.seeds
+                    cs = [r["tiers"].get(self.chat_tier) for sd in self.a.seeds
                           if (r := self.res.get(self.stem(lo, s, k * rl, sd), {}).get(lbl))]
                     cs = [c for c in cs if c is not None]
                     if ys:
@@ -274,12 +304,14 @@ class Grid:
                            f"{gain(TIER_FREE, ref, 'l90'):>7} {gain(TIER_FREE, ref, 'hi'):>7}   "
                            f"{best or '-':8} {gain(best, TIER_FREE, 'l90'):>7} {gain(best, TIER_FREE, 'hi'):>7}"
                            f" {gain(best, ref, 'l90'):>7} {gain(best, ref, 'hi'):>7}")
-        head = ["Regime grid: chat (tier 0) + one loose app (tier 1), each regime at its own LMETRIC knee.",
+        head = [("Regime grid: ShareGPT chat (tier 1) + SWE-bench agents (tier 2) x arrival window"
+                 if self.mix else "Regime grid: chat (tier 0) + one loose app (tier 1)")
+                + ", each regime at its own LMETRIC knee.",
                 f"Loads are relative to that knee; SLO % mean over seeds {self.a.seeds}.",
                 "L@90 / L@95: highest relative load with mean SLO >= 90 / 95 % (interpolated);",
                 "'mean>=1': mean SLO % over relative loads >= 1 (the region where routing matters).",
                 "",
-                f"{'regime':10} {'loose':7} {'chat%':>6} {'asym':>7} {'knee':>6}  "
+                f"{'regime':10} {'window' if self.mix else 'loose':7}{'chat%':>6} {'asym':>7} {'knee':>6}  "
                 f"{'P+BS vs LMETRIC':>15}   {'best tier rule vs P+BS':>24} {'vs LMETRIC':>15}",
                 f"{'':10} {'':7} {'':>6} {'':>7} {'req/s':>6}  {'L@90':>7} {'pp>=1':>7}   {'rule':8} "
                 f"{'L@90':>7} {'pp>=1':>7} {'L@90':>7} {'pp>=1':>7}"]
@@ -291,13 +323,21 @@ class Grid:
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--traces-dir", required=True)
+    p.add_argument("--family", choices=["trace", "mix"], default="trace",
+                   help="trace: Qwen chat + --loose app; mix: ShareGPT + SWE-bench x --windows")
+    p.add_argument("--traces-dir", help="Qwen traces (family trace)")
+    p.add_argument("--src-dir", help="dir with the ShareGPT and SWE-bench pools (family mix)")
+    p.add_argument("--windows", nargs="+", type=float, default=[120, 300, 600],
+                   help="arrival windows in s (family mix)")
+    p.add_argument("--calls-per-session", type=float, default=15.0,
+                   help="nominal LLM calls per agent session, for the chat share (family mix)")
     p.add_argument("--iso-model", default="configs/slo/A40_llama3.1-8b_iso.json")
     p.add_argument("--out-dir", required=True, help="repo-relative")
     p.add_argument("--cluster-config", default="configs/cluster/A40_4_instances_realkv.json")
     p.add_argument("--loose", nargs="+", default=["code", "api"], choices=sorted(LOOSE))
     p.add_argument("--shares", nargs="+", type=float, default=[0.25, 0.5, 0.62])
-    p.add_argument("--base-rate", type=float, default=1.25, help="total req/s at load 1")
+    p.add_argument("--base-rate", type=float, default=None,
+                   help="total req/s at load 1 (default 1.25 trace, 8 mix)")
     p.add_argument("--cap-output", type=int, default=150, help="output cap of the 'codecap' app")
     p.add_argument("--policy", action="append", required=True, help="LABEL=POLICY or LABEL=CUSTOM:EXPR")
     p.add_argument("--reference", default="lmetric")
@@ -308,6 +348,11 @@ def main():
     p.add_argument("--jobs", type=int, default=24)
     p.add_argument("--report-only", action="store_true")
     a = p.parse_args()
+    if a.base_rate is None:
+        a.base_rate = 8.0 if a.family == "mix" else 1.25
+    need = "src_dir" if a.family == "mix" else "traces_dir"
+    if not getattr(a, need):
+        raise SystemExit(f"--{need.replace('_', '-')} is required for --family {a.family}")
     labels = [x.split("=", 1)[0] for x in a.policy]
     if a.reference not in labels:
         raise SystemExit(f"--reference {a.reference} is not among the policies")

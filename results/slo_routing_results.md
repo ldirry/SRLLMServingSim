@@ -1123,6 +1123,33 @@ runs at its own LMETRIC knee.
 - **No fixed rule wins** (again): srtier is best on codecap25 / codecap62 / code25,
   and sr180 / pbsnl on code62, where srtier is the worst.
 
+## Back to ShareGPT + SWE-bench: regime grid on the old mix (`deploy/sim/submit_mix_grid.sh`)
+
+Decision: the old mix becomes the main workload again. trace2 stays as the realistic
+workload where LMETRIC is near the best achievable.
+
+Grid: chat share of the requests 25 % (= the old mix) / 50 % / 60 % x arrival window 120 s
+(= the old mix) / 300 s / 600 s.
+- Each regime runs at its own LMETRIC 90 % knee (seed 3), then x0.6-x1.4 of it.
+- Policies: LOAD, LMETRIC, P+BS, avoid, mixsym, srtier, sr#351, sr#180.
+- Calibration: real_10619.
+- Seeds: held-out seeds 3-4; 600 s uses seed 3 only (5x the requests per run).
+- Check: the 120 s / 25 % workloads are byte-identical to the old mix-L*-s* files.
+
+### Known weaknesses of the two datasets (to fix or state in the paper)
+
+| issue | detail | consequence | fix |
+|---|---|---|---|
+| tiny pools | 300 ShareGPT requests, 50 SWE-bench sessions (765 calls). At x1 a 120 s window uses 240 / 300 chat and 48 / 50 sessions | every seed replays nearly the same requests; seeds differ only in arrival times and start offset. "Held-out" seeds 3-4 are held out in time, not in content. SR selected on seeds 0-2 sees the test requests | disjoint train / test pools (split by conversation / session); larger ShareGPT pool (generator exists; 1000s of requests) |
+| short window | 120 s. An agent session lasts ~15 calls x ~7 s ≈ 110 s, so agent concurrency (Little: 0.4/s x 110 s ≈ 44) only reaches steady state at the end of the window, followed by an agents-only drain | the old results measure a ramp-up transient; chat sees fewer agents than in steady state | 300 / 600 s windows (this grid) |
+| cloning | longer windows / higher shares cycle the pools (600 s at 60 % chat: ~8 clones per chat request); clones get remapped ids (no fake cache hits) | effectively bootstrap resampling of 300 / 50 items; lengths repeat | larger pools |
+| truncated agents | 6-20 calls per session, 19 / 50 sessions hit the 20-call cap; final context mean 8.2k, max 21.6k. Real SWE-agent runs take 30-100+ turns, 30-100k contexts | shorter, lighter agents than in practice | state it; or a longer agent trace |
+| tool times | mean 0.19 s, median 0.11 s between calls | near back-to-back calls: maximal cache stickiness and interference; real tool runs (tests, installs) take seconds | tool-time x10 variant |
+| model mismatch | SWE-bench sessions recorded with Qwen3-30B-A3B (Qwen tokenizer), served by Llama-3.1-8B; ShareGPT outputs from Llama-3.1-8B (cap 1,024) | lengths come from another model's tokenizer; on the GPUs, agent turns re-prefill their predecessor's output | state it |
+| arrivals | Poisson at a fixed rate for both apps | no burstiness or diurnal pattern (the Qwen traces have both) | state it; trace2 covers real arrivals |
+| SLOs | k x isolated latency, chat TPOT 1.75x (~50 ms), chosen by us | the gap depends on k (k = 2.0: LMETRIC already 97 % at x1) | k sweep by rescoring the CSVs |
+| strict share | 25-27 % chat was a choice | gains may depend on it | this grid |
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):

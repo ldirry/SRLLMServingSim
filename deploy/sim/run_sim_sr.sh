@@ -110,6 +110,7 @@ SWEEP_JOBS=${SWEEP_JOBS:-24}                      # 10 min workloads: more memor
 REGIME_POLICIES=${REGIME_POLICIES:-"lmetric pbs pbsnl srtier"}
 REGIME_JOBS=${REGIME_JOBS:-24}
 REGIME_ARGS=${REGIME_ARGS:-}                      # e.g. "--shares 0.25 0.5 --loose api"
+REGIME_FAMILY=${REGIME_FAMILY:-trace}             # trace = Qwen chat + code/API | mix = ShareGPT + SWE-bench x window
 SRTIER_EXPR="mul(P, add(BS, add(mul(8, N_looser), N_stricter)))"
 SR351_EXPR="sub(add(P, mul(add(add(N_looser, BS), P), P)), N_looser)"   # from-scratch winner, job 10627
 # Policies the calibration is fitted to (CAL_POLICIES) and only validated on
@@ -123,7 +124,9 @@ declare -A SIM_POL=([lmetric]=LMETRIC [load]=LOAD [srtier]="CUSTOM:$SRTIER_EXPR"
                     [c1]="CUSTOM:$C1_EXPR" [c2]="CUSTOM:$C2_EXPR" [c3]="CUSTOM:$C3_EXPR"
                     [c4]="CUSTOM:$C4_EXPR" [c5]="CUSTOM:$C5_EXPR" [c6]="CUSTOM:$C6_EXPR"
                     [pbs]="CUSTOM:add(P, BS)" [pbsnl]="CUSTOM:add(add(N_looser, BS), P)"
-                    [sr180]="CUSTOM:$SR180_EXPR")
+                    [sr180]="CUSTOM:$SR180_EXPR"
+                    [avoid]="CUSTOM:mul(P, add(BS, mul(4, N_looser)))"
+                    [mixsym]="CUSTOM:mul(P, add(BS, mul(4, add(N_stricter, N_looser))))")
 declare -A REAL_LABEL=([sr351]=${SR351_REAL_LABEL:-srnew} [sr136]=srnew)
 CAL_INIT=${CAL_INIT:-configs/calibration/iso_init.json}   # starting point of the fit
 PREV_CALIBRATION=${PREV_CALIBRATION:-}            # also validate this older calibration (before/after)
@@ -415,13 +418,22 @@ stage_sweep() {
 }
 
 stage_regime() {
-  [ -s "$QWEN_TRACES/qwen_traceB_blksz_16.jsonl" ] && [ -s "$QWEN_TRACES/qwen_coder_blksz_16.jsonl" ]     || die "missing $QWEN_TRACES: run 'bash $0 setup' on the login node first"
+  local src=() f
+  if [ "$REGIME_FAMILY" = mix ]; then
+    for f in sharegpt-llama-3.1-8b-300-sps10.jsonl swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
+      [ -s "$SIMWORK/src/$f" ] || die "missing $SIMWORK/src/$f: run 'bash $0 setup' on the login node first"
+    done
+    src=(--family mix --src-dir "$SIMWORK/src")
+  else
+    [ -s "$QWEN_TRACES/qwen_traceB_blksz_16.jsonl" ] && [ -s "$QWEN_TRACES/qwen_coder_blksz_16.jsonl" ]       || die "missing $QWEN_TRACES: run 'bash $0 setup' on the login node first"
+    src=(--traces-dir "$QWEN_TRACES")
+  fi
   pol_check $REGIME_POLICIES
   local pols=() p
   for p in $REGIME_POLICIES; do pols+=(--policy "$p=${SIM_POL[$p]}"); done
-  log "regime: $REGIME_POLICIES, $REGIME_JOBS parallel, calibration ${CALIBRATION:-none} ${REGIME_ARGS}"
+  log "regime ($REGIME_FAMILY): $REGIME_POLICIES, $REGIME_JOBS parallel, calibration ${CALIBRATION:-none} ${REGIME_ARGS}"
   # shellcheck disable=SC2086
-  SIM_CALIBRATION=$CALIBRATION cexec python3 scripts/regime_grid.py --traces-dir "$QWEN_TRACES"     --iso-model "$ISO_MODEL" --out-dir "$OUT_REL/regime" --cluster-config "$CLUSTER_CONFIG"     --jobs "$REGIME_JOBS" "${pols[@]}" $REGIME_ARGS > "$OUT/regime_stdout.txt" 2>&1     || { tail -30 "$OUT/regime_stdout.txt"; die "regime grid failed"; }
+  SIM_CALIBRATION=$CALIBRATION cexec python3 scripts/regime_grid.py "${src[@]}"     --iso-model "$ISO_MODEL" --out-dir "$OUT_REL/regime" --cluster-config "$CLUSTER_CONFIG"     --jobs "$REGIME_JOBS" "${pols[@]}" $REGIME_ARGS > "$OUT/regime_stdout.txt" 2>&1     || { tail -30 "$OUT/regime_stdout.txt"; die "regime grid failed"; }
   cat "$OUT/regime/report.txt"
 }
 
