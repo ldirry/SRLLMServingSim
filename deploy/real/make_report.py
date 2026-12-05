@@ -271,7 +271,7 @@ def main():
         lines += score_table(evaluate_csv, load_slos, run_dir, Path(args.slo_dir), workloads,
                              args.policies, "SLOs from the isolated-latency model fitted on the real GPUs")
     out = Path(args.output) if args.output else run_dir / "report.md"
-    out.write_text("\n".join(lines) + "\n")
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
     print(f"\nreport written to {out}", file=sys.stderr)
 
