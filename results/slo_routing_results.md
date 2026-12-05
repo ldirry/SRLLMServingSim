@@ -821,6 +821,29 @@ L@90 x1.01 vs x1.04.
 - **Far from the +10 pp goal.** At x0.5 / x0.75 LMETRIC is at 96-99 %, so the mean over
   loads cannot move much. The headroom is chat at x >= 1.
 
+**Calibration 10653 vs real_10619 (job 10651, sim/real):**
+- *Latency score:* the new fit is better on both seeds, 0.38 / 0.39 vs 0.74 / 0.82
+  (seed 3 fit / seed 4 held out). The old fit underestimates TPOT at x1.25 by ~7 ms.
+- *SLO%:* the old fit is closer, |dSLO| 1.8 / 1.8 pp vs 2.4 / 2.1 pp. The new fit is
+  2-3 pp pessimistic for both policies, so differences between policies are unaffected.
+- *Without calibration:* 2.9 / 3.3 pp off, TPOT 10 ms low at x1.25.
+
+### Screening hand-picked expressions on the GPUs (deploy/trace_candidates.sh)
+
+Each candidate tests one part of sr#136:
+
+| label | expression | tests |
+|---|---|---|
+| c1 | `P*BS + BS^3` | is the cubic batch penalty alone the gain? |
+| c2 | `P*BS/(1+N_same) + BS^3` | c1 + smooth tier affinity (no jump at N_same = 0) |
+| c3 | `P + BS^3` | additive, no P*BS product |
+| c4 | `P/N_same + BS^2` (SR #58) | the 7-node SR find |
+
+- *GPUs:* training window 2 at x1 and x1.25, next to LMETRIC and sr#136 (12 runs, ~3 h).
+  Screening on a training window keeps windows 3-4 clean for the final comparison.
+- *Simulator, same candidates:* windows 2-4, all four loads. It covers the low loads and
+  tells whether the simulator ranks the candidates like the GPUs do.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):

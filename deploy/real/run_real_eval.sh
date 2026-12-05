@@ -95,9 +95,12 @@ QWEN_TRACES=${QWEN_TRACES:-$WL/src/qwen-bailian}   # scripts/fetch_qwen_traces.s
 PATCH=$REPO/deploy/real/blitz-router-sr-tier.patch
 
 declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=sr-tier-q
-                   [srnew]=sr-expr-q [srhigh]=sr-expr-q [srnocal]=sr-expr-q [polyserve]=polyserve-q)
-ALL_POLICIES="load lmetric polyserve srtier srnew srhigh srnocal"   # report order
-SR_LABELS="srnew srhigh srnocal"              # sr-expr-q labels: one binary, expression per label
+                   [srnew]=sr-expr-q [srhigh]=sr-expr-q [srnocal]=sr-expr-q [polyserve]=polyserve-q
+                   [c1]=sr-expr-q [c2]=sr-expr-q [c3]=sr-expr-q [c4]=sr-expr-q)
+ALL_POLICIES="load lmetric polyserve srtier srnew srhigh srnocal c1 c2 c3 c4"   # report order
+SR_LABELS="srnew srhigh srnocal c1 c2 c3 c4"  # sr-expr-q labels: one binary, expression per label
+# c1-c4: hand-picked expressions for the trace workloads (C1_EXPR ... overridable)
+source "$REPO/deploy/trace_candidates.sh"
 declare -A EXPRS=()
 
 bin_of() {  # policy label -> router binary name (all SR labels share router-srnew)

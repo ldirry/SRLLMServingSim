@@ -109,9 +109,12 @@ SR351_EXPR="sub(add(P, mul(add(add(N_looser, BS), P), P)), N_looser)"   # from-s
 # the label of its CSVs in REAL_RUN when that differs (job 10632 ran sr#351 as srnew).
 CAL_POLICIES=${CAL_POLICIES:-"lmetric load"}
 VAL_POLICIES=${VAL_POLICIES:-"srtier"}
+source "$REPO/deploy/trace_candidates.sh"   # SR136_EXPR, C1_EXPR ... C4_EXPR
 declare -A SIM_POL=([lmetric]=LMETRIC [load]=LOAD [srtier]="CUSTOM:$SRTIER_EXPR"
-                    [sr351]="CUSTOM:$SR351_EXPR")
-declare -A REAL_LABEL=([sr351]=${SR351_REAL_LABEL:-srnew})
+                    [sr351]="CUSTOM:$SR351_EXPR" [sr136]="CUSTOM:$SR136_EXPR"
+                    [c1]="CUSTOM:$C1_EXPR" [c2]="CUSTOM:$C2_EXPR" [c3]="CUSTOM:$C3_EXPR"
+                    [c4]="CUSTOM:$C4_EXPR")
+declare -A REAL_LABEL=([sr351]=${SR351_REAL_LABEL:-srnew} [sr136]=srnew)
 CAL_INIT=${CAL_INIT:-configs/calibration/iso_init.json}   # starting point of the fit
 PREV_CALIBRATION=${PREV_CALIBRATION:-}            # also validate this older calibration (before/after)
 HOLDOUT_REFS=${HOLDOUT_REFS:-}                    # extra held-out references in the SR stage, e.g. sr351

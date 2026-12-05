@@ -129,18 +129,21 @@ def compare(real_dir: Path, sim_dir: Path, workloads, policies, quiet=False) -> 
 
 
 def print_compare(res):
-    print(f"{'workload':14} {'policy':8} {'SLO sim/real':>13} {'T1 sim/real':>12} {'T2 sim/real':>12} "
+    print(f"{'workload':14} {'policy':8} {'SLO sim/real':>13} {'T0 sim/real':>12} {'T1 sim/real':>12} {'T2 sim/real':>12} "
           f"{'T1 TTFT p50':>13} {'T2 TTFT p50':>13} {'T2 TTFT p90':>13} {'T1 TPOT':>11} {'T2 TPOT':>11}")
     for wl, pol, s, r, _ in res["rows"]:
         if s is None:
             print(f"{wl:14} {pol:8} missing")
             continue
         g = lambda t, k, fmt="{:.0f}": (fmt.format(s[t][k]) + "/" + fmt.format(r[t][k])) if t in s and t in r else "-"
-        print(f"{wl:14} {pol:8} {g('all', 'slo', '{:.1f}'):>13} {g(1, 'slo'):>12} {g(2, 'slo'):>12} "
+        print(f"{wl:14} {pol:8} {g('all', 'slo', '{:.1f}'):>13} {g(0, 'slo'):>12} {g(1, 'slo'):>12} {g(2, 'slo'):>12} "
               f"{g(1, 'ttft_p50'):>13} {g(2, 'ttft_p50'):>13} {g(2, 'ttft_p90'):>13} "
               f"{g(1, 'tpot_mean', '{:.1f}'):>11} {g(2, 'tpot_mean', '{:.1f}'):>11}")
     if IGNORE:
         print("score ignores:", ", ".join(sorted(IGNORE)))
+    if not res["n_runs"]:
+        print("no runs to compare (real or simulated CSVs missing)")
+        return
     print(f"score {res['score']:.3f}   mean |SLO% sim - real| = {res['mean_abs_slo_pp']:.1f} pp "
           f"over {res['n_runs']} runs")
 
