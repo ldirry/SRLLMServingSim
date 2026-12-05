@@ -988,6 +988,77 @@ tier rule over P+BS, as L@90 and as mean SLO % at loads >= the knee.
 Even chat + API reaches only ~2x asymmetry; the old mix (26x) stays the high-asymmetry
 anchor point.
 
+### SR on trace2, final (job 10659; 4 h, from scratch, calibration 10653)
+
+Winner sr#180 (training 85.2 vs LMETRIC 79.0, +6.2):
+
+    add(add(add(N_stricter, P), add(add(N_looser, BS), N_stricter)), P)
+      = 2P + BS + N_looser + 2*N_stricter  ~  P + BS/2 + N_looser/2 + N_stricter
+
+A chat request (N_stricter = 0) avoids code instances only weakly (N_looser/2). A code
+request (N_looser = 0) avoids chat-heavy instances twice as strongly (N_stricter). The
+looser tier gives way, which matches the lesson from sweep 10657. The search found this
+asymmetry itself; none of the hand-written rules has it.
+
+Held out (simulator, windows 3-4, loads x0.5-x1.25, mean of 2 windows):
+
+| policy | SLO % | Δ LMETRIC | x1.25 w3 / w4 | chat T0 / code T1 | L@90 | L@95 | TTFT / TPOT ms |
+|---|---|---|---|---|---|---|---|
+| LMETRIC | 85.7 | - | 61.5 / 65.0 | 78.1 / 96.9 | x0.91 | x0.76 | 492 / 43.5 |
+| LOAD | 75.2 | -10.5 | 49.5 / 51.6 | 65.5 / 89.9 | < x0.5 | < x0.5 | 583 / 45.0 |
+| P + BS | 86.0 | +0.3 | 63.9 / 66.4 | 78.8 / 96.5 | x0.90 | x0.65 | 510 / 44.6 |
+| srtier | 72.6 | -13.1 | 49.8 / 61.1 | 56.1 / 97.4 | x0.61 | < x0.5 | 544 / 47.7 |
+| avoid | 72.9 | -12.7 | 45.3 / 51.6 | 56.6 / 97.4 | x0.68 | x0.53 | 537 / 47.3 |
+| mixsym | 88.2 | +2.6 | 64.7 / 80.5 | 82.8 / 96.3 | x0.92 | x0.75 | 506 / 44.0 |
+| c5 / c6 | 85.4 | -0.3 | 58.2 / 65.6 | 77.5 / 97.1 | x0.89 | x0.76 | 499 / 43.5 |
+| sr136 (3-tier winner) | 87.7 | +2.1 | 72.2 / 79.5 | 82.3 / 95.7 | x0.86 | x0.59 | 531 / 44.7 |
+| **sr#180 (winner)** | **89.1** | **+3.5** | **77.8 / 75.0** | **85.3** / 94.8 | x0.92 | x0.73 | 520 / 45.5 |
+| sr#172 | 89.5 | +3.9 | 78.0 / 74.5 | 85.1 / 96.1 | x0.95 | x0.76 | 509 / 45.0 |
+| sr#148 | 87.9 | +2.2 | 75.9 / 62.4 | 81.9 / 96.6 | x1.00 | x0.73 | 507 / 45.0 |
+
+- **The gain comes from the tier features.** The tier-free P + BS is level with
+  LMETRIC (+0.3); the SR rules are +3.5 to +3.9. On the old mix P + BS alone gave +7.7,
+  so this ablation is cleaner here.
+- **The gain is at high load.** x1.25: +16.3 / +10.0 pp (windows 3 / 4); x1: +2.1 / -0.4;
+  x0.5-x0.75: within ±1. Chat gains 7 pp, code loses 2 pp (still 95 %).
+- **DistServe L@90 barely moves** (x0.91 -> x0.92-0.95; L@95 unchanged). All policies are
+  still close where the 90 % crossing lies (x0.9-1.0).
+- GPU run of sr#180 (srnew) and mixsym (hand, the best hand-written rule on this table):
+  job 10660.
+
+### Regime grid result (job 10661, calibrated simulator, windows 0-1)
+
+Each regime at its own LMETRIC 90 % knee; loads x0.6-x1.7 of the knee; pbsnl = SR #38
+`P + BS + N_looser` (the grid was set up before #180 existed). Gains: L@90 (relative) and
+mean SLO pp over loads >= the knee. Two windows, one run each: differences under ~2-3 pp
+are noise (e.g. code50: P + BS 93.4 % at x0.8 but 95.4 % at x1).
+
+| regime | chat share | asymmetry | knee req/s | P+BS vs LMETRIC | best tier rule vs P+BS | best vs LMETRIC |
+|---|---|---|---|---|---|---|
+| chat + code | 31 % | 1.2x | 0.78 | +11 % / +2.2 | srtier +3 % / +1.3 | +14 % / +3.5 |
+| chat + code | 53 % | 1.3x | 0.81 | +7 % / +4.5 | pbsnl +1 % / +1.1 | +8 % / +5.6 |
+| chat + code | 63 % | 1.3x | 1.10 | -9 % / +1.8 | pbsnl +17 % / +6.0 | +6 % / +7.8 |
+| chat + API | 26 % | 2.2x | 5.10 | -5 % / -1.5 | pbsnl -6 % / -0.3 | -10 % / -1.7 |
+| chat + API | 50 % | 2.2x | 2.83 | -11 % / -3.0 | pbsnl -2 % / -0.2 | -13 % / -3.2 |
+| chat + API | 62 % | 2.1x | 2.66 | -18 % / -3.1 | pbsnl -3 % / -0.3 | -20 % / -3.2 |
+
+- **The hypothesis is mostly wrong.**
+  - *Asymmetry:* chat + API is more prefill-heavy (2.2x) than chat + code, yet there
+    LMETRIC wins and no rule beats it. The prompt/output ratio is the wrong measure.
+    API prompts are short (~900 tokens, 80 output), so their prefill chunks barely slow
+    chat's decodes. The old agents sent 5,300-token prompts. API traffic is also spread over every instance
+    (2,300 requests at api25), so chat cannot find an API-free instance. srtier drops
+    chat from 80 % to 54 % at api25 x1, as on the 3-tier traces.
+  - *Minority strict tier:* with code, the tier features add most at 63 % chat (+6.0 pp
+    over P + BS) and little at 31 % (+1.3). This is the opposite of hypothesis (2).
+- **No fixed rule wins everywhere.** The best rule is srtier at code31, pbsnl at code53 /
+  code63, and LMETRIC with API. srtier is best at code31 and worst at code63 (-7 pp vs
+  LMETRIC). This supports searching a rule per workload rather than proposing one formula.
+- **Additive rules cost a little at low load.** P + BS and pbsnl are 1-4 pp below LMETRIC at
+  x0.6-x0.8 in several regimes, and their L@95 is lower. They gain above the knee.
+- **trace2 (62 % chat + code) is the Qwen regime where the tier features help most**, so
+  the current setting stays.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):
