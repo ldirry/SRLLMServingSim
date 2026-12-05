@@ -88,13 +88,18 @@ WINDOWS = {0: 5, 1: 20, 2: 35, 3: 75, 4: 100}
 
 
 def parse_app(spec: str) -> dict:
-    """NAME=FILE@TIER_SPEC@RATE"""
+    """NAME=FILE@TIER_SPEC@RATE[@MAX_OUTPUT]  (MAX_OUTPUT: this app's own output cap,
+    on top of --max-output; arrivals and think times stay those of the trace)"""
     try:
         name, rest = spec.split("=", 1)
-        path, tier, rate = rest.split("@")
-        return {"name": name, "file": path, "tier": parse_tier(tier), "rate": float(rate)}
+        path, tier, rate, *cap = rest.split("@")
+        if len(cap) > 1:
+            raise ValueError
+        return {"name": name, "file": path, "tier": parse_tier(tier), "rate": float(rate),
+                "max_output": int(cap[0]) if cap else None}
     except ValueError as e:
-        raise argparse.ArgumentTypeError(f"bad --app {spec!r} (NAME=FILE@TIER_SPEC@RATE)") from e
+        raise argparse.ArgumentTypeError(
+            f"bad --app {spec!r} (NAME=FILE@TIER_SPEC@RATE[@MAX_OUTPUT])") from e
 
 
 def unit(seed: int, app: str, root: int) -> float:
@@ -138,11 +143,12 @@ def build_app(app_idx, app, rows, root, args, model, out_counter, stats):
             convs[root[c]].append(rows[c])
     base = (app_idx + 1) * APP_BASE
     out = []
+    max_out = min(args.max_output, app.get("max_output") or args.max_output)
     for conv in convs.values():
         conv.sort(key=lambda r: r["timestamp"])
         turns, prev = [], None
         for r in conv:
-            n_out = min(r["output_length"], args.max_output)
+            n_out = min(r["output_length"], max_out)
             stats["capped"] += n_out < r["output_length"]
             if r["input_length"] + n_out > args.max_model_len:
                 stats["dropped"] += 1
@@ -237,7 +243,7 @@ def main() -> None:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--traces-dir", type=Path, required=True)
     p.add_argument("--app", type=parse_app, action="append", default=None,
-                   help="NAME=FILE@TIER_SPEC@RATE (repeatable; default: the --preset's apps)")
+                   help="NAME=FILE@TIER_SPEC@RATE[@MAX_OUTPUT] (repeatable; default: the --preset's apps)")
     p.add_argument("--preset", choices=sorted(PRESETS), default="trace",
                    help="trace = chat T0 / api T1 / code T2; trace2 = chat T0 / code T1")
     p.add_argument("--iso-model", type=Path, required=True, help="scripts/isolated_latency.py fit")

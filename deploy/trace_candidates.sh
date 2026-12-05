@@ -28,3 +28,6 @@ C4_EXPR=${C4_EXPR:-"add(pdiv(P, N_same), mul(BS, BS))"}
 C5_EXPR=${C5_EXPR:-"add(mul(P, BS), mul(N_stricter, mul(BS, BS)))"}
 # c6: c1 + c5
 C6_EXPR=${C6_EXPR:-"add(mul(P, BS), mul(add(BS, N_stricter), mul(BS, BS)))"}
+# sr#180: SR winner on trace2 (job 10659) = 2P + BS + N_looser + 2*N_stricter:
+#     the looser tier gives way (code requests avoid chat-heavy instances).
+SR180_EXPR="add(add(add(N_stricter, P), add(add(N_looser, BS), N_stricter)), P)"

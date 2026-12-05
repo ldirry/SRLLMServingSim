@@ -122,7 +122,8 @@ declare -A SIM_POL=([lmetric]=LMETRIC [load]=LOAD [srtier]="CUSTOM:$SRTIER_EXPR"
                     [sr351]="CUSTOM:$SR351_EXPR" [sr136]="CUSTOM:$SR136_EXPR"
                     [c1]="CUSTOM:$C1_EXPR" [c2]="CUSTOM:$C2_EXPR" [c3]="CUSTOM:$C3_EXPR"
                     [c4]="CUSTOM:$C4_EXPR" [c5]="CUSTOM:$C5_EXPR" [c6]="CUSTOM:$C6_EXPR"
-                    [pbs]="CUSTOM:add(P, BS)" [pbsnl]="CUSTOM:add(add(N_looser, BS), P)")
+                    [pbs]="CUSTOM:add(P, BS)" [pbsnl]="CUSTOM:add(add(N_looser, BS), P)"
+                    [sr180]="CUSTOM:$SR180_EXPR")
 declare -A REAL_LABEL=([sr351]=${SR351_REAL_LABEL:-srnew} [sr136]=srnew)
 CAL_INIT=${CAL_INIT:-configs/calibration/iso_init.json}   # starting point of the fit
 PREV_CALIBRATION=${PREV_CALIBRATION:-}            # also validate this older calibration (before/after)

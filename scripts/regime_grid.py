@@ -7,6 +7,11 @@ loose app (tier 1, always 6x / 4x, 500 ms, so only the token shape changes):
   code  coder trace: long prompts AND long outputs (prefill/decode like chat)
   api   traceB (to-B API): short outputs (prefill-heavy, like the old SWE-bench agents)
 
+  codecap  the coder trace with outputs capped at --cap-output (default 150) tokens:
+           same prompts, arrivals and think times, but prefill-heavy like the old
+           SWE-bench agents (mean output 158). code vs codecap isolates the effect
+           of the loose tier's decode share.
+
 crossed with the strict tier's share of the requests (--shares, e.g. 0.25 0.5 0.62).
 Each regime gets its own load scale, so all are compared at the same point
 relative to their own capacity:
@@ -41,7 +46,9 @@ from sweep_knee import max_load_at  # noqa: E402
 
 STRICT = "chat=qwen_traceA_blksz_16.jsonl@0:3:1.75:250:0@{rate}"
 LOOSE = {"code": "code=qwen_coder_blksz_16.jsonl@1:6:4:500:0@{rate}",
+         "codecap": "code=qwen_coder_blksz_16.jsonl@1:6:4:500:0@{rate}@{cap}",
          "api": "api=qwen_traceB_blksz_16.jsonl@1:6:4:500:0@{rate}"}
+APP = {"code": "code", "codecap": "code", "api": "api"}   # app name inside the workload
 TIER_FREE = "pbs"           # tier-unaware reference for the tier rules
 
 
@@ -88,7 +95,7 @@ class Grid:
         cmd = [sys.executable, "scripts/make_trace_workload.py", "--traces-dir", self.a.traces_dir,
                "--iso-model", self.a.iso_model, "--load", fmt(load), "--seed", str(seed),
                "--app", STRICT.format(rate=f"{s * r:.6g}"),
-               "--app", LOOSE[lo].format(rate=f"{(1 - s) * r:.6g}"),
+               "--app", LOOSE[lo].format(rate=f"{(1 - s) * r:.6g}", cap=self.a.cap_output),
                "--output", str(path)]
         p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True)
         if p.returncode != 0:
@@ -224,7 +231,7 @@ class Grid:
             n_all = sum(v[0] for v in st.values()) or 1
             ratio = {a: v[1] / max(v[2], 1) for a, v in st.items()}
             share = st.get("chat", [0])[0] / n_all
-            asym = ratio.get(lo, float("nan")) / ratio.get("chat", float("nan"))
+            asym = ratio.get(APP[lo], float("nan")) / ratio.get("chat", float("nan"))
             lines.append(f"\n=== {nm}: chat + {lo}, chat share {100 * share:.0f} % of requests; "
                          f"LMETRIC knee x{k:.3g} = {k * self.a.base_rate:.2f} req/s")
             for a, v in st.items():
@@ -263,7 +270,7 @@ class Grid:
                     return "-"
                 return f"{100 * (x / y - 1):+.0f}%" if key.startswith("l") else f"{x - y:+.1f}"
             best = max(tier_rules, key=lambda t: row.get(t, {}).get("hi") or -1, default=None)
-            summary.append(f"{nm:8} {lo:5} {100 * share:5.0f}% {asym:6.1f}x {k * self.a.base_rate:6.2f}  "
+            summary.append(f"{nm:10} {lo:7} {100 * share:5.0f}% {asym:6.1f}x {k * self.a.base_rate:6.2f}  "
                            f"{gain(TIER_FREE, ref, 'l90'):>7} {gain(TIER_FREE, ref, 'hi'):>7}   "
                            f"{best or '-':8} {gain(best, TIER_FREE, 'l90'):>7} {gain(best, TIER_FREE, 'hi'):>7}"
                            f" {gain(best, ref, 'l90'):>7} {gain(best, ref, 'hi'):>7}")
@@ -272,9 +279,9 @@ class Grid:
                 "L@90 / L@95: highest relative load with mean SLO >= 90 / 95 % (interpolated);",
                 "'mean>=1': mean SLO % over relative loads >= 1 (the region where routing matters).",
                 "",
-                f"{'regime':8} {'loose':5} {'chat%':>6} {'asym':>7} {'knee':>6}  "
+                f"{'regime':10} {'loose':7} {'chat%':>6} {'asym':>7} {'knee':>6}  "
                 f"{'P+BS vs LMETRIC':>15}   {'best tier rule vs P+BS':>24} {'vs LMETRIC':>15}",
-                f"{'':8} {'':5} {'':>6} {'':>7} {'req/s':>6}  {'L@90':>7} {'pp>=1':>7}   {'rule':8} "
+                f"{'':10} {'':7} {'':>6} {'':>7} {'req/s':>6}  {'L@90':>7} {'pp>=1':>7}   {'rule':8} "
                 f"{'L@90':>7} {'pp>=1':>7} {'L@90':>7} {'pp>=1':>7}"]
         text = "\n".join(head + summary + lines) + "\n"
         (self.out / "report.txt").write_text(text)
@@ -291,6 +298,7 @@ def main():
     p.add_argument("--loose", nargs="+", default=["code", "api"], choices=sorted(LOOSE))
     p.add_argument("--shares", nargs="+", type=float, default=[0.25, 0.5, 0.62])
     p.add_argument("--base-rate", type=float, default=1.25, help="total req/s at load 1")
+    p.add_argument("--cap-output", type=int, default=150, help="output cap of the 'codecap' app")
     p.add_argument("--policy", action="append", required=True, help="LABEL=POLICY or LABEL=CUSTOM:EXPR")
     p.add_argument("--reference", default="lmetric")
     p.add_argument("--knee-seed", type=int, default=0)
