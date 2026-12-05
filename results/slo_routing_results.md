@@ -1024,7 +1024,39 @@ Held out (simulator, windows 3-4, loads x0.5-x1.25, mean of 2 windows):
 - **DistServe L@90 barely moves** (x0.91 -> x0.92-0.95; L@95 unchanged). All policies are
   still close where the 90 % crossing lies (x0.9-1.0).
 - GPU run of sr#180 (srnew) and mixsym (hand, the best hand-written rule on this table):
-  job 10660.
+  job 10660, below.
+
+### trace2 on the GPUs (jobs 10658 + 10660, 4x A40, windows 3-4, one run each)
+
+LOAD and LMETRIC are from 10658; srnew = sr#180 and hand = mixsym
+`mul(P, add(BS, mul(4, add(N_stricter, N_looser))))` are from 10660.
+
+| policy | SLO % | Δ LMETRIC | x0.5 | x0.75 | x1 | x1.25 | mean x1-x1.25 | L@90 | L@95 | chat T0 / code T1 (x1.25) | TTFT / TPOT ms | goodput req/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| LOAD | 74.6 | -11.0 | 90.4 | 83.9 | 73.4 | 50.5 | 62.0 | x0.52 | < x0.5 | 24.4 / 89.1 | 605 / 45.5 | 0.582 |
+| LMETRIC | 85.5 | - | 98.1 | 95.4 | 85.9 | 62.7 | 74.3 | x0.89 | x0.76 | 40.1 / 96.1 | 504 / 44.0 | 0.686 |
+| **sr#180** | **87.5** | **+2.0** | 98.5 | 97.3 | 86.7 | 67.4 | **77.1 (+2.8)** | x0.92 | x0.81 | 47.6 / 96.8 | 494 / 43.9 | **0.700 (+2.0 %)** |
+| mixsym | 86.4 | +0.9 | 98.5 | 96.0 | 81.4 | 69.9 | 75.7 (+1.4) | x0.85 | x0.77 | 53.5 / 94.5 | 515 / 44.3 | 0.690 |
+
+- **sr#180 beats LMETRIC on the GPUs, but only modestly.**
+  - Mean +2.0 pp; above the knee +2.8 pp; x1.25 +4.7 pp.
+  - L@90 x0.92 vs x0.89 (+3 %), L@95 x0.81 vs x0.76 (+7 %); goodput +2 %.
+  - TTFT 2 % lower, TPOT equal.
+  - It wins 6 of 8 workloads, ties 1 and loses 1 (x1 window 4: -3.2).
+  - That is far from the +10 pp target.
+- **The simulator ranks the policies correctly, but it overstates sr#180's high-load gain.**
+
+  | policy | sim x1.25 (w3 / w4) | GPU x1.25 (w3 / w4) | sim mean | GPU mean |
+  |---|---|---|---|---|
+  | LMETRIC | 61.5 / 65.0 | 61.7 / 63.7 | 85.7 | 85.5 |
+  | mixsym | 64.7 / 80.5 | 62.3 / 77.4 | 88.2 | 86.4 |
+  | sr#180 | 77.8 / 75.0 | 64.5 / 70.3 | 89.1 | 87.5 |
+
+  - LMETRIC matches within ~1 pp, and mixsym within ~3 pp, keeping its per-window pattern.
+  - sr#180 is 13 / 5 pp too high at x1.25: the simulated gain of +13 pp shrinks to +4.7 on the GPUs.
+  - This is the same direction as sr#351 on the 3-tier traces: the rule the search optimized against the simulator is the one the simulator flatters most.
+  - Remedy: refit the calibration on 10658 + 10660, which covers 4 policies including sr#180 itself, before the next search.
+- **Noise is not measured.** Per-workload deltas swing by ±5 pp between windows, e.g. x1: +4.8 / -3.2, and mixsym x1.25: +0.5 / +13.7. Each GPU number is a single run. A repeat of LMETRIC + sr#180 at x1 / x1.25 is needed before claiming the +2.0.
 
 ### Regime grid result (job 10661, calibrated simulator, windows 0-1)
 
