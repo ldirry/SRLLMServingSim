@@ -838,8 +838,16 @@ Each candidate tests one part of sr#136:
 | c2 | `P*BS/(1+N_same) + BS^3` | c1 + smooth tier affinity (no jump at N_same = 0) |
 | c3 | `P + BS^3` | additive, no P*BS product |
 | c4 | `P/N_same + BS^2` (SR #58) | the 7-node SR find |
+| c5 | `P*BS + N_stricter*BS^2` | looser requests yield: api/code avoid chat-heavy instances; chat (N_stricter = 0) routes as LMETRIC |
+| c6 | `P*BS + (BS + N_stricter)*BS^2` | c1 + c5 |
 
-- *GPUs:* training window 2 at x1 and x1.25, next to LMETRIC and sr#136 (12 runs, ~3 h).
+Why c5 / c6: since N_stricter + N_same + N_looser + 1 = BS, the tier-relative counts add
+only the stricter/looser split. Their real use is asymmetry: a chat request always sees
+N_stricter = 0 and a code request N_looser = 0, so one formula can route the tiers
+differently. srtier / avoid push chat *away from* looser tenants, which piles chat onto few
+instances (sim held out -2.6 / -2.3 pp). c5 instead makes the looser tiers give way.
+
+- *GPUs:* training window 2 at x1 and x1.25, next to LMETRIC and sr#136 (16 runs, ~4 h).
   Screening on a training window keeps windows 3-4 clean for the final comparison.
 - *Simulator, same candidates:* windows 2-4, all four loads. It covers the low loads and
   tells whether the simulator ranks the candidates like the GPUs do.

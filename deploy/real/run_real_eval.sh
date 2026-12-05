@@ -96,10 +96,11 @@ PATCH=$REPO/deploy/real/blitz-router-sr-tier.patch
 
 declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=sr-tier-q
                    [srnew]=sr-expr-q [srhigh]=sr-expr-q [srnocal]=sr-expr-q [polyserve]=polyserve-q
-                   [c1]=sr-expr-q [c2]=sr-expr-q [c3]=sr-expr-q [c4]=sr-expr-q)
-ALL_POLICIES="load lmetric polyserve srtier srnew srhigh srnocal c1 c2 c3 c4"   # report order
-SR_LABELS="srnew srhigh srnocal c1 c2 c3 c4"  # sr-expr-q labels: one binary, expression per label
-# c1-c4: hand-picked expressions for the trace workloads (C1_EXPR ... overridable)
+                   [c1]=sr-expr-q [c2]=sr-expr-q [c3]=sr-expr-q [c4]=sr-expr-q
+                   [c5]=sr-expr-q [c6]=sr-expr-q)
+ALL_POLICIES="load lmetric polyserve srtier srnew srhigh srnocal c1 c2 c3 c4 c5 c6"   # report order
+SR_LABELS="srnew srhigh srnocal c1 c2 c3 c4 c5 c6"  # sr-expr-q labels: one binary, expression per label
+# c1-c6: hand-picked expressions for the trace workloads (C1_EXPR ... overridable)
 source "$REPO/deploy/trace_candidates.sh"
 declare -A EXPRS=()
 
