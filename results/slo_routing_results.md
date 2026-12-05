@@ -775,6 +775,52 @@ make_report.py now names them per workload family.)
 Next: `deploy/sim/submit_trace_sr.sh` - calibration on job 10651 (seed 3, from real_10619),
 then SR from scratch with fitness on x1 / x1.25 and the GPU run of its winner.
 
+### SR from scratch on the trace workloads (jobs 10653 calibration, 10654 SR, 10655 GPU)
+
+Calibration fitted to job 10651 (seed 3, LOAD + LMETRIC, from real_10619; 2 h 26 min).
+SR from scratch on it: fitness = mean SLO% over x1 and x1.25 of windows 0-2,
+3 h budget (~155 candidates; 3 h 28 min incl. held-out sims).
+
+**Winner sr#136** (13 nodes; pdiv(a, 0) = 1):
+
+    srnew = add(sub(P, N_same), mul(BS, add(pdiv(P, N_same), mul(BS, BS))))
+          = P - N_same + BS * P / N_same + BS^3          (N_same > 0)
+          = P + BS + BS^3                                (N_same = 0)
+
+- **BS^3**: a much stronger batch-size balance than LMETRIC's P*BS, i.e. lower TPOT,
+  which is what chat (T0) fails on.
+- **BS * P / N_same**: LMETRIC's term, discounted on instances that already serve
+  requests of the same tier (tier affinity).
+- **N_same = 0** removes the P*BS term: an instance without the request's tier looks
+  cheap. Is this real behaviour or a pdiv artifact? Answer it with an ablation.
+- Its family appeared early: #58 `add(pdiv(P, N_same), mul(BS, BS))` (7 nodes) is
+  at +4.2 pp on training vs +4.9 for #136.
+
+Held out (seeds 3-4), SLO % (simulator SLO model):
+
+| policy | x0.5 | x0.75 | x1 | x1.25 | mean | Δ LMETRIC | L@90% | L@95% | chat T0 x1 / x1.25 | goodput req/s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| sim LMETRIC | 97.5 | 93.6 | 83.4 | 68.2 | 85.7 | - | x0.84 | x0.66 | - | 1.510 |
+| sim srnew (sr#136) | 96.3 | 91.8 | 84.9 | 75.1 | 87.0 | +1.3 | x0.81 | x0.57 | - | 1.515 |
+| real LOAD | 94.2 | 90.6 | 79.2 | 64.8 | 82.2 | -6.0 | x0.76 | < x0.5 | 40.9 / 10.4 | 1.435 |
+| real LMETRIC | 98.9 | 96.4 | 87.3 | 70.2 | 88.2 | - | x0.93 | x0.79 | 62.0 / 16.2 | 1.564 |
+| real srnew (sr#136) | 97.3 | 95.1 | 89.5 | 75.9 | 89.4 | **+1.2** | x0.98 | x0.75 | 71.9 / 33.4 | 1.567 |
+
+With the SLOs fitted on the GPUs: LMETRIC 90.2, srnew 91.6 (+1.4); x1.25 73.0 vs 79.4 (+6.4);
+L@90 x1.01 vs x1.04.
+
+- **Gains are at high load.** +2.2 pp at x1 and +5.7 pp at x1.25. At x1.25 chat SLO
+  doubles (16 -> 33 %) and goodput rises 2.5-5.6 %.
+- **It loses at low load.** -1.6 pp at x0.5, -1.3 at x0.75. The fitness only saw x1 / x1.25.
+  L@95 drops slightly (x0.79 -> x0.75).
+- **Trade-off:** lower TPOT (mean 45.2 vs 46.2 ms, p50 at x1.25 52 vs 59 ms), paid with
+  higher TTFT (355 vs 338 ms) and slightly fewer prefix hits (27-35 vs 27-37 %).
+- **The simulator predicted the gain correctly.** Held-out Δ vs LMETRIC: sim +1.3 pp,
+  real +1.2 pp; at x1.25 sim +6.9, real +5.7. Absolute levels: the sim is ~2.5 pp below
+  the real cluster for both policies.
+- **Far from the +10 pp goal.** At x0.5 / x0.75 LMETRIC is at 96-99 %, so the mean over
+  loads cannot move much. The headroom is chat at x >= 1.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):
