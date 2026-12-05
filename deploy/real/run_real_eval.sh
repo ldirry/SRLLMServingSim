@@ -73,6 +73,10 @@ SRNOCAL_EXPR_FILE=${SRNOCAL_EXPR_FILE:-}
 SRHIGH_EXPR=${SRHIGH_EXPR:-}                  # srhigh: same, another expression
 SRHIGH_EXPR_FILE=${SRHIGH_EXPR_FILE:-}
 BASE_RUN=${BASE_RUN:-}                        # copy other policies' CSVs + logs from these run dirs
+BASE_RUN_JOBS=${BASE_RUN_JOBS:-}              # or: slurm job ids of earlier runs (for chained jobs)
+# hand: the best hand-written reference of an SR job's held-out table (sr/final.txt),
+# chosen when the job starts (for a GPU job chained after the SR job)
+HAND_FROM_FINAL=${HAND_FROM_FINAL:-}
 POLYSERVE_MODEL_ENV=${POLYSERVE_MODEL_ENV:-}  # polyserve: fitted latency model (empty = profile in the job)
 POLYSERVE_SLO_SCALE=${POLYSERVE_SLO_SCALE:-}  # polyserve: SLO scale (empty = tune over POLYSERVE_SLO_SCALES)
 POLYSERVE_SLO_SCALES=${POLYSERVE_SLO_SCALES:-"0.6 0.8 1.0"}
@@ -98,9 +102,9 @@ PATCH=$REPO/deploy/real/blitz-router-sr-tier.patch
 declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=sr-tier-q
                    [srnew]=sr-expr-q [srhigh]=sr-expr-q [srnocal]=sr-expr-q [polyserve]=polyserve-q
                    [c1]=sr-expr-q [c2]=sr-expr-q [c3]=sr-expr-q [c4]=sr-expr-q
-                   [c5]=sr-expr-q [c6]=sr-expr-q)
-ALL_POLICIES="load lmetric polyserve srtier srnew srhigh srnocal c1 c2 c3 c4 c5 c6"   # report order
-SR_LABELS="srnew srhigh srnocal c1 c2 c3 c4 c5 c6"  # sr-expr-q labels: one binary, expression per label
+                   [c5]=sr-expr-q [c6]=sr-expr-q [hand]=sr-expr-q)
+ALL_POLICIES="load lmetric polyserve srtier srnew srhigh srnocal hand c1 c2 c3 c4 c5 c6"   # report order
+SR_LABELS="srnew srhigh srnocal hand c1 c2 c3 c4 c5 c6"  # sr-expr-q labels: one binary, expression per label
 # c1-c6: hand-picked expressions for the trace workloads (C1_EXPR ... overridable)
 source "$REPO/deploy/trace_candidates.sh"
 declare -A EXPRS=()
@@ -339,7 +343,34 @@ sys.exit(0 if good else 1)
 EOF
 }
 
+best_hand_ref() {  # sr/final.txt -> expression of the best non-SR reference (held-out SLO%)
+  ${PYTHON:-python3} - "$1" <<'EOF'
+import re, sys
+text = open(sys.argv[1]).read()
+exprs = dict(re.findall(r"^  (\S+): (.+?)(?: \(builtin\))?$", text, re.M))
+best = None
+for line in text.splitlines():
+    f = line.split()
+    if len(f) > 1 and f[0] in exprs and f[0] not in ("LMETRIC", "LOAD") and not f[0].startswith("sr#"):
+        try:
+            slo = float(f[1])
+        except ValueError:
+            continue
+        if best is None or slo > best[0]:
+            best = (slo, f[0], exprs[f[0]])
+if best:
+    print(best[2])
+    print(f"hand = {best[1]} ({best[0]:.1f} % held out in the simulator)", file=sys.stderr)
+EOF
+}
+
 experiment() {
+  if [ -n "$HAND_FROM_FINAL" ]; then
+    [ -s "$HAND_FROM_FINAL" ] || die "HAND_FROM_FINAL $HAND_FROM_FINAL not found"
+    HAND_EXPR=$(best_hand_ref "$HAND_FROM_FINAL")
+    [ -n "$HAND_EXPR" ] || die "no hand-written reference in $HAND_FROM_FINAL"
+    export HAND_EXPR
+  fi
   for pol in $POLICIES; do
     [ -n "${FEATURE[$pol]:-}" ] || die "unknown policy $pol (known: $ALL_POLICIES)"
     [ -x "$BIN/router-$(bin_of "$pol")" ] \
@@ -351,6 +382,11 @@ experiment() {
     fi
   done
   local b
+  for j in $BASE_RUN_JOBS; do   # run dir of a job id: $WORK/runs/<date>-<job id>
+    b=$(ls -d "$WORK"/runs/*-"$j" 2>/dev/null | tail -1)
+    [ -n "$b" ] || die "BASE_RUN_JOBS: no run dir of job $j in $WORK/runs"
+    BASE_RUN="${BASE_RUN:+$BASE_RUN }$b"
+  done
   for b in $BASE_RUN; do [ -d "$b" ] || die "BASE_RUN $b not found"; done
   for s in $SEEDS; do for L in $LOADS; do   # check before spending GPU time
     [ -s "$WL/$WLP-L$L-s$s.jsonl" ] \
