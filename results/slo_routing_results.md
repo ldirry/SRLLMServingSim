@@ -1091,6 +1091,38 @@ are noise (e.g. code50: P + BS 93.4 % at x0.8 but 95.4 % at x1).
 - **trace2 (62 % chat + code) is the Qwen regime where the tier features help most**, so
   the current setting stays.
 
+### Capped-code test (job 10662, calibrated simulator, windows 0-1)
+
+The same chat + code workloads, but with code outputs capped at 150 tokens. Prompts,
+arrivals and think times are unchanged. The capped code tier has mean output ~130 and
+prompt/output ~44, so the asymmetry is 8-9x (old mix 26x, uncapped 1.3x). Each regime
+runs at its own LMETRIC knee.
+
+| regime | chat % | asym | knee req/s | P+BS vs LMETRIC | best tier rule vs P+BS | best vs LMETRIC |
+|---|---|---|---|---|---|---|
+| code25 | 31 % | 1.2x | 0.78 | +11 % / +2.2 | srtier +3 % / +1.3 | +14 % / +3.5 |
+| code62 | 63 % | 1.3x | 1.10 | -9 % / +1.8 | sr180 +16 % / +6.6 | +5 % / +8.4 |
+| codecap25 | 30 % | 8.2x | 1.48 | +2 % / +0.1 | srtier +4 % / +1.0 | +6 % / +1.1 |
+| codecap62 | 63 % | 8.9x | 1.44 | -8 % / -2.8 | srtier +6 % / +3.2 | -2 % / +0.4 |
+
+(The first value in each gain is L@90 relative; the second is mean SLO pp over loads >= the knee.)
+
+- **The simulator is deterministic.** code25 and code62 reproduce job 10661's code31 /
+  code63 exactly (the shares are labelled by setting vs by request count). The new
+  policy sr180 is the best rule at code62: +8.4 pp above the knee vs LMETRIC.
+- **The decode-heavy loose tier is not what made the old mix work.**
+  - Capping code outputs makes the workload easier. LMETRIC's knee rises from 0.78 / 1.10 to 1.48 / 1.44 req/s.
+  - All policies converge: the best rule is only +1.1 / +0.4 pp over LMETRIC, compared with +3.5 / +8.4 uncapped.
+  - Short code requests leave the instances quickly, so there is little sustained interference for routing to avoid.
+  - At 8-9x asymmetry the tier gain is smaller, not larger. Asymmetry alone does not predict the gain (as with API in 10661).
+- **The remaining differences from the old mix are on the strict side.**
+  - ShareGPT chat had 838-token prompts, no prefix reuse, and 5 % of the prompt tokens. Qwen chat has 2,000-2,600-token multi-turn prompts with reuse.
+  - The old mix also had a 120 s arrival window, compared with 600 s.
+  - With a cache-light, decode-only strict tier, isolating it removes all of its interference. With Qwen chat, the strict tier also brings its own prefill load and cache affinity.
+  - Not tested yet.
+- **No fixed rule wins** (again): srtier is best on codecap25 / codecap62 / code25,
+  and sr180 / pbsnl on code62, where srtier is the worst.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):
