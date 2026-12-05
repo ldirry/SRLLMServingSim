@@ -76,11 +76,13 @@ DEFAULT_APPS = [   # tier 0 = strictest (the router's N_stricter / N_looser comp
     "code=qwen_coder_blksz_16.jsonl@2:6:4:500:0@0.5",
 ]
 # 2 tiers, as in the ShareGPT + SWE-bench mix: chat (strict) + code (loose), API dropped.
-# Rates: the 3-tier ones x1.2, since the API app carried ~15 % of the output tokens and
-# ~24 % of the prompt tokens (seed 3, x1); first guess, checked with a load sweep.
+# Same chat and code rates as the 3-tier preset, so the same conversations are sampled.
+# Load sweep (job 10657, rates 0.9 / 0.6): LMETRIC's simulated 90 % knee at x0.71 -> x0.85
+# at these rates; the calibrated simulator put it ~10 % below the GPUs on the 3-tier
+# traces (x0.84 vs x0.93), so the real knee should be near x0.9.
 PRESETS = {"trace": DEFAULT_APPS,
-           "trace2": ["chat=qwen_traceA_blksz_16.jsonl@0:3:1.75:250:0@0.9",
-                      "code=qwen_coder_blksz_16.jsonl@1:6:4:500:0@0.6"]}
+           "trace2": ["chat=qwen_traceA_blksz_16.jsonl@0:3:1.75:250:0@0.75",
+                      "code=qwen_coder_blksz_16.jsonl@1:6:4:500:0@0.5"]}
 # seed -> window start (min); 10 min windows: train 5-45 min, test 75-110 min
 WINDOWS = {0: 5, 1: 20, 2: 35, 3: 75, 4: 100}
 

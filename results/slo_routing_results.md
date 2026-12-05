@@ -915,6 +915,27 @@ With two tiers the tier-relative features become exact tier counts:
   2. GPU LOAD / LMETRIC / srtier on windows 3-4, plus SR from scratch on windows 0-2.
   3. GPU run of the SR winner.
 
+### Load sweep trace2 (job 10657; rates 0.9 / 0.6, calibration 10653, windows 0-1)
+
+| policy | x0.4 | x0.6 | x0.8 | x1 | x1.2 | x1.4 | x1.6 | x2 | L@90% | L@95% |
+|---|---|---|---|---|---|---|---|---|---|---|
+| LOAD | 87.9 | 85.9 | 76.3 | 58.1 | 46.0 | 34.4 | 26.6 | 11.9 | < x0.4 | < x0.4 |
+| LMETRIC | 97.7 | 94.6 | 86.3 | 66.4 | 52.5 | 42.9 | 34.1 | 14.4 | x0.71 | x0.57 |
+| srtier | 96.7 | 86.0 | 78.7 | 53.5 | 53.2 | 46.0 | 36.8 | 14.0 | x0.53 | x0.43 |
+| LMETRIC chat T0 | 97.6 | 92.6 | 79.9 | 48.7 | 27.2 | 14.5 | 10.3 | 1.9 | | |
+| srtier chat T0 | 95.2 | 78.5 | 67.0 | 26.4 | 27.7 | 19.3 | 17.6 | 2.7 | | |
+
+- **Rates:** 0.75 / 0.5 req/s, the 3-tier chat and code rates. LMETRIC's simulated knee is
+  then at ~x0.85 (sim ~10 % below the GPUs on the 3-tier traces). About 720 requests per
+  10 min at x1.
+- **srtier loses here, unlike on the old mix.** It pushes chat away from code. Chat is
+  ~60 % of the requests here (it was the minority in ShareGPT + SWE-bench), so chat piles
+  onto few instances and its TPOT breaks (chat T0 26 vs 49 % at x1). Moving the minority
+  tier works; moving the majority does not. The references that make code move instead
+  (mixsym, c5, c6) are in the SR held-out set.
+- **Next:** `deploy/submit_trace2.sh` - GPU LOAD + LMETRIC on windows 3-4, and in parallel
+  SR from scratch on the simulator.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):
