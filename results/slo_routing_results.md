@@ -867,6 +867,34 @@ instances (sim held out -2.6 / -2.3 pp). c5 instead makes the looser tiers give 
 - *Simulator, same candidates:* windows 2-4, all four loads. It covers the low loads and
   tells whether the simulator ranks the candidates like the GPUs do.
 
+**Result (job 10656, run `~/sr_real/runs/20261205-103638-10656`, window 2, one run each):**
+
+| policy | x1 | x1.25 | mean | Δ LMETRIC | chat T0 x1 / x1.25 | TTFT mean | goodput req/s | long-prompt cache hit % (x1 / x1.25) |
+|---|---|---|---|---|---|---|---|---|
+| LMETRIC | 82.4 | 67.6 | 75.0 | - | 52.8 / 18.4 | 373 | 1.737 | 34.7 / 30.6 |
+| sr#136 | 83.9 | 64.4 | 74.2 | -0.8 | 58.9 / 18.2 | 409 | 1.627 | 32.0 / 26.9 |
+| c1 `P*BS + BS^3` | 81.3 | 66.3 | 73.8 | -1.2 | 48.7 / 15.9 | 379 | 1.695 | 34.3 / 29.9 |
+| c2 `P*BS/(1+N_same) + BS^3` | 80.0 | 67.7 | 73.8 | -1.2 | 47.5 / 27.6 | 448 | 1.557 | 31.7 / 29.1 |
+| c3 `P + BS^3` | 80.6 | 66.2 | 73.4 | -1.6 | 46.2 / 17.3 | 379 | 1.695 | 33.9 / 29.9 |
+| c4 `P/N_same + BS^2` | 81.4 | 55.2 | 68.3 | -6.7 | 59.9 / 19.3 | 691 | 1.415 | 26.2 / 22.0 |
+| c5 `P*BS + N_stricter*BS^2` | 83.2 | 66.8 | 75.0 | 0.0 | 54.6 / 16.0 | 376 | 1.722 | 34.1 / 30.2 |
+| c6 `P*BS + (BS+N_stricter)*BS^2` | 81.9 | 66.7 | 74.3 | -0.8 | 50.9 / 17.3 | 380 | 1.690 | 34.8 / 29.8 |
+
+- **No candidate beats LMETRIC on window 2.** All are within about 1.5 pp except c4.
+  c4 drops P on instances without the request's tier: cache hits fall to 22-26 %, and
+  TTFT p99 at x1.25 reaches 19 s.
+- **The srnew gain does not hold on window 2.** On windows 3-4 it gained +5.7 pp at x1.25;
+  here it loses 3.2 pp at x1.25 (+1.5 at x1). Either its advantage depends on the window,
+  or run-to-run noise is several pp. The run-to-run noise of a single GPU run has not been
+  measured yet.
+- **DistServe SLO scale (job 10655, windows 3-4):** tightest SLO scale with >= 90 %,
+  LMETRIC vs srnew: x0.77 / 0.88 / 1.08 / 1.45 vs x0.78 / 0.88 / 1.02 / 1.37 at
+  x0.5 / 0.75 / 1 / 1.25. srnew is slightly better at high load only.
+- **Reading:** with P, BS and the tier counts on 4 equal instances, the room above LMETRIC
+  on this workload looks small (a few pp at most). Chat fails on TPOT (~50 ms SLO, ~1.75x
+  isolated), and at x >= 1 every instance's batch is too large for it. Routing can only
+  redistribute that load.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):

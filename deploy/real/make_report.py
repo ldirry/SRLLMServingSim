@@ -252,7 +252,8 @@ def main():
     from eval_goodput import evaluate_csv, load_slos  # noqa: E402
 
     run_dir = Path(args.run_dir)
-    workloads = args.workloads or sorted(d.name for d in run_dir.iterdir() if d.is_dir())
+    workloads = args.workloads or sorted(d.name for d in run_dir.iterdir()
+                                         if d.is_dir() and d.name not in ("logs", "workloads_realslo", "polyserve"))
     lines = ["# Real-deployment routing comparison", "",
              f"Run dir: `{run_dir}`  ",
              f"Policies: {', '.join(args.policies)}  ",
