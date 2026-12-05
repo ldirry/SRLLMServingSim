@@ -75,6 +75,12 @@ DEFAULT_APPS = [   # tier 0 = strictest (the router's N_stricter / N_looser comp
     "api=qwen_traceB_blksz_16.jsonl@1:4:3:400:0@1.5",
     "code=qwen_coder_blksz_16.jsonl@2:6:4:500:0@0.5",
 ]
+# 2 tiers, as in the ShareGPT + SWE-bench mix: chat (strict) + code (loose), API dropped.
+# Rates: the 3-tier ones x1.2, since the API app carried ~15 % of the output tokens and
+# ~24 % of the prompt tokens (seed 3, x1); first guess, checked with a load sweep.
+PRESETS = {"trace": DEFAULT_APPS,
+           "trace2": ["chat=qwen_traceA_blksz_16.jsonl@0:3:1.75:250:0@0.9",
+                      "code=qwen_coder_blksz_16.jsonl@1:6:4:500:0@0.6"]}
 # seed -> window start (min); 10 min windows: train 5-45 min, test 75-110 min
 WINDOWS = {0: 5, 1: 20, 2: 35, 3: 75, 4: 100}
 
@@ -229,7 +235,9 @@ def main() -> None:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--traces-dir", type=Path, required=True)
     p.add_argument("--app", type=parse_app, action="append", default=None,
-                   help="NAME=FILE@TIER_SPEC@RATE (repeatable; default: chat, api, code)")
+                   help="NAME=FILE@TIER_SPEC@RATE (repeatable; default: the --preset's apps)")
+    p.add_argument("--preset", choices=sorted(PRESETS), default="trace",
+                   help="trace = chat T0 / api T1 / code T2; trace2 = chat T0 / code T1")
     p.add_argument("--iso-model", type=Path, required=True, help="scripts/isolated_latency.py fit")
     p.add_argument("--load", type=float, nargs="+", default=[1.0], help="scales every app's rate")
     p.add_argument("--seed", type=int, nargs="+", default=[0],
@@ -246,7 +254,7 @@ def main() -> None:
                         "e.g. workloads/slo/trace-L{load}-s{seed}.jsonl")
     p.add_argument("--force", action="store_true", help="rewrite existing files")
     args = p.parse_args()
-    apps = args.app or [parse_app(s) for s in DEFAULT_APPS]
+    apps = args.app or [parse_app(s) for s in PRESETS[args.preset]]
     multi = len(args.load) > 1 or len(args.seed) > 1
     if multi and not ("{load}" in args.output and "{seed}" in args.output):
         raise SystemExit("several --load/--seed values need {load} and {seed} in --output")

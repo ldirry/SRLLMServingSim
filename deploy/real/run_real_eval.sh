@@ -60,7 +60,8 @@ POLICIES=${POLICIES:-"load lmetric srtier"}
 # Workload set: mix = ShareGPT + SWE-bench (2 min) | trace = Qwen-Bailian traces (10 min;
 # the same files as deploy/sim/run_sim_sr.sh with WL_SET=trace)
 WL_SET=${WL_SET:-mix}
-case $WL_SET in mix|trace) ;; *) echo "WL_SET must be mix or trace" >&2; exit 1 ;; esac
+# trace2 = Qwen chat (tier 0) + code (tier 1), API dropped
+case $WL_SET in mix|trace|trace2) ;; *) echo "WL_SET must be mix, trace or trace2" >&2; exit 1 ;; esac
 WLP=$WL_SET                                   # workload names: <WLP>-L<load>-s<seed>
 LOADS=${LOADS:-"0.5 0.75 1 1.25"}            # DistServe goodput needs loads below the 90% knee
 SEEDS=${SEEDS:-"3 4"}                         # seeds 3, 4 = held out in the simulator study
@@ -191,7 +192,7 @@ t = get_tokenizer(sys.argv[1]); print('   ok: transformers', transformers.__vers
   for f in sharegpt-llama-3.1-8b-300-sps10.jsonl swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
     [ -s "$WL/src/$f" ] || git -C "$REPO" show "$TRACE_COMMIT:workloads/$f" > "$WL/src/$f"
   done
-  [ "$WL_SET" = trace ] && bash "$REPO/scripts/fetch_qwen_traces.sh" "$QWEN_TRACES"
+  [ "$WL_SET" != mix ] && bash "$REPO/scripts/fetch_qwen_traces.sh" "$QWEN_TRACES"
   for s in $SEEDS; do for L in $LOADS; do
     make_workload "$L" "$s" "$REPO/configs/slo/A40_llama3.1-8b_iso.json" "$WL"
   done; done
@@ -223,10 +224,10 @@ ensure_build_tools() {
 
 make_workload() {  # load seed iso_model outdir
   [ -s "$4/$WLP-L$1-s$2.jsonl" ] && return 0   # deterministic; never rewrite under a running job
-  if [ "$WL_SET" = trace ]; then
+  if [ "$WL_SET" != mix ]; then
     [ -s "$QWEN_TRACES/qwen_traceA_blksz_16.jsonl" ] || die "missing $QWEN_TRACES: run setup first"
     "$PY" "$REPO/scripts/make_trace_workload.py" --traces-dir "$QWEN_TRACES" --iso-model "$3" \
-      --load "$1" --seed "$2" --output "$4/trace-L$1-s$2.jsonl"
+      --preset "$WL_SET" --load "$1" --seed "$2" --output "$4/$WLP-L$1-s$2.jsonl"
     return
   fi
   "$PY" "$REPO/scripts/make_mixed_workload.py" \
@@ -465,7 +466,7 @@ polyserve_prepare() {  # run_dir
 # policies listed in $3 and policies $2 already has (so the first source wins).
 copy_runs() {  # src dst skip-policies
   local src=$1 dst=$2 skip=" $3 " d wl pol
-  for d in "$src"/mix-*/ "$src"/trace-*/; do
+  for d in "$src"/mix-*/ "$src"/trace-*/ "$src"/trace2-*/; do
     [ -d "$d" ] || continue
     wl=$(basename "$d")
     for pol in $ALL_POLICIES; do
@@ -505,10 +506,11 @@ merge() {  # out_dir run_dir...
 report() {  # run_dir [--slo-dir dir]
   local run=$1; shift
   local wls=() pols=()
-  for d in "$run"/mix-* "$run"/trace-*; do [ -d "$d" ] && wls+=("$(basename "$d")"); done
+  for d in "$run"/mix-* "$run"/trace-* "$run"/trace2-*; do [ -d "$d" ] && wls+=("$(basename "$d")"); done
   [ ${#wls[@]} -gt 0 ] || { echo "no finished runs in $run"; return 0; }
   for pol in $ALL_POLICIES; do   # every policy with at least one CSV (incl. BASE_RUN copies)
-    { compgen -G "$run/mix-*/$pol.csv" || compgen -G "$run/trace-*/$pol.csv"; } >/dev/null && pols+=("$pol")
+    { compgen -G "$run/mix-*/$pol.csv" || compgen -G "$run/trace-*/$pol.csv" \
+      || compgen -G "$run/trace2-*/$pol.csv"; } >/dev/null && pols+=("$pol")
   done
   [ "$#" -eq 0 ] && [ -d "$run/workloads_realslo" ] && set -- --slo-dir "$run/workloads_realslo"
   "$PY" "$REPO/deploy/real/make_report.py" --repo "$REPO" --run-dir "$run" \

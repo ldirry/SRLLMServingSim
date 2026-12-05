@@ -895,6 +895,26 @@ instances (sim held out -2.6 / -2.3 pp). c5 instead makes the looser tiers give 
   isolated), and at x >= 1 every instance's batch is too large for it. Routing can only
   redistribute that load.
 
+## Workload v5: 2 tiers from the Qwen traces (WL_SET=trace2)
+
+Chat (traceA, tier 0, 3x/1.75x, 250 ms) + code (coder, tier 1, 6x/4x, 500 ms); the API app
+is dropped. This has the same structure as the ShareGPT + SWE-bench mix, where tier
+routing worked on the GPUs (srtier +7.0 pp mean, +12.4 pp at x1-x1.25, job 10632).
+With two tiers the tier-relative features become exact tier counts:
+- a chat request sees N_stricter = 0 and N_looser = # code requests;
+- a code request sees N_looser = 0 and N_stricter = # chat requests.
+
+- *Rates (first guess):* 0.9 / 0.6 req/s, the 3-tier rates x1.2, since API carried
+  ~15 % of the output and ~24 % of the prompt tokens. Seed 3 at x1: 539 chat + 349 code
+  requests; median SLO chat 250 / 50 ms, code 1,303 / 116 ms.
+- *Hand-picked candidate:* srtier `P*(BS + 8*N_looser + N_stricter)`. Chat requests avoid
+  instances with code; code requests are routed almost as by LMETRIC. It is the 2-tier
+  design that won on the GPUs before.
+- *Plan:*
+  1. Load sweep (lmetric / load / srtier), then rescale so LMETRIC's 90 % knee is at ~x0.9.
+  2. GPU LOAD / LMETRIC / srtier on windows 3-4, plus SR from scratch on windows 0-2.
+  3. GPU run of the SR winner.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):

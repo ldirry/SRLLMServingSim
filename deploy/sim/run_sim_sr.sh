@@ -65,7 +65,8 @@ STAGES=${STAGES:-"calibrate validate sr real"}
 # Workload set: mix = ShareGPT + SWE-bench (scripts/make_mixed_workload.py, 2 min)
 #               trace = Qwen-Bailian production traces (scripts/make_trace_workload.py, 10 min)
 WL_SET=${WL_SET:-mix}
-case $WL_SET in mix|trace) ;; *) echo "WL_SET must be mix or trace" >&2; exit 1 ;; esac
+# mix = ShareGPT + SWE-bench | trace = Qwen chat/api/code (3 tiers) | trace2 = Qwen chat/code (2 tiers)
+case $WL_SET in mix|trace|trace2) ;; *) echo "WL_SET must be mix, trace or trace2" >&2; exit 1 ;; esac
 WLP=$WL_SET                                       # workload names: <WLP>-L<load>-s<seed>
 STAGE_LIST=" $STAGES "
 NEED_WL=0; NEED_REAL=0                            # 'sweep' needs neither the grid workloads nor a real run
@@ -76,7 +77,7 @@ CALIBRATION=${CALIBRATION:-}                      # skip 'calibrate' and use thi
 [ "$CALIBRATION" = none ] && CALIBRATION=""       # none = uncalibrated simulator
 CLUSTER_CONFIG=${CLUSTER_CONFIG:-configs/cluster/A40_4_instances_realkv.json}   # real KV capacity
 JOBS=${JOBS:-$(( ${SLURM_CPUS_PER_TASK:-8} > 8 ? ${SLURM_CPUS_PER_TASK:-8} - 4 : 4 ))}
-[ "$WL_SET" = trace ] && [ "$JOBS" -gt 32 ] && JOBS=32   # 10 min traces: more memory per simulation (160 GB node)
+[ "$WL_SET" != mix ] && [ "$JOBS" -gt 32 ] && JOBS=32   # 10 min traces: more memory per simulation (160 GB node)
 STAGGER_S=${STAGGER_S:-1.5}                       # gap between simulator launches
 LOADS=${LOADS:-"0.5 0.75 1 1.25"}
 CAL_SEED=${CAL_SEED:-3}                           # fit seed; the other real seed validates
@@ -88,7 +89,7 @@ SR_SEED_SET=${SR_SEED_SET:-none}                  # none = from scratch (random 
 SR_N_RANDOM=${SR_N_RANDOM:-}                      # random initial trees; default: one per parallel sim (none)
 SR_SEED=${SR_SEED:-0}                             # GP random seed (same seed = same initial population)
 # per simulation: 10 min trace workloads take more memory and time than the 2 min mix
-if [ "$WL_SET" = trace ]; then SR_MAX_RSS_GB=${SR_MAX_RSS_GB:-6}; SR_TIMEOUT_S=${SR_TIMEOUT_S:-3600}
+if [ "$WL_SET" != mix ]; then SR_MAX_RSS_GB=${SR_MAX_RSS_GB:-6}; SR_TIMEOUT_S=${SR_TIMEOUT_S:-3600}
 else SR_MAX_RSS_GB=${SR_MAX_RSS_GB:-2}; SR_TIMEOUT_S=${SR_TIMEOUT_S:-1200}; fi
 SR_LABEL=${SR_LABEL:-srnew}                       # label of the winner in the real job (srnew | srnocal)
 REAL_EXTRA=${REAL_EXTRA:-}                        # more winners for the same GPU job: "label=winner.txt ..."
@@ -238,13 +239,13 @@ node_setup() {
 
 make_workloads() {
   local src=$SIMWORK/src
-  if [ "$WL_SET" = trace ]; then
+  if [ "$WL_SET" != mix ]; then
     [ -s "$QWEN_TRACES/qwen_traceA_blksz_16.jsonl" ] \
       || die "missing $QWEN_TRACES: run 'bash $0 setup' on the login node first"
     mkdir -p "$REPO/workloads/slo"
     # identical to deploy/real/run_real_eval.sh make_workload (existing files are kept)
     cexec python3 scripts/make_trace_workload.py --traces-dir "$QWEN_TRACES" --iso-model "$ISO_MODEL" \
-      --load $LOADS --seed 0 1 2 3 4 --output "workloads/slo/trace-L{load}-s{seed}.jsonl" \
+      --preset "$WL_SET" --load $LOADS --seed 0 1 2 3 4 --output "workloads/slo/$WLP-L{load}-s{seed}.jsonl" \
       > "$SIMWORK/make_trace_workload.log" 2>&1 \
       || { tail -20 "$SIMWORK/make_trace_workload.log"; die "trace workload generation failed"; }
     check_real_copies
@@ -382,7 +383,7 @@ stage_sweep() {
   # 90 % knee, and which rate should load 1 be? Workloads are generated into the
   # job dir (not workloads/slo), so a later change of the per-app rates can never
   # mix with these files.
-  [ "$WL_SET" = trace ] || die "sweep: set WL_SET=trace"
+  [ "$WL_SET" != mix ] || die "sweep: set WL_SET=trace or trace2"
   [ -s "$QWEN_TRACES/qwen_traceA_blksz_16.jsonl" ] \
     || die "missing $QWEN_TRACES: run 'bash $0 setup' on the login node first"
   pol_check $SWEEP_POLICIES
@@ -390,11 +391,11 @@ stage_sweep() {
   mkdir -p "$REPO/$wld"
   log "sweep: workloads, loads $SWEEP_LOADS, seeds $SWEEP_SEEDS"
   cexec python3 scripts/make_trace_workload.py --traces-dir "$QWEN_TRACES" --iso-model "$ISO_MODEL" \
-    --load $SWEEP_LOADS --seed $SWEEP_SEEDS --output "$wld/trace-L{load}-s{seed}.jsonl" \
+    --preset "$WL_SET" --load $SWEEP_LOADS --seed $SWEEP_SEEDS --output "$wld/$WLP-L{load}-s{seed}.jsonl" \
     > "$OUT/sweep_workloads.txt" 2>&1 \
     || { tail -20 "$OUT/sweep_workloads.txt"; die "sweep workload generation failed"; }
   grep -E "^wrote|^  " "$OUT/sweep_workloads.txt" | sed "s/^/   /" | head -12 || true
-  for s in $SWEEP_SEEDS; do for L in $SWEEP_LOADS; do wls+=("$wld/trace-L$L-s$s.jsonl"); done; done
+  for s in $SWEEP_SEEDS; do for L in $SWEEP_LOADS; do wls+=("$wld/$WLP-L$L-s$s.jsonl"); done; done
   for p in $SWEEP_POLICIES; do pols+=(--policy "$p=${SIM_POL[$p]}"); done
   log "sweep: ${#wls[@]} workloads x $SWEEP_POLICIES, $SWEEP_JOBS parallel, calibration ${CALIBRATION:-none}"
   SIM_CALIBRATION=$CALIBRATION cexec python3 scripts/slo_sweep.py --out-dir "$d" \
