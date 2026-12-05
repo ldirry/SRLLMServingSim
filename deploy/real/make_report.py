@@ -122,6 +122,93 @@ def max_load_at(points, thr):
     return f">= x{pts[-1][0]:g}"
 
 
+def crossing(points, thr, higher_is_better_x):
+    """Interpolated x where attainment crosses thr. points: [(x, attainment)] sorted by x.
+    higher_is_better_x: True for load (largest x with >= thr),
+    False for SLO scale (smallest x with >= thr)."""
+    pts = sorted(points, reverse=not higher_is_better_x)
+    if not pts:
+        return None, "—"
+    cmp = "<" if higher_is_better_x else ">"
+    if pts[0][1] < thr:
+        return None, f"{cmp} x{pts[0][0]:g}"
+    for (x0, a0), (x1, a1) in zip(pts, pts[1:]):
+        if a1 < thr:
+            x = x0 + (a0 - thr) / (a0 - a1) * (x1 - x0)
+            return x, f"x{x:.2f}"
+    return None, f"{'>=' if higher_is_better_x else '<='} x{pts[-1][0]:g}"
+
+
+SLO_SCALES = [0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.25, 1.5, 2.0]
+
+
+def slo_scale_tables(ev, load_slos, run_dir: Path, wl_dir: Path, workloads, policies):
+    """DistServe's second goodput view: scale every request's TTFT and TPOT SLO by s
+    (s < 1 = tighter) and find the tightest scale with >= 90 % attainment (lower = better),
+    per load. Also the multi-SLO variant of max load: the highest load at which
+    *every* tier attains >= 90 %."""
+    parsed = {wl: parse_wl(wl) for wl in workloads}
+    loads = sorted({p[0] for p in parsed.values() if p})
+    att = {}    # (pol, load) -> {scale: [attainment per seed]}
+    tiers = {}  # (pol, load) -> {tier: [attainment per seed]} at scale 1
+    for wl in workloads:
+        if not parsed.get(wl) or not (wl_dir / f"{wl}.jsonl").exists():
+            continue
+        base = load_slos(wl_dir / f"{wl}.jsonl", 0)
+        for pol in policies:
+            csv_path = run_dir / wl / f"{pol}.csv"
+            if not csv_path.exists():
+                continue
+            for s in SLO_SCALES:
+                slos = {k: {**v, "ttft_slo_ms": v["ttft_slo_ms"] * s,
+                            "tpot_slo_ms": v["tpot_slo_ms"] * s} for k, v in base.items()}
+                r = ev(csv_path, slos)
+                att.setdefault((pol, parsed[wl][0]), {}).setdefault(s, []).append(r["slo_pct"])
+                if s == 1.0:
+                    for t, tr in r["tiers"].items():
+                        tiers.setdefault((pol, parsed[wl][0]), {}).setdefault(t, []).append(tr["slo_pct"])
+    if not att:
+        return []
+    out = ["### Tightest SLO scale with >= 90 % attainment (DistServe; lower = better)", "",
+           "Every request's TTFT and TPOT SLO multiplied by the scale; mean over seeds, "
+           "linear interpolation between " + ", ".join(f"x{s:g}" for s in SLO_SCALES) + ".", ""]
+    hdr = ["policy"] + [f"load x{l:g}" for l in loads]
+    out += ["| " + " | ".join(hdr) + " |", "|" + "---|" * len(hdr)]
+    for pol in policies:
+        cells = []
+        for l in loads:
+            a = att.get((pol, l))
+            cells.append(crossing([(s, st.mean(v)) for s, v in a.items()], 90.0, False)[1] if a else "")
+        if any(cells):
+            out.append("| " + " | ".join([pol] + cells) + " |")
+    out += ["", "Attainment % by SLO scale (mean over all loads and seeds):", ""]
+    hdr = ["policy"] + [f"x{s:g}" for s in SLO_SCALES]
+    out += ["| " + " | ".join(hdr) + " |", "|" + "---|" * len(hdr)]
+    for pol in policies:
+        vals = [[x for l in loads for x in att.get((pol, l), {}).get(s, [])] for s in SLO_SCALES]
+        if all(vals):
+            out.append("| " + " | ".join([pol] + [f"{st.mean(v):.1f}" for v in vals]) + " |")
+    if len(loads) >= 2:
+        out += ["", "### Max load with every tier >= 90 % / 95 % (multi-SLO goodput)", "",
+                "Per tier: mean over seeds at SLO scale 1; the binding tier is the one with "
+                "the lowest attainment.", ""]
+        out += ["| policy | " + " | ".join(f"x{l:g} (min tier)" for l in loads)
+                + " | max load @90% | max load @95% |", "|" + "---|" * (len(loads) + 3)]
+        for pol in policies:
+            pts = []
+            for l in loads:
+                t = tiers.get((pol, l))
+                if t:
+                    pts.append((l, min(st.mean(v) for v in t.values()),
+                                min(t, key=lambda k: st.mean(t[k]))))
+            if pts:
+                pp = [(l, a) for l, a, _ in pts]
+                out.append("| " + " | ".join([pol] + [f"{a:.1f} (T{k})" for _, a, k in pts]
+                                             + [crossing(pp, 90.0, True)[1],
+                                                crossing(pp, 95.0, True)[1]]) + " |")
+    return out + [""]
+
+
 def load_table(results, workloads, policies):
     """SLO% per load (mean over seeds) and max load at >= 90% / 95% attainment."""
     parsed = {wl: parse_wl(wl) for wl in workloads}
@@ -178,6 +265,8 @@ def main():
              "SLO met iff TTFT <= ttft_slo and TPOT <= tpot_slo; goodput = SLO-met requests / makespan.", ""]
     lines += score_table(evaluate_csv, load_slos, run_dir, Path(args.workload_dir), workloads,
                          args.policies, "SLOs from the simulator's isolated-latency model")
+    lines += slo_scale_tables(evaluate_csv, load_slos, run_dir, Path(args.workload_dir), workloads,
+                              args.policies)
     if args.slo_dir:
         lines += score_table(evaluate_csv, load_slos, run_dir, Path(args.slo_dir), workloads,
                              args.policies, "SLOs from the isolated-latency model fitted on the real GPUs")

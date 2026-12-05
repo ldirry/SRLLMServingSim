@@ -820,6 +820,21 @@ L@90 x1.01 vs x1.04.
   the real cluster for both policies.
 - **Far from the +10 pp goal.** At x0.5 / x0.75 LMETRIC is at 96-99 %, so the mean over
   loads cannot move much. The headroom is chat at x >= 1.
+- **DistServe-style goodput (job 10655, simulator SLOs, mean of seeds 3-4).** Highest
+  load with >= 90 % / 95 % attainment, interpolated:
+
+  | policy | overall @90% | overall @95% | every tier @90% | every tier @95% |
+  |---|---|---|---|---|
+  | LOAD | x0.76 | < x0.5 | < x0.5 | < x0.5 |
+  | LMETRIC | x0.93 | x0.79 | x0.76 | x0.60 |
+  | sr#136 | x0.98 (+5 %) | x0.75 (-5 %) | x0.66 (-13 %) | < x0.5 |
+
+  "Every tier" requires each tier to reach the threshold; chat is always the binding tier.
+  sr#136 helps chat at high load (x1.25: 33 vs 16 %) but hurts it at low load (x0.5: 94.7 vs
+  98.0 %, x0.75: 87.6 vs 90.6 %). It gains only on the overall-90 % metric.
+  The grid x0.5 / 0.75 / 1 / 1.25 is coarse near the knee.
+  make_report.py now also prints the SLO-scale variant (tightest scale with >= 90 %) and
+  the every-tier variant.
 
 **Calibration 10653 vs real_10619 (job 10651, sim/real):**
 - *Latency score:* the new fit is better on both seeds, 0.38 / 0.39 vs 0.74 / 0.82
