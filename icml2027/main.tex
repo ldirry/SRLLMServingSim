@@ -304,7 +304,8 @@ three Qwen3 and two Llama-3 models (one per A40; bf16, Qwen3-30B-A3B in FP8), pr
 published with LLMServingSim, mixed into two tiers; Poisson arrivals (chat requests,
 agent session starts), agent calls closed-loop with recorded tool times; 600\,s windows;
 regimes = strict (chat) share 25 / 50 / 60\,\%; loads relative to each regime's LMETRIC knee.
-Train/test split by conversation and session (30\,\% held out).\textbf{SLOs}: chat TTFT $3\times$ / TPOT $1.75\times$ isolated latency (floor 250\,ms),
+Train/test split by conversation and session (30\,\% held out).
+\textbf{SLOs}: chat TTFT $3\times$ / TPOT $1.75\times$ isolated latency (floor 250\,ms),
 agents $6\times$ / $4\times$ (floor 500\,ms).
 \textbf{Metrics}: SLO attainment (share of requests meeting both TTFT and TPOT SLO);
 \emph{goodput} as in DistServe: the highest request rate at which $\geq$90\,\% of
@@ -317,6 +318,34 @@ x1.01 for w600c60). Goodput needs the load sweep x0.5--x1.5; with only x1 / x1.2
 can only be bounded ($\geq$x1.25).
 \textbf{Baselines}: vLLM-LOAD, LMETRIC, PolyServe (re-implemented, latency model profiled on the
 A40s, SLO scale tuned on a training seed).}
+
+\begin{table}[t]
+\caption{Models and SLOs in the evaluation. Every model runs as four data-parallel
+replicas, one engine per A40 (no tensor parallelism). Chat requests come from ShareGPT,
+agent calls from SWE-bench sessions. A request's SLO is $k\times$ its isolated latency
+(chat: TTFT $3\times$, TPOT $1.75\times$, TTFT $\geq$250\,ms; agents: $6\times$,
+$4\times$, $\geq$500\,ms); the table gives the median per request. Knee: LMETRIC's
+90\,\% load at 25 / 50 / 60\,\% strict share.
+\status{Llama-3.1-8B from the existing isolated-latency fit and regime grid (SLO medians
+from an old-mix workload with the same rules). NEEDS per model: isolated-latency fit,
+knee bisection per strict share.}}
+\label{tab:models}
+\centering\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llccc}
+\toprule
+ & & \multicolumn{2}{c}{Median SLO, TTFT / TPOT (ms)} & Knee (req/s/GPU) \\
+\cmidrule(lr){3-4}
+Model & Weights & Chat (strict) & Agents (loose) & 25 / 50 / 60\,\% \\
+\midrule
+Qwen3-8B      & bf16 & & & \\
+Qwen3-14B     & bf16 & & & \\
+Qwen3-30B-A3B & FP8  & & & \\
+Llama-3.2-3B  & bf16 & & & \\
+Llama-3.1-8B  & bf16 & 316 / 50 & 500 / 117 & 0.97 / 0.87 / 0.82 \\
+\bottomrule
+\end{tabular}}
+\end{table}
 
 \subsection{Main Results on the Real Cluster}
 \label{sec:main}
@@ -411,7 +440,8 @@ discovered policy on all 9 regimes.}
 \status{Short paragraphs, details in the appendix:
 \textbf{Evolution vs.\ random search} (curve in \cref{fig:convergence}; TODO).
 \textbf{Initialization}: random only vs.\ LMETRIC in the initial population (TODO).
-\textbf{Tier features}: search over $\{\Pfeat,\BS\}$ only vs.\ all features (TODO).\textbf{Calibration}: search on the uncalibrated simulator (srnocal) vs calibrated (TODO
+\textbf{Tier features}: search over $\{\Pfeat,\BS\}$ only vs.\ all features (TODO).
+\textbf{Calibration}: search on the uncalibrated simulator (srnocal) vs calibrated (TODO
 for the paper regimes; old mix: job 10622 validation table).
 \textbf{SLO tightness $k$}: rescoring, knee recomputed per $k$ (TODO).
 \textbf{Chat length distribution}: ShareGPT without the long-answer filter (TODO).
