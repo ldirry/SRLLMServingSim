@@ -89,7 +89,34 @@ workload regime show when tier-aware routing pays off.}
 
 \status{Para 1: LLM serving clusters, data-parallel replicas behind a router; mixed
 applications with different SLOs (chat: tight TTFT + TPOT; agents: loose, long prompts,
-many calls, high prefix reuse). Routing decides both cache reuse and interference.}
+many calls, high prefix reuse). Routing decides both cache reuse and interference.
+Points to \cref{fig:teaser}.}
+
+\begin{figure*}[t]
+\centering
+\begin{subfigure}[b]{0.6\textwidth}\centering
+\fbox{\parbox{0.95\linewidth}{\centering\vspace{1.6cm}\status{Scenario: 4 data-parallel
+replicas behind one router; chat (strict) and agent (loose) requests arrive. Replica 2
+has the best prefix match ($\Pfeat$ low) but is busy with a long agent prefill. LMETRIC
+($\Pfeat\times\BS$) sends the chat request there and it misses its TTFT; \method{} sees
+$\Nloose$ on replica 2 and picks replica 3. Draw from the discovered expression once
+the paper search has finished.}\vspace{1.6cm}}}
+\caption{Routing a chat request next to agent sessions.}
+\label{fig:teaser-scenario}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.37\textwidth}\centering
+\fbox{\parbox{0.95\linewidth}{\centering\vspace{1.1cm}\status{Bars: SLO attainment of
+the chat tier and the agent tier (and all requests) for vLLM-LOAD, LMETRIC, PolyServe,
+\method{}. Real cluster, Llama-3.1-8B, 60\,\% strict share, x1.25. NEEDS: per-tier
+attainment from the G/N jobs (report.md has it) and a PolyServe run.}\vspace{1.1cm}}}
+\caption{Per-tier SLO attainment.}
+\label{fig:teaser-tiers}
+\end{subfigure}
+\caption{(a) LMETRIC's score sees cache reuse and load but not the SLO tier of the
+requests on a replica. (b) Under LMETRIC the agents have slack while chat requests miss
+their SLO; \method{} moves part of that slack to the chat tier.}
+\label{fig:teaser}
+\end{figure*}
 
 \status{Para 2: existing routing scores are symbolic expressions over a few replica
 statistics (\cref{tab:existing}): LOAD, LMETRIC ($\Pfeat\times\BS$), PolyServe. Two
@@ -161,8 +188,9 @@ a one-line router expression, no learned model at serving time.}
 
 \begin{figure*}[t]
 \centering
-\fbox{\parbox{0.95\textwidth}{\centering\vspace{2.5cm}\status{Figure 1: overview.
-Population of expression trees $\to$ selection / crossover / mutation $\to$ semantic
+\fbox{\parbox{0.95\textwidth}{\centering\vspace{2.5cm}\status{Overview, adapted from the
+SymRoute slides with the new features ($\Pfeat$, $\BS$, $\Nstr$, $\Nsame$, $\Nloose$
+instead of XP/D). Population of expression trees $\to$ selection / crossover / mutation $\to$ semantic
 dedup on a scenario bank $\to$ ASHA rungs on the calibrated simulator (fitness = SLO
 attainment) $\to$ held-out check $\to$ one-line expression in the real router.}\vspace{2.5cm}}}
 \caption{Overview of \method{}.}
@@ -198,8 +226,8 @@ $\Nloose$ & requests on $i$ with a looser tier than $r$ \\
 
 \subsection{Genetic Programming Framework}
 \label{sec:gp}
-\status{Algorithm 1 (pseudo-code like Pruner-Zero's). Initialization: LMETRIC + random
-trees (main), random only (ablation), hand-written seeds (ablation). Tournament / top-k
+\status{Algorithm 1 (pseudo-code like Pruner-Zero's). Initialization: random trees, with
+or without LMETRIC in the initial population (decide which is the main run). Tournament / top-k
 selection, subtree crossover, node mutation, parsimony pressure.
 \textbf{Semantic deduplication} (our counterpart of Pruner-Zero's OOS): two expressions
 that choose the same replica on every situation of a fixed bank of synthetic routing
@@ -220,8 +248,20 @@ evaluation, budget, parallelism.}
 \label{sec:discovered}
 \status{TODO (paper SR job): the winner, simplified; interpretation term by term
 (cache-aware prefill cost $\times$ load, plus a penalty for looser-tier requests on the
-replica, \dots). Compare with the hand-written srtier
-$\Pfeat(\BS + 8\Nloose + \Nstr)$.}
+replica, \dots). Search progress in \cref{fig:convergence}.}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_convergence.pdf}
+\caption{Search progress of \method{} on the calibrated simulator: SLO attainment of
+every candidate (light: first training workload; dark: full training set, after passing
+every rung) and the best on the full training set so far.
+\status{DRAFT from the old short search (3-tier mix, run 6, 50\,min). NEEDS: the paper
+search (4\,h, w600 regimes, \texttt{plot\_sr\_convergence.py} on its run dir);
+vLLM-LOAD and LMETRIC lines on the same training set; a random-search curve with the
+same simulation budget (evolution vs.\ random, like Pruner-Zero).}}
+\label{fig:convergence}
+\end{figure}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Experiments}
@@ -234,7 +274,7 @@ four Qwen3 and two Llama-3 models (one per A40; bf16, Qwen3-30B-A3B in FP8), pre
 \textbf{Workloads}: the chat (ShareGPT) and agentic (SWE-bench sessions) workloads
 published with LLMServingSim, mixed into two tiers; Poisson arrivals (chat requests,
 agent session starts), agent calls closed-loop with recorded tool times; 600\,s windows;
-regimes = chat share 25\,\% / 60\,\%; loads relative to each regime's LMETRIC knee.
+regimes = strict (chat) share 25 / 50 / 60\,\%; loads relative to each regime's LMETRIC knee.
 Train/test split by conversation and session (30\,\% held out).
 Second workload: Alibaba Qwen traces (trace2), real arrivals.
 \textbf{SLOs}: chat TTFT $3\times$ / TPOT $1.75\times$ isolated latency (floor 250\,ms),
@@ -242,8 +282,7 @@ agents $6\times$ / $4\times$ (floor 500\,ms).
 \textbf{Metrics}: SLO attainment, goodput (max load with $\geq$90\,\% / 95\,\% attainment),
 mean TTFT / TPOT, per-tier attainment.
 \textbf{Baselines}: vLLM-LOAD, LMETRIC, PolyServe (re-implemented, latency model profiled on the
-A40s, SLO scale tuned on a training seed), P+BS (tier-unaware control), hand-written
-srtier.}
+A40s, SLO scale tuned on a training seed).}
 
 \subsection{Main Results on the Real Cluster}
 \label{sec:main}
@@ -259,7 +298,7 @@ per model: isolated-latency SLO model, calibration, knees of each regime, G and 
 Every model must fit one A40 (48\,GB) with room for KV cache. Qwen3-30B-A3B (the model
 that recorded the SWE-bench sessions) only in FP8 ($\approx$31\,GB); check that vLLM
 runs its FP8 MoE on Ampere. Goodput and TTFT/TPOT for the same runs:
-\cref{app:results}. P+BS and srtier go to the ablation.}}
+\cref{app:results}. Per-tier and per-load view: \cref{fig:attainment}.}}
 \label{tab:main}
 \centering\small
 \begin{tabular}{llcccccc}
@@ -287,8 +326,22 @@ PolyServe   & 60\,\% & & & & & & \\
 \end{tabular}
 \end{table*}
 \status{Text: gain over LMETRIC, where it comes from (chat tier attainment), what it
-costs (agent tier), TTFT/TPOT. Earlier evidence (old 120\,s mix, job 10632): srtier
-+7.0 pp mean, +12.4 pp at x1--x1.25, goodput +42--44\,\%.}
+costs (agent tier), TTFT/TPOT. Earlier evidence (old 120\,s mix, job 10632): +7.0 pp
+mean, +12.4 pp at x1--x1.25, goodput +42--44\,\%.}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/fig_attainment.pdf}
+\caption{SLO attainment against load (relative to each regime's LMETRIC knee) for all
+requests, the chat tier and the agent tier, at three strict shares. Goodput is the load
+where a curve crosses the 90\,\% line.
+\status{DRAFT from the simulator regime grid (jobs 10665/10666, 600\,s, seeds 3--4),
+\method{} = sr\#351 stand-in. NEEDS: real-cluster runs at x0.5--x1.5 (Llama-3.1-8B; the
+other models only x1 / x1.25), the paper winner, a PolyServe run, the per-tier
+attainment at every load (agent row; the grid reports only give the chat tier at
+x1--x1.5), and the w600c50 regime on the GPUs.}}
+\label{fig:attainment}
+\end{figure*}
 
 \subsection{Generalization Across Workload Regimes}
 \label{sec:regimes}
@@ -301,11 +354,11 @@ as the honest boundary.}
 \subsection{Ablation Study}
 \label{sec:ablation}
 \status{Short paragraphs, details in the appendix:
-\textbf{Evolution vs.\ random search} (convergence plot; TODO).
-\textbf{Initialization}: random only vs LMETRIC warm start vs hand-written seeds (TODO;
-old: human seeds made SR's own contribution small).
-\textbf{Tier features}: search over $\{\Pfeat,\BS\}$ only vs all features (TODO; P+BS
-alone already +8.6 pp mean in the regime grid).
+\textbf{Evolution vs.\ random search} (curve in \cref{fig:convergence}; TODO).
+\textbf{Initialization}: random only vs.\ LMETRIC in the initial population (TODO).
+\textbf{Tier features}: search over $\{\Pfeat,\BS\}$ only vs.\ all features (TODO).
+Hand-written variants (srtier, avoid, mixsym) and P+BS: appendix only
+(\cref{app:variants}).
 \textbf{Calibration}: search on the uncalibrated simulator (srnocal) vs calibrated (TODO
 for the paper regimes; old mix: job 10622 validation table).
 \textbf{SLO tightness $k$}: rescoring, knee recomputed per $k$ (TODO).
@@ -432,6 +485,13 @@ run-to-run noise.}
 \label{app:results}
 \status{Per load and seed tables; per-tier attainment; TTFT / TPOT distributions;
 full regime-grid tables (9 regimes $\times$ 8 policies); trace2 results; GPU noise.}
+
+\section{Other Routing Variants and Search Settings}
+\label{app:variants}
+\status{What we also tried, reported for completeness: the tier-unaware P+BS; hand-written
+tier rules (srtier, avoid, mixsym); a search started from hand-written seeds; a search
+over $\{\Pfeat,\BS\}$ only. Table: SLO attainment per regime next to LMETRIC and
+\method{}. Source: regime grid (jobs 10665/10666) and the mix3 runs 4--6.}
 
 \section{Limitations and Future Work}
 \label{app:limitations}

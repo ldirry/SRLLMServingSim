@@ -4,7 +4,7 @@
   python scripts/plot_paper_mockups.py --grid current/current_slurm_output.txt \
       --runs outputs/slo/sr --out icml2027/figures
 
-fig3_attainment: SLO attainment vs relative load, per tier (rows) x strict share
+fig_attainment: SLO attainment vs relative load, per tier (rows) x strict share
   (columns). Source: the regime-grid reports (jobs 10665 / 10666, simulator, w600
   regimes, seeds 3-4). The reports give the overall attainment at x0.5-x1.5 and the
   chat-tier attainment at x1-x1.5 only; the agent row stays empty until the per-tier
@@ -28,10 +28,12 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-# reference palette, categorical slots 1-3 (validated all-pairs, light mode);
-# orange / aqua are below 3:1 on white, so every series also has its own marker
+# reference palette, categorical slots 1-3 (validated all-pairs, light mode; no
+# four hues pass, so the weakest baseline, vLLM-LOAD, is a neutral gray).
+# Orange / aqua are below 3:1 on white, so every series also has its own marker
 # and the legend names it.
-C_SR, C_LMETRIC, C_LOAD = "#257de0", "#f47230", "#00b894"
+C_SR, C_LMETRIC, C_POLY = "#257de0", "#f47230", "#00b894"
+C_LOAD = "#8c8c8c"
 INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
 NEUTRAL_D, NEUTRAL_L = "#4d4d4d", "#9c9c9c"
 LOADS = [0.5, 0.75, 1.0, 1.25, 1.5]
@@ -39,6 +41,7 @@ LOADS = [0.5, 0.75, 1.0, 1.25, 1.5]
 METHODS = [  # (report label, legend name, color, marker)
     ("load", "vLLM-LOAD", C_LOAD, "s"),
     ("lmetric", "LMETRIC", C_LMETRIC, "^"),
+    ("polyserve", "PolyServe (not run yet)", C_POLY, "D"),
     ("sr351", "SymRoute (stand-in: sr#351)", C_SR, "o"),
 ]
 
@@ -95,6 +98,9 @@ def fig3(grid: dict, out: Path):
             for lab, name, col, mk in METHODS:
                 ys = d[key].get(lab) if key != "agent" else None
                 if not ys:
+                    if (r, c) == (0, 0):  # keep it in the legend
+                        ax.plot([], [], color=col, lw=1.6, marker=mk, ms=4.5,
+                                markeredgecolor="white", label=name)
                     continue
                 xs = LOADS if key == "overall" else LOADS[2:]
                 ax.plot(xs, ys, color=col, lw=1.6, marker=mk, ms=4.5,
@@ -105,12 +111,12 @@ def fig3(grid: dict, out: Path):
                 ax.set_xlabel("load (x LMETRIC knee)")
     axes[1][0].annotate("90 % target", (0.5, 90), xytext=(0.47, 93), color=INK2, fontsize=7)
     h, l = axes[0][0].get_legend_handles_labels()
-    fig.legend(h, l, loc="upper center", ncol=3, bbox_to_anchor=(0.5, 1.0))
+    fig.legend(h, l, loc="upper center", ncol=4, bbox_to_anchor=(0.5, 1.0), fontsize=7)
     fig.text(0.01, 0.005, "DRAFT, simulator data (regime grid, jobs 10665/10666, 600 s window, "
              "held-out seeds 3-4). SymRoute = sr#351 stand-in; PolyServe not run yet; "
              "chat tier only at x1-x1.5.", fontsize=6, color=INK2)
     fig.tight_layout(rect=(0, 0.02, 1, 0.95))
-    save(fig, out / "fig3_attainment")
+    save(fig, out / "fig_attainment")
 
 
 def load_events(run: Path):
