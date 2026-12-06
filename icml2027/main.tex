@@ -25,6 +25,8 @@
 % blind submission; [preprint] or [accepted] later
 \usepackage{icml2027}
 
+\usepackage{algorithm}
+\usepackage{algorithmic}
 \usepackage{amsmath}
 \usepackage{amssymb}
 \usepackage{mathtools}
@@ -231,9 +233,49 @@ $\Nloose$ & requests on $i$ with a looser tier than $r$ \\
 
 \subsection{Genetic Programming Framework}
 \label{sec:gp}
-\status{Algorithm 1 (pseudo-code like Pruner-Zero's). Initialization: random trees, with
-or without LMETRIC in the initial population (decide which is the main run). Tournament / top-k
-selection, subtree crossover, node mutation, parsimony pressure.
+\begin{algorithm}[!t]
+\small
+\caption{\method{} search (asynchronous GP with semantic deduplication and successive halving)}
+\label{alg:search}
+\begin{algorithmic}[1]
+\REQUIRE features $\mathcal{V}=\{\Pfeat,\BS,\Nstr,\Nsame,\Nloose\}$, operators $\mathcal{O}$,
+  constants $\mathcal{C}$; training workload rungs $W_0,\dots,W_{R-1}$; promotion rate $\eta$;
+  $J$ parallel workers; time budget $T$; bank $\Sigma$ of synthetic routing situations;
+  parsimony weight $\lambda$
+\ENSURE routing expression $e^\star$ (lower score wins)
+\STATE $\mathcal{P}\gets\emptyset$; \quad $\mathcal{S}\gets\emptyset$ \COMMENT{candidates, seen signatures}
+\STATE $Q_{\text{init}}\gets n$ random trees of depth 3--5 (optionally plus LMETRIC $\Pfeat\times\BS$)
+\WHILE{elapsed $<T$}
+  \STATE wait until one of the $J$ workers is free
+  \IF{some $c\in\mathcal{P}$ finished rung $r<R-1$ and is in the top $\lceil n_r/\eta\rceil$ of the
+      $n_r$ candidates that finished rung $r$}
+    \STATE simulate $c$ on $W_{r+1}$ \COMMENT{promotion}
+  \ELSE
+    \REPEAT
+      \IF{$Q_{\text{init}}\neq\emptyset$}
+        \STATE $e\gets$ pop($Q_{\text{init}}$)
+      \ELSE
+        \STATE $a,b\gets$ two tournaments ($k{=}3$) over the best candidates by $F_r-\lambda\,|e|$
+        \STATE $e\gets$ \textsc{Vary}$(a,b)$ \COMMENT{crossover, subtree / point mutation, constant step, hoist}
+      \ENDIF
+      \STATE $\sigma(e)\gets\big(\arg\min_i e(\mathbf{x}_i(s))\big)_{s\in\Sigma}$ \COMMENT{semantic signature}
+    \UNTIL{$|e|\le 19$, depth $\le 7$, $\sigma(e)$ valid and $\sigma(e)\notin\mathcal{S}$}
+    \STATE $\mathcal{P}\gets\mathcal{P}\cup\{e\}$; \quad $\mathcal{S}\gets\mathcal{S}\cup\{\sigma(e)\}$
+    \STATE simulate $e$ on $W_0$
+  \ENDIF
+  \STATE on each finished simulation: $F_r(c)\gets$ mean SLO attainment of $c$ over $W_0\cup\dots\cup W_r$
+\ENDWHILE
+\STATE $e^\star\gets$ among candidates at the deepest rung reached, $\arg\max_c F_r(c)-\lambda\,|c|$
+\STATE \textbf{return} $e^\star$
+\end{algorithmic}
+\end{algorithm}
+
+\status{Algorithm~\ref{alg:search}. Values from \texttt{scripts/sr\_search.py}: $\Sigma$ = 600
+situations with 4 replicas, $\eta=3$, $\lambda=0.02$, operator weights crossover 25 / subtree 12 /
+point 12 / constant 20 / hoist 5, $\mathcal{O}$ = add, sub, mul, protected div, $\sqrt{|\cdot|}$,
+$\log|\cdot|$, square; $\mathcal{C}=\{0.25,\dots,16\}$. Initialization: random trees, with or
+without LMETRIC (decide which is the main run). The search also simulates LOAD and LMETRIC on
+every rung as references; they are never bred or ranked.
 \textbf{Semantic deduplication} (our counterpart of Pruner-Zero's OOS): two expressions
 that choose the same replica on every situation of a fixed bank of synthetic routing
 situations are the same policy and are simulated once.
