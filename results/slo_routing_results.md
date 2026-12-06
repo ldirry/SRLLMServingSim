@@ -1225,6 +1225,42 @@ columns give best − LMETRIC for both pools:
   - Next run: resume 10665 / 10666 at x0.5 / 0.75 / 1 / 1.25 / 1.5, seeds 3-4 for all windows.
   - Knees are recomputed and the bracket simulations are reused.
 
+### Bisected knees, 4000 pool, seeds 3-4 everywhere (10665 / 10666 resumed)
+
+- The knees are now consistent:
+  - LMETRIC is 85-95 % at x1 in every regime.
+  - Knees are monotone in the chat share.
+  - The 50 / 60 % long-window knees rose 28-37 % (e.g. 600 s / 60 %: 2.41 → 3.29 req/s).
+- x1.5 is deep overload: every policy is ≤ 62 % at 50-60 % chat, so it dilutes `mean>=1`.
+- The operating range is therefore x1-x1.25. The table shows mean SLO % over x1 and x1.25, as pp vs LMETRIC:
+
+| regime | knee req/s | LMETRIC | P+BS | avoid | srtier | sr351 | best | L@90 LMETRIC → srtier |
+|---|---|---|---|---|---|---|---|---|
+| 120 s, 25 % (old mix) | 6.43 | 87.8 | +6.4 | +7.1 | **+10.4** | +9.1 | srtier +10.4 | x1.07 → x1.41 (+32 %) |
+| 120 s, 50 % | 5.21 | 71.5 | +10.7 | +6.7 | +6.0 | +10.0 | sr180 +11.0 | x0.91 → x1.05 |
+| 120 s, 60 % (66 % actual) | 4.78 | 65.6 | +8.4 | -0.6 | **-5.8** | +5.4 | P+BS +8.4 | x0.88 → x0.83 |
+| 300 s, 25 % | 4.82 | 85.8 | +6.2 | +7.7 | **+10.4** | +8.6 | srtier +10.4 | x0.98 → x1.30 (+33 %) |
+| 300 s, 50 % | 3.39 | 85.7 | +4.9 | +13.4 | **+13.2** | +11.8 | avoid +13.4 | x1.06 → ≥ x1.5 (≥ +42 %) |
+| 300 s, 60 % | 3.46 | 77.8 | +11.3 | +13.4 | **+12.4** | +12.1 | avoid +13.4 | x1.04 → x1.13 |
+| 600 s, 25 % | 3.87 | 86.8 | +6.8 | +3.3 | +5.3 | +7.6 | sr351 +7.6 | x1.03 → x1.17 |
+| 600 s, 50 % | 3.47 | 76.8 | +10.5 | +9.8 | **+12.2** | +15.1 | sr351 +15.1 | x0.98 → x1.10 |
+| 600 s, 60 % | 3.29 | 75.1 | +12.2 | +16.6 | **+18.6** | +17.5 | srtier +18.6 | x1.01 → x1.21 (+20 %) |
+| **mean of 9** | | | +8.6 | +8.6 | +9.2 | +10.8 | | |
+
+- **The +10 pp target holds in steady state.**
+  - The best rule is ≥ +10 pp in 7 of 9 regimes; srtier alone in 6 of 9.
+  - In steady state with ≥ 50 % chat (600 s): +12 to +19 pp.
+  - With the wrong (too low) knees, these regimes had looked like +3 to +6.
+- **The tier-free P+BS carries much of the gain** (+8.6 mean). The tier rules add most where agents and chat
+  compete for the same replicas at moderate chat shares: srtier over P+BS is +8.3 (300 s / 50 %) and +6.4 (600 s / 60 %).
+  The tier-aware penalty is not the whole story; the paper must show P+BS as an ablation.
+- **srtier's failure case:** 120 s with ≥ 50 % chat (-5.8 at 66 % chat). Its N_looser penalty piles chat onto the few
+  agent-free replicas while agents are still ramping up. sr351 / sr180 (P-heavy) do not fail there.
+- **sr351 has the best mean (+10.8) and no failure, but this is the simulator.** On the GPUs (10632) the simulator
+  overrated sr351 by 4-6.5 pp at x1-x1.25 (GPU: +2.6 mean vs srtier +7.0). sr351's lead here is within that bias.
+  A GPU run on a 600 s regime decides it.
+- Simulator only (calibration real_10619); 2 seeds; noise not yet measured.
+
 ### Known weaknesses of the two datasets (to fix or state in the paper)
 
 | issue | detail | consequence | fix |
