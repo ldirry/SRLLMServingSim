@@ -230,7 +230,7 @@ $\Pfeat(\BS + 8\Nloose + \Nstr)$.}
 \subsection{Setup}
 \label{sec:setup}
 \status{\textbf{Hardware / serving}: 4$\times$A40, one vLLM (yaullm) engine per GPU,
-three Qwen3 and three Llama-3 models (bf16, each fits one A40), prefix caching + chunked prefill, blitz-router with the policy patch.
+four Qwen3 and two Llama-3 models (one per A40; bf16, Qwen3-30B-A3B in FP8), prefix caching + chunked prefill, blitz-router with the policy patch.
 \textbf{Workloads}: the chat (ShareGPT) and agentic (SWE-bench sessions) workloads
 published with LLMServingSim, mixed into two tiers; Poisson arrivals (chat requests,
 agent session starts), agent calls closed-loop with recorded tool times; 600\,s windows;
@@ -249,41 +249,40 @@ srtier.}
 \label{sec:main}
 \begin{table*}[t]
 \caption{SLO attainment (\%, higher is better) of routing policies on the real
-4$\times$A40 cluster (one engine per GPU) for three Qwen3 and three Llama-3 models.
+4$\times$A40 cluster (one engine per GPU) for four Qwen3 and two Llama-3 models.
 Strict share: fraction of requests in the strict (chat) tier; the rest are agentic
 SWE-bench calls. Held-out seeds and content; mean over x1 and x1.25 of each regime's
-LMETRIC knee. Best per column in bold.
+LMETRIC knee. Best per column and strict share in bold.
 \status{RUNNING/TODO. Llama-3.1-8B: paper GPU jobs (G25, G60, N25, N60), 25\,\% and
-60\,\% only. Still needed per model: isolated-latency SLO model, calibration, knees of
-each regime, G and N jobs. Models must fit one A40 (48\,GB, bf16): sizes below are
-placeholders. 40\,\% regime not yet defined (grid has 25/50/60\,\%). Goodput and
-TTFT/TPOT for the same runs: \cref{app:results}. P+BS and srtier go to the ablation.}}
+60\,\% only; 50\,\% needs the w600c50 regime (knee x0.434 from the grid). Still needed
+per model: isolated-latency SLO model, calibration, knees of each regime, G and N jobs.
+Every model must fit one A40 (48\,GB) with room for KV cache. Qwen3-30B-A3B (the model
+that recorded the SWE-bench sessions) only in FP8 ($\approx$31\,GB); check that vLLM
+runs its FP8 MoE on Ampere. Goodput and TTFT/TPOT for the same runs:
+\cref{app:results}. P+BS and srtier go to the ablation.}}
 \label{tab:main}
 \centering\small
 \begin{tabular}{llcccccc}
 \toprule
-\multirow{2}{*}{Strict share} & \multirow{2}{*}{Method}
-  & \multicolumn{3}{c}{Qwen3} & \multicolumn{3}{c}{Llama-3} \\
-\cmidrule(lr){3-5}\cmidrule(lr){6-8}
- & & 4B & 8B & 14B & 3.2-1B & 3.2-3B & 3.1-8B \\
+\multirow{2}{*}{Method} & \multirow{2}{*}{Strict share}
+  & \multicolumn{4}{c}{Qwen3} & \multicolumn{2}{c}{Llama-3} \\
+\cmidrule(lr){3-6}\cmidrule(lr){7-8}
+ & & 4B & 8B & 14B & 30B-A3B & 3.2-3B & 3.1-8B \\
 \midrule
-\multirow{4}{*}{25\,\%}
- & vLLM-LOAD   & & & & & & \\
- & LMETRIC     & & & & & & \\
- & PolyServe   & & & & & & \\
- & \method{}   & & & & & & \\
+vLLM-LOAD   & 25\,\% & & & & & & \\
+LMETRIC     & 25\,\% & & & & & & \\
+PolyServe   & 25\,\% & & & & & & \\
+\method{}   & 25\,\% & & & & & & \\
 \midrule
-\multirow{4}{*}{40\,\%}
- & vLLM-LOAD   & & & & & & \\
- & LMETRIC     & & & & & & \\
- & PolyServe   & & & & & & \\
- & \method{}   & & & & & & \\
+vLLM-LOAD   & 50\,\% & & & & & & \\
+LMETRIC     & 50\,\% & & & & & & \\
+PolyServe   & 50\,\% & & & & & & \\
+\method{}   & 50\,\% & & & & & & \\
 \midrule
-\multirow{4}{*}{60\,\%}
- & vLLM-LOAD   & & & & & & \\
- & LMETRIC     & & & & & & \\
- & PolyServe   & & & & & & \\
- & \method{}   & & & & & & \\
+vLLM-LOAD   & 60\,\% & & & & & & \\
+LMETRIC     & 60\,\% & & & & & & \\
+PolyServe   & 60\,\% & & & & & & \\
+\method{}   & 60\,\% & & & & & & \\
 \bottomrule
 \end{tabular}
 \end{table*}
