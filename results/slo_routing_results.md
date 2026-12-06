@@ -1154,8 +1154,10 @@ matters). L@90 is relative to the knee:
 | 600 s, 60 % | 2.45 | 78.9 | 95.7 | 93.7 | 99.4 | avoid 99.5 | +3.8 * | x1.36 → ≥ x1.4 |
 
 \* The knee was estimated too low: LMETRIC is still ≥ 87 % at x1.4, so the grid does not reach the
-overload region. At x1.4, avoid / srtier are 99 % vs LMETRIC 88 % (600 s, 60 %). This is being
-re-run with x1.7 and x2, and the 600 s regimes also get seed 4.
+overload region. At x1.4, avoid / srtier are 99 % vs LMETRIC 88 % (600 s, 60 %). Cause: the
+knee search interpolated once over a x2 bracket. The SLO curve is flat and then falls off a
+cliff, so the interpolation put the knee too early. Fixed by bisection; see the larger-pool
+section below.
 
 - **The old mix's gain is not a warm-up effect.** Over 10-minute steady state, the best rule is +9.2 pp
   above the knee and L@90 is +26 % (25 % chat). srtier is +7.5 pp; at 300 s it is +9.5 pp and L@90 +36 %.
@@ -1176,6 +1178,52 @@ re-run with x1.7 and x2, and the 600 s regimes also get seed 4.
 - The workloads of the 120 s / 60 % regime are small: 14 agent sessions, and the drawn sessions were short, so the actual chat share is 71 %.
 - **Paper setting candidate:** 600 s windows (steady state) at 25 % and 60 % chat. One regime where P+BS
   carries the gain and one where the tier features are needed.
+
+### Larger chat pool: 4,000 ShareGPT requests instead of 300 (jobs 10665 / 10666)
+
+Same grid, same seeds and loads; only the chat pool changes.
+- Pool: `scripts/make_sharegpt_pool.py`, with the same source, tokenizer, seed and filters as the old pool.
+  The old 300 requests are verbatim the first 300 of the new pool (checked).
+- The longest window (600 s, 60 % chat, x1.4) draws ~1,250 chat requests. That is no clones,
+  instead of ~4 clones per request with the old pool.
+- The agent pool is still the 50 SWE-bench sessions.
+
+Mean SLO % over x1-x1.4 of each regime's knee. The policy columns are for the 4000 pool; the last two
+columns give best − LMETRIC for both pools:
+
+| regime | knee req/s (old → new) | LMETRIC | P+BS | srtier | best rule | best − LMETRIC 300 pool | 4000 pool |
+|---|---|---|---|---|---|---|---|
+| 120 s, 25 % (old mix) | 5.74 → 5.79 | 87.6 | 93.8 | 98.3 | srtier 98.3 | +10.3 | **+10.7** |
+| 120 s, 50 % | 4.64 → 4.59 | 76.8 | 87.7 | 84.3 | P+BS 87.7 (sr180 87.1) | +12.0 | **+10.9** |
+| 120 s, 60 % (71 % actual) | 4.48 → 4.45 | 63.4 | 67.2 | 58.8 | P+BS 67.2 | +8.9 | +3.8 |
+| 300 s, 25 % | 4.98 → 4.84 | 83.7 | 88.4 | 89.5 | srtier 89.5 | +9.5 | +5.8 |
+| 300 s, 50 % | 2.82 → 2.64 | 97.2 | 96.8 | 99.2 | avoid 99.5 | +2.9 * | +2.3 * |
+| 300 s, 60 % | 3.37 → 2.98 | 85.0 | 91.5 | 96.5 | avoid / mixsym 97.3 | +12.8 | **+12.3** |
+| 600 s, 25 % | 3.94 → 3.79 | 84.6 | 92.1 | 92.3 | sr351 93.0 | +9.2 | +8.4 |
+| 600 s, 50 % | 2.64 → 2.54 | 96.7 | 94.9 | 99.1 | avoid 99.4 | +4.7 * | +2.7 * |
+| 600 s, 60 % | 2.45 → 2.41 | 93.5 | 94.4 | 99.3 | srtier 99.3 | +3.8 * | +5.8 * |
+
+\* The knee is still too low; LMETRIC is ≥ 91 % at x1.2. The knee curve is not even monotone:
+300 s at 50 % chat (2.64) comes out below 300 s at 60 % chat (2.98).
+
+- **The pool size barely matters.**
+  - Knees are within ~4 % (one outlier: 300 s / 60 %, -12 %).
+  - In 6 of 9 regimes the gain moves by ≤ 2 pp.
+  - The headline regimes hold at about +10 pp: the old mix 120 s / 25 % (+10.7), 120 s / 50 % (+10.9), 300 s / 60 % (+12.3).
+  - Steady state, 600 s / 25 %: +8.4.
+  - So the gain is not an artefact of replaying 300 requests.
+- **Two regimes shrank:**
+  - 300 s / 25 %: +9.5 → +5.8. LMETRIC is unchanged (83.7); srtier drops 93.2 → 89.5.
+  - 120 s / 60 %: +8.9 → +3.8. Only ~9 agent sessions, and everything is < 65 % at x1.2, so this regime is mostly overload.
+  - Seed noise (2 seeds) has not been measured. A 3-4 pp shift is within what one swapped seed can do.
+- **Rule ranking unchanged.**
+  - srtier is again within ~2 pp of the best in 7 of 9 regimes. It fails in the two 120 s regimes with ≥ 50 % chat, where P+BS / sr180 are better.
+  - avoid (= srtier's N_looser penalty without N_same) is best or tied wherever chat is ≥ 50 % and the window is ≥ 300 s.
+- **Fix for the starred regimes:** `regime_grid.py` now bisects the knee bracket (log load)
+  until it is within x1.1 (`--knee-tol`), instead of one interpolation over a x2 bracket.
+  - On a synthetic cliff at x0.42, the bisection finds x0.42; the old interpolation would have given ~x0.33.
+  - Next run: resume 10665 / 10666 at x0.5 / 0.75 / 1 / 1.25 / 1.5, seeds 3-4 for all windows.
+  - Knees are recomputed and the bracket simulations are reused.
 
 ### Known weaknesses of the two datasets (to fix or state in the paper)
 

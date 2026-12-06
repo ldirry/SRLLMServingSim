@@ -25,7 +25,8 @@ Each regime gets its own load scale, so all are compared at the same point
 relative to their own capacity:
 
   1. knee   LMETRIC on --knee-seed at x0.5 / x1 / x2 of --base-rate (total req/s),
-            extended by x2 / /2 steps until the 90 % crossing is bracketed;
+            extended by x2 / /2 steps until the 90 % crossing is bracketed, then bisected
+            (log load) until the bracket is within --knee-tol (x1.1);
             knee = crossing, interpolated in log(load).
   2. grid   every policy on --seeds at knee x --rel-loads.
 
@@ -80,6 +81,13 @@ class Grid:
             self.res = json.loads(rj.read_text())
         self.mix = a.family == "mix"
         self.chat_tier = "1" if self.mix else "0"     # tier key of the chat app in the results
+        if self.mix:
+            # a resumed dir must keep its chat pool: cached workloads would mix two pools
+            pf, pool = self.out / "chat_pool.txt", a.chat_pool or MIX_SRC["chat"]
+            if pf.exists() and pf.read_text().strip() != pool:
+                raise SystemExit(f"{self.out} was built with chat pool {pf.read_text().strip()}, "
+                                 f"not {pool} (CHAT_POOL=...)")
+            pf.write_text(pool + "\n")
         if self.mix:
             self.regimes = [(f"w{fmt(w)}", s) for w in a.windows for s in a.shares]
         else:
@@ -177,6 +185,11 @@ class Grid:
     def find_knees(self) -> dict:
         kf = self.out / "knees.json"
         knees = json.loads(kf.read_text()) if kf.exists() else {}
+        if knees.get("_tol") != self.a.knee_tol:
+            # older knees (one interpolation over a x2 bracket, too low where the curve is a
+            # cliff) are recomputed; their simulations are reused from results.json
+            knees = {"_tol": self.a.knee_tol}
+        prov = {}                            # regime -> interpolated knee of the current bracket
         ref, seed = self.a.reference, self.a.knee_seed
         pol = [p for p in self.a.policy if p.startswith(ref + "=")]
         loads = {rg: [0.5, 1.0, 2.0] for rg in self.regimes if self.name(*rg) not in knees}
@@ -207,14 +220,30 @@ class Grid:
                 else:
                     lg = [(math.log(x), y) for x, y in pts]
                     k, _ = max_load_at(lg, 90)
-                    knees[self.name(*rg)] = math.exp(k)
-                    self.say(f"   {self.name(*rg)}: LMETRIC 90 % knee at x{math.exp(k):.3g} "
-                             f"= {math.exp(k) * self.a.base_rate:.2f} req/s")
+                    kx = prov[rg] = math.exp(k)
+                    # bisect (in log load) until the bracket around the crossing is tight:
+                    # the SLO curve is flat, then a cliff, so a wide bracket puts the knee early
+                    lo = max(x for x, _ in pts if x <= kx * (1 + 1e-9))
+                    hi = min((x for x, _ in pts if x > kx * (1 + 1e-9)), default=lo)
+                    if hi / lo > self.a.knee_tol:
+                        nxt[rg] = ls + [math.sqrt(lo * hi)]
+                        continue
+                    self.set_knee(knees, rg, kx)
             loads = nxt
             kf.write_text(json.dumps(knees, indent=1))
         for rg in loads:
-            self.say(f"   {self.name(*rg)}: knee not bracketed after {self.a.knee_rounds} rounds; dropped")
+            if rg in prov:
+                self.say(f"   {self.name(*rg)}: bracket still wider than x{self.a.knee_tol} after "
+                         f"{self.a.knee_rounds} rounds; using the interpolation")
+                self.set_knee(knees, rg, prov[rg])
+            else:
+                self.say(f"   {self.name(*rg)}: knee not bracketed after {self.a.knee_rounds} rounds; dropped")
+        kf.write_text(json.dumps(knees, indent=1))
         return knees
+
+    def set_knee(self, knees, rg, kx):
+        knees[self.name(*rg)] = kx
+        self.say(f"   {self.name(*rg)}: LMETRIC 90 % knee at x{kx:.3g} = {kx * self.a.base_rate:.2f} req/s")
 
     # ------------------------------------------------------------ phase 2
     def run_grid(self, knees):
@@ -270,8 +299,10 @@ class Grid:
                              f"output {v[2] / max(v[0], 1):5.0f}, prompt/output {ratio[a]:5.1f}")
             lines.append(f"    asymmetry (loose prompt/output over chat's): {asym:.1f}x")
             rls = self.a.rel_loads
+            chat_at = [r for r in rls if r >= 1.0][:3]      # chat (strict tier) SLO % at these loads
             lines.append(f"    {'policy':8} " + " ".join(f"{'x%g' % rl:>7}" for rl in rls)
-                         + "   L@90    L@95   mean>=1  chat % @x1 / x1.2 / x1.4")
+                         + "   L@90    L@95   mean>=1  chat % @"
+                         + " / ".join("x%g" % r for r in chat_at))
             row = {}
             for lbl in labels:
                 pts, t0 = [], {}
@@ -289,7 +320,7 @@ class Grid:
                 row[lbl] = {"pts": pts, "l90": l90, "l95": l95, "s90": s90, "s95": s95, "hi": hi,
                             "chat": {str(r): v for r, v in t0.items()}}
                 cells = {rl: y for rl, y in pts}
-                ch = " / ".join("  -" if t0.get(r) is None else f"{t0[r]:3.0f}" for r in (1.0, 1.2, 1.4))
+                ch = " / ".join("  -" if t0.get(r) is None else f"{t0[r]:3.0f}" for r in chat_at)
                 lines.append(f"    {lbl:8} " + " ".join(f"{cells[rl]:7.1f}" if rl in cells else f"{'-':>7}"
                                                         for rl in rls)
                              + f" {s90:>7} {s95:>7} {'-' if hi is None else f'{hi:7.1f}':>8}  {ch}")
@@ -308,7 +339,8 @@ class Grid:
         head = [("Regime grid: ShareGPT chat (tier 1) + SWE-bench agents (tier 2) x arrival window"
                  if self.mix else "Regime grid: chat (tier 0) + one loose app (tier 1)")
                 + ", each regime at its own LMETRIC knee.",
-                f"Loads are relative to that knee; SLO % mean over seeds {self.a.seeds}.",
+                f"Loads are relative to that knee; SLO % mean over seeds {self.a.seeds}."
+                + (f" Chat pool: {self.a.chat_pool or MIX_SRC['chat']}." if self.mix else ""),
                 "L@90 / L@95: highest relative load with mean SLO >= 90 / 95 % (interpolated);",
                 "'mean>=1': mean SLO % over relative loads >= 1 (the region where routing matters).",
                 "",
@@ -345,7 +377,9 @@ def main():
     p.add_argument("--policy", action="append", required=True, help="LABEL=POLICY or LABEL=CUSTOM:EXPR")
     p.add_argument("--reference", default="lmetric")
     p.add_argument("--knee-seed", type=int, default=0)
-    p.add_argument("--knee-rounds", type=int, default=4)
+    p.add_argument("--knee-rounds", type=int, default=8)
+    p.add_argument("--knee-tol", type=float, default=1.1,
+                   help="bisect until the loads around the 90 %% crossing are within this ratio")
     p.add_argument("--seeds", nargs="+", type=int, default=[0, 1])
     p.add_argument("--rel-loads", nargs="+", type=float, default=[0.6, 0.8, 1.0, 1.2, 1.4, 1.7])
     p.add_argument("--jobs", type=int, default=24)
