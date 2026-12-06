@@ -9,9 +9,9 @@ fig3_attainment: SLO attainment vs relative load, per tier (rows) x strict share
   regimes, seeds 3-4). The reports give the overall attainment at x0.5-x1.5 and the
   chat-tier attainment at x1-x1.5 only; the agent row stays empty until the per-tier
   numbers are exported. SymRoute is a stand-in: sr#351, an earlier SR expression.
-fig_convergence: best training fitness so far vs simulations for three searches on
-  the old 3-tier mix (runs 4-6, 50 / 40 min budgets), and every candidate of the
-  random-init run. Reconstructed from candidates.json + simulation CSV times.
+fig_convergence: one search (random init): every candidate (first workload and, if it
+  passed every rung, full training set) and the best on the full training set so far.
+  Old 3-tier mix run 6; reconstructed from candidates.json + simulation CSV times.
 
 Every figure says in its own footer what is a stand-in or missing.
 """
@@ -139,72 +139,63 @@ def rungs_of(run: Path):
 
 
 def trace(run: Path):
+    """Events of one search: first-rung points, full-training-set points, best so far."""
     rungs = rungs_of(run)
     first, every = rungs[0][0], [w for r in rungs for w in r]
     cands, events = load_events(run)
-    res, pts, best, bT = {}, [], [], None
+    res, first_pts, full_pts, best, bT = {}, [], [], [], None
     for x, (cid, wl, slo) in enumerate(events, 1):
         res.setdefault(cid, {})[wl] = slo
-        c = cands[cid]
-        if is_ref(c):
+        if is_ref(cands[cid]):
             continue
         if wl == first:
-            pts.append((x, slo))
-        if all(w in res[cid] for w in every):
+            first_pts.append((x, slo))
+        if wl in every and all(w in res[cid] for w in every):
             f = sum(res[cid][w] for w in every) / len(every)
+            full_pts.append((x, f))
             if bT is None or f > bT:
                 bT = f
                 best.append((x, bT))
-    lm = next(sum(c["results"][w]["slo_pct"] for w in every) / len(every)
-              for c in cands.values() if c["origin"] == "import:lmetric")
-    lm0 = next(c["results"][first]["slo_pct"] for c in cands.values()
-               if c["origin"] == "import:lmetric")
-    return best, pts, lm, lm0, len(events)
+
+    def ref(origin):
+        for c in cands.values():
+            if c["origin"] == origin and all(w in c["results"] for w in every):
+                return sum(c["results"][w]["slo_pct"] for w in every) / len(every)
+        return None
+
+    return dict(first=first_pts, full=full_pts, best=best, n=len(events),
+                lmetric=ref("import:lmetric"), load=ref("import:load"),
+                n_cand=sum(1 for c in cands.values() if not is_ref(c)))
 
 
-def fig_conv(runs: Path, out: Path):
-    variants = [  # run dir, legend, color, line style
-        ("run6_mix3_unseeded", "random init, all features", C_SR, "-"),
-        ("run4_mix3_seeded", "hand-written seeds", NEUTRAL_D, "-"),
-        ("run5_mix3_tierfree", "random init, P and BS only", NEUTRAL_L, (0, (4, 2))),
-    ]
-    fig, (a, b) = plt.subplots(1, 2, figsize=(6.75, 2.5))
-    lm = None
-    for d, name, col, ls in variants:
-        best, pts, lm, lm0, n = trace(runs / d)
-        xs = [x for x, _ in best] + [n]
-        ys = [y for _, y in best] + [best[-1][1]]
-        a.step(xs, ys, where="post", color=col, ls=ls, lw=1.6, label=name)
-        if d == variants[0][0]:
-            b.scatter([x for x, _ in pts], [y for _, y in pts], s=9, color=NEUTRAL_L,
-                      lw=0, label="candidate", zorder=2)
-            run_best, bx, by = None, [], []
-            for x, y in pts:
-                run_best = y if run_best is None else max(run_best, y)
-                bx.append(x)
-                by.append(run_best)
-            b.step(bx + [n], by + [by[-1]], where="post", color=C_SR, lw=1.6,
-                   label="best so far", zorder=3)
-            b.axhline(lm0, color=C_LMETRIC, lw=1.2, ls=(0, (5, 3)), zorder=1)
-            b.annotate(f"LMETRIC {lm0:.1f}", (0.6, lm0), xycoords=("axes fraction", "data"),
-                       xytext=(0, -9), textcoords="offset points", color=INK2, fontsize=7)
-    a.axhline(lm, color=C_LMETRIC, lw=1.2, ls=(0, (5, 3)), zorder=1)
-    a.annotate(f"LMETRIC {lm:.1f}", (0.02, lm), xycoords=("axes fraction", "data"),
-               xytext=(0, -9), textcoords="offset points", color=INK2, fontsize=7)
-    a.set_title("(a) best training fitness so far")
-    a.set_ylabel("mean SLO attainment (%)")
-    lo = min(lm, 80)
-    a.set_ylim(lo - 4, 96)
-    b.set_title("(b) every candidate, random init (first rung)")
-    b.set_ylim(0, 100)
-    for ax in (a, b):
-        ax.grid(axis="y", color=GRID, lw=0.6)
-        ax.set_xlabel("simulations finished")
-    a.legend(loc="lower right", fontsize=7)
-    b.legend(loc="lower right", fontsize=7)
-    fig.text(0.01, 0.005, "DRAFT, old 3-tier mix (runs 4-6, 40-50 min searches, simulator). "
-             "Paper version: w600 regimes, 4 h search, plus a random-search baseline.",
-             fontsize=6, color=INK2)
+def fig_conv(runs: Path, out: Path, run_name: str = "run6_mix3_unseeded"):
+    t = trace(runs / run_name)
+    fig, ax = plt.subplots(figsize=(3.25, 2.4))
+    ax.scatter(*zip(*t["first"]), s=8, color="#c4c4c4", lw=0, zorder=2,
+               label="candidate, first workload")
+    ax.scatter(*zip(*t["full"]), s=12, color=NEUTRAL_D, lw=0, zorder=3,
+               label="candidate, full training set")
+    bx = [x for x, _ in t["best"]] + [t["n"]]
+    by = [y for _, y in t["best"]] + [t["best"][-1][1]]
+    ax.step(bx, by, where="post", color=C_SR, lw=1.8, zorder=4,
+            label="SymRoute, best so far")
+    for key, name, col in (("lmetric", "LMETRIC", C_LMETRIC), ("load", "vLLM-LOAD", C_LOAD)):
+        y = t[key]
+        if y is None:
+            continue
+        ax.axhline(y, color=col, lw=1.2, ls=(0, (5, 3)), zorder=1)
+        ax.annotate(f"{name} {y:.1f}", (0.98, y), xycoords=("axes fraction", "data"),
+                    xytext=(0, -8), textcoords="offset points", ha="right",
+                    color=INK2, fontsize=6.5)
+    ax.set_xlim(0, t["n"] * 1.02)
+    ax.set_ylim(0, 100)
+    ax.grid(axis="y", color=GRID, lw=0.6)
+    ax.set_xlabel("simulations finished")
+    ax.set_ylabel("SLO attainment (%)")
+    ax.legend(loc="lower right", fontsize=6.5, handlelength=1.6)
+    fig.text(0.01, 0.005, f"DRAFT: random-init search on the old 3-tier mix (run 6, 50 min, "
+             f"{t['n_cand']} candidates). Paper: 4 h search, w600 regimes.",
+             fontsize=5, color=INK2)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     save(fig, out / "fig_convergence")
 
