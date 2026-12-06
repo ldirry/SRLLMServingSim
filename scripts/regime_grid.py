@@ -114,7 +114,8 @@ class Grid:
         if self.mix:
             src = Path(self.a.src_dir)
             cmd = [sys.executable, "scripts/make_mixed_workload.py",
-                   "--chat", str(src / MIX_SRC["chat"]), "--agent", str(src / MIX_SRC["agent"]),
+                   "--chat", str(src / (self.a.chat_pool or MIX_SRC["chat"])),
+                   "--agent", str(src / MIX_SRC["agent"]),
                    "--iso-model", self.a.iso_model, "--duration", lo[1:],
                    "--chat-rps", f"{s * r:.6g}",
                    "--agent-sps", f"{(1 - s) * r / self.a.calls_per_session:.6g}",
@@ -327,6 +328,8 @@ def main():
                    help="trace: Qwen chat + --loose app; mix: ShareGPT + SWE-bench x --windows")
     p.add_argument("--traces-dir", help="Qwen traces (family trace)")
     p.add_argument("--src-dir", help="dir with the ShareGPT and SWE-bench pools (family mix)")
+    p.add_argument("--chat-pool", help="ShareGPT pool file in --src-dir (family mix; default: the "
+                   "300-request pool; larger ones from scripts/make_sharegpt_pool.py)")
     p.add_argument("--windows", nargs="+", type=float, default=[120, 300, 600],
                    help="arrival windows in s (family mix)")
     p.add_argument("--calls-per-session", type=float, default=15.0,

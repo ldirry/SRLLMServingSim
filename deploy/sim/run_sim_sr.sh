@@ -112,6 +112,7 @@ REGIME_JOBS=${REGIME_JOBS:-24}
 REGIME_ARGS=${REGIME_ARGS:-}                      # e.g. "--shares 0.25 0.5 --loose api"
 REGIME_FAMILY=${REGIME_FAMILY:-trace}             # trace = Qwen chat + code/API | mix = ShareGPT + SWE-bench x window
 REGIME_OUT=${REGIME_OUT:-}                        # repo-relative; an earlier job's regime dir resumes it (knees, CSVs)
+REGIME_CHAT_POOL=${REGIME_CHAT_POOL:-sharegpt-llama-3.1-8b-300-sps10.jsonl}   # mix: chat pool in $SIMWORK/src
 SRTIER_EXPR="mul(P, add(BS, add(mul(8, N_looser), N_stricter)))"
 SR351_EXPR="sub(add(P, mul(add(add(N_looser, BS), P), P)), N_looser)"   # from-scratch winner, job 10627
 # Policies the calibration is fitted to (CAL_POLICIES) and only validated on
@@ -421,10 +422,10 @@ stage_sweep() {
 stage_regime() {
   local src=() f
   if [ "$REGIME_FAMILY" = mix ]; then
-    for f in sharegpt-llama-3.1-8b-300-sps10.jsonl swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
-      [ -s "$SIMWORK/src/$f" ] || die "missing $SIMWORK/src/$f: run 'bash $0 setup' on the login node first"
+    for f in "$REGIME_CHAT_POOL" swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
+      [ -s "$SIMWORK/src/$f" ] || die "missing $SIMWORK/src/$f: run 'bash $0 setup' (or deploy/sim/make_sharegpt_pool.sh) on the login node first"
     done
-    src=(--family mix --src-dir "$SIMWORK/src")
+    src=(--family mix --src-dir "$SIMWORK/src" --chat-pool "$REGIME_CHAT_POOL")
   else
     [ -s "$QWEN_TRACES/qwen_traceB_blksz_16.jsonl" ] && [ -s "$QWEN_TRACES/qwen_coder_blksz_16.jsonl" ]       || die "missing $QWEN_TRACES: run 'bash $0 setup' on the login node first"
     src=(--traces-dir "$QWEN_TRACES")

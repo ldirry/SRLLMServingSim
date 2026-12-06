@@ -20,12 +20,18 @@
 # loads / seeds are simulated, and the report is rewritten in the earlier job's dir:
 #   RESUME_A=10663 RESUME_B=10664 bash deploy/sim/submit_mix_grid.sh
 # With RESUME_*, the defaults become x0.6-x2 and seeds 3 4 for B as well.
+#
+# Larger chat pool (deploy/sim/make_sharegpt_pool.sh first; the 300-request default pool
+# is cycled up to ~8x in the long windows):
+#   CHAT_POOL=sharegpt-llama-3.1-8b-4000.jsonl bash deploy/sim/submit_mix_grid.sh
 set -euo pipefail
 REPO=${REPO:-$HOME/SRLLMServingSim}
 cd "$REPO"
 CAL=${CALIBRATION:-configs/calibration/real_10619.json}
 [ -s "$CAL" ] || { echo "calibration $CAL not found" >&2; exit 1; }
 SHARES=${SHARES:-"0.25 0.5 0.6"}
+export REGIME_CHAT_POOL=${CHAT_POOL:-sharegpt-llama-3.1-8b-300-sps10.jsonl}
+[ -s "$HOME/sr_sim/src/$REGIME_CHAT_POOL" ] || { echo "no ~/sr_sim/src/$REGIME_CHAT_POOL (deploy/sim/make_sharegpt_pool.sh)" >&2; exit 1; }
 RESUME_A=${RESUME_A:-}; RESUME_B=${RESUME_B:-}
 if [ -n "$RESUME_A$RESUME_B" ]; then
   REL_LOADS=${REL_LOADS:-"0.6 0.8 1 1.2 1.4 1.7 2"}; SEEDS_B=${SEEDS_B:-"3 4"}
