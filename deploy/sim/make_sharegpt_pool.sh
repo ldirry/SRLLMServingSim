@@ -19,7 +19,21 @@ VENV=$SIMWORK/genvenv
 OUT=$SIMWORK/src/sharegpt-llama-3.1-8b-$NUM_REQS.jsonl
 OLD=$SIMWORK/src/sharegpt-llama-3.1-8b-300-sps10.jsonl
 
-[ -f "$MODEL_DIR/tokenizer.json" ] || { echo "no tokenizer in $MODEL_DIR (bash deploy/real/run_real_eval.sh setup)" >&2; exit 1; }
+if [ ! -f "$MODEL_DIR/tokenizer.json" ]; then
+  # the real setup's model dir may differ: look in the usual places
+  found=$(find "$HOME/sr_real" "$HOME/.cache/huggingface" ${HF_HOME:+"$HF_HOME"} -name tokenizer.json \
+            -path '*Llama-3.1-8B*' 2>/dev/null | head -1 || true)
+  if [ -n "$found" ]; then
+    MODEL_DIR=$(dirname "$found")
+  elif [ -n "${HF_TOKEN:-}" ]; then
+    MODEL_DIR=meta-llama/Llama-3.1-8B          # gated download of the tokenizer only
+  else
+    echo "no Llama-3.1-8B tokenizer under ~/sr_real or ~/.cache/huggingface;" >&2
+    echo "  set MODEL_DIR=<dir with tokenizer.json>, or export HF_TOKEN=... to download it" >&2
+    exit 1
+  fi
+fi
+echo "tokenizer: $MODEL_DIR"
 [ -s "$OLD" ] || { echo "no $OLD (bash deploy/sim/run_sim_sr.sh setup)" >&2; exit 1; }
 if [ ! -x "$VENV/bin/python" ]; then
   python3 -m venv "$VENV"
