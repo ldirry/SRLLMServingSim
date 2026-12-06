@@ -1261,6 +1261,21 @@ columns give best − LMETRIC for both pools:
   A GPU run on a 600 s regime decides it.
 - Simulator only (calibration real_10619); 2 seeds; noise not yet measured.
 
+### Paper runs (`deploy/sim/submit_paper.sh`)
+
+- **Regimes:** w600c25 and w600c60 at x1 / x1.25 of their knee (`scripts/make_paper_workloads.py`).
+- **Content split** (`make_mixed_workload.py --split`, a fixed hash of the id):
+  - 30 % of the ShareGPT conversations (by `conv_id`) and of the SWE-bench sessions (by `session_id`) are test-only.
+  - Seeds 0-2 use the train content; seeds 3-4 use the test content.
+  - In a local test, train and test share no agent session. A handful of chat requests share their first 20 tokens with a test request (ShareGPT has duplicate openings).
+- **CPU job (SR search):**
+  - Train seeds 0-2 of both regimes, LMETRIC warm start + random trees.
+  - Generic operators only; no hand-written tier terms in the population.
+  - Held-out evaluation on seeds 3-4 in the simulator.
+- **GPU jobs:**
+  - One per regime: LMETRIC, P+BS, srtier, sr351 on seeds 3-4.
+  - Then the SR winner (srnew) on the same workloads.
+
 ### Known weaknesses of the two datasets (to fix or state in the paper)
 
 | issue | detail | consequence | fix |

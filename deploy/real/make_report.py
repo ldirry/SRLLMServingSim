@@ -31,7 +31,8 @@ TIER_NAMES = {"mix": {0: "code", 1: "chat", 2: "agent"}, "mix3": {0: "code", 1: 
 
 
 def tier_names(workloads) -> dict:
-    fams = {w.split("-")[0] for w in workloads}
+    # paper regimes (w600c60-L1-s3, ...) are the ShareGPT + SWE-bench mix
+    fams = {re.sub(r"^w\d+c\d+$", "mix", w.split("-")[0]) for w in workloads}
     return TIER_NAMES.get(fams.pop(), {}) if len(fams) == 1 else {}
 
 
@@ -104,8 +105,8 @@ def score_table(ev, load_slos, run_dir: Path, wl_dir: Path, workloads, policies,
 
 
 def parse_wl(name):
-    """mix-L1.25-s3 / trace-L1.25-s3 -> (1.25, 3); None for other names."""
-    m = re.fullmatch(r"(?:mix3?|trace2?)-L([0-9.]+)-s(\d+)", name)
+    """mix-L1.25-s3 / trace-L1.25-s3 / w600c60-L1.25-s3 -> (1.25, 3); None for other names."""
+    m = re.fullmatch(r"(?:mix3?|trace2?|w\d+c\d+)-L([0-9.]+)-s(\d+)", name)
     return (float(m.group(1)), int(m.group(2))) if m else None
 
 

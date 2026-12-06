@@ -69,8 +69,13 @@ STAGES=${STAGES:-"calibrate validate sr real"}
 #               trace = Qwen-Bailian production traces (scripts/make_trace_workload.py, 10 min)
 WL_SET=${WL_SET:-mix}
 # mix = ShareGPT + SWE-bench | trace = Qwen chat/api/code (3 tiers) | trace2 = Qwen chat/code (2 tiers)
-case $WL_SET in mix|trace|trace2) ;; *) echo "WL_SET must be mix, trace or trace2" >&2; exit 1 ;; esac
+# paper = the paper regimes (scripts/make_paper_workloads.py): ShareGPT (4000 pool) + SWE-bench,
+#         600 s, PAPER_REGIMES at their LMETRIC knee; seeds 0-2 train content, 3-4 test content
+case $WL_SET in mix|trace|trace2|paper) ;; *) echo "WL_SET must be mix, trace, trace2 or paper" >&2; exit 1 ;; esac
 WLP=$WL_SET                                       # workload names: <WLP>-L<load>-s<seed>
+PAPER_REGIMES=${PAPER_REGIMES:-"w600c25 w600c60"} # WL_SET=paper: workload names <regime>-L<rel>-s<seed>
+PAPER_CHAT_POOL=${PAPER_CHAT_POOL:-sharegpt-llama-3.1-8b-4000.jsonl}   # in $SIMWORK/src
+[ "$WL_SET" = paper ] && WLP=${PAPER_REGIMES%% *}
 STAGE_LIST=" $STAGES "
 NEED_WL=0; NEED_REAL=0                            # 'sweep' needs neither the grid workloads nor a real run
 for st in calibrate validate sr; do [[ "$STAGE_LIST" == *" $st "* ]] && NEED_WL=1; done
@@ -82,12 +87,18 @@ CLUSTER_CONFIG=${CLUSTER_CONFIG:-configs/cluster/A40_4_instances_realkv.json}   
 JOBS=${JOBS:-$(( ${SLURM_CPUS_PER_TASK:-8} > 8 ? ${SLURM_CPUS_PER_TASK:-8} - 4 : 4 ))}
 [ "$WL_SET" != mix ] && [ "$JOBS" -gt 32 ] && JOBS=32   # 10 min traces: more memory per simulation (160 GB node)
 STAGGER_S=${STAGGER_S:-1.5}                       # gap between simulator launches
-LOADS=${LOADS:-"0.5 0.75 1 1.25"}
+if [ "$WL_SET" = paper ]; then LOADS=${LOADS:-"1 1.25"}; else LOADS=${LOADS:-"0.5 0.75 1 1.25"}; fi
 CAL_SEED=${CAL_SEED:-3}                           # fit seed; the other real seed validates
 VAL_SEED=${VAL_SEED:-4}
 CAL_ROUNDS=${CAL_ROUNDS:-4}
 SR_BUDGET_MIN=${SR_BUDGET_MIN:-180}               # search phase; held-out runs come after
-SR_RUNGS=${SR_RUNGS:-"$WLP-L1-s0|$WLP-L0.75-s0,$WLP-L1.25-s0|$WLP-L0.5-s1,$WLP-L0.75-s1,$WLP-L1-s1,$WLP-L1.25-s1|$WLP-L0.5-s2,$WLP-L0.75-s2,$WLP-L1-s2,$WLP-L1.25-s2"}
+if [ "$WL_SET" = paper ]; then
+  # rung 0 = x1.25 of every regime (where policies differ most), then x1, then seeds 1 and 2
+  _r() { local o=() g; for g in $PAPER_REGIMES; do o+=("$g-L$1-s$2"); done; (IFS=,; echo "${o[*]}"); }
+  SR_RUNGS=${SR_RUNGS:-"$(_r 1.25 0)|$(_r 1 0)|$(_r 1.25 1),$(_r 1 1)|$(_r 1.25 2),$(_r 1 2)"}
+else
+  SR_RUNGS=${SR_RUNGS:-"$WLP-L1-s0|$WLP-L0.75-s0,$WLP-L1.25-s0|$WLP-L0.5-s1,$WLP-L0.75-s1,$WLP-L1-s1,$WLP-L1.25-s1|$WLP-L0.5-s2,$WLP-L0.75-s2,$WLP-L1-s2,$WLP-L1.25-s2"}
+fi
 SR_SEED_SET=${SR_SEED_SET:-none}                  # none = from scratch (random trees) | human | lmetric | tierfree
 SR_N_RANDOM=${SR_N_RANDOM:-}                      # random initial trees; default: one per parallel sim (none)
 SR_SEED=${SR_SEED:-0}                             # GP random seed (same seed = same initial population)
@@ -253,6 +264,15 @@ node_setup() {
 
 make_workloads() {
   local src=$SIMWORK/src
+  if [ "$WL_SET" = paper ]; then
+    [ -s "$src/$PAPER_CHAT_POOL" ] || die "missing $src/$PAPER_CHAT_POOL (deploy/sim/make_sharegpt_pool.sh)"
+    mkdir -p "$REPO/workloads/slo"
+    # identical to deploy/real/run_real_eval.sh WL_SET=paper (existing files are kept)
+    # shellcheck disable=SC2086
+    cexec python3 scripts/make_paper_workloads.py --chat "$src/$PAPER_CHAT_POOL"       --agent "$src/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl" --iso-model "$ISO_MODEL"       --out-dir workloads/slo --regimes $PAPER_REGIMES --rel $LOADS --seeds 0 1 2 3 4       > "$SIMWORK/make_paper_workloads.log" 2>&1       || { tail -20 "$SIMWORK/make_paper_workloads.log"; die "paper workload generation failed"; }
+    check_real_copies
+    return 0
+  fi
   if [ "$WL_SET" != mix ]; then
     [ -s "$QWEN_TRACES/qwen_traceA_blksz_16.jsonl" ] \
       || die "missing $QWEN_TRACES: run 'bash $0 setup' on the login node first"
@@ -283,19 +303,23 @@ make_workloads() {
 
 check_real_copies() {
   # The real job's copies must be the same files, or request ids would not line up.
-  local f
-  for f in "$REAL_WORK"/workloads/"$WLP"-L*-s*.jsonl; do
+  local f p
+  for p in $( [ "$WL_SET" = paper ] && echo $PAPER_REGIMES || echo "$WLP" ); do
+  for f in "$REAL_WORK"/workloads/"$p"-L*-s*.jsonl; do
     [ -f "$f" ] || continue
     [ -f "$REPO/workloads/slo/$(basename "$f")" ] || continue
     cmp -s "$f" "$REPO/workloads/slo/$(basename "$f")" \
       || die "$(basename "$f") differs between $REAL_WORK/workloads and workloads/slo"
   done
+  done
 }
 
 # ------------------------------------------------------------------ stages (CPU job)
-wl_list() {  # seed -> "<WLP>-L0.5-s<seed> ..."
-  local out=()
-  for L in $LOADS; do out+=("$WLP-L$L-s$1"); done
+wl_list() {  # seed -> "<WLP>-L0.5-s<seed> ..." (paper: every regime)
+  local out=() p
+  for p in $( [ "$WL_SET" = paper ] && echo $PAPER_REGIMES || echo "$WLP" ); do
+    for L in $LOADS; do out+=("$p-L$L-s$1"); done
+  done
   echo "${out[@]}"
 }
 

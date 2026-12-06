@@ -61,8 +61,17 @@ POLICIES=${POLICIES:-"load lmetric srtier"}
 # the same files as deploy/sim/run_sim_sr.sh with WL_SET=trace)
 WL_SET=${WL_SET:-mix}
 # trace2 = Qwen chat (tier 0) + code (tier 1), API dropped
-case $WL_SET in mix|trace|trace2) ;; *) echo "WL_SET must be mix, trace or trace2" >&2; exit 1 ;; esac
+# paper = one paper regime (PAPER_REGIME, scripts/make_paper_workloads.py): ShareGPT (4000
+#         pool) + SWE-bench, 600 s, loads relative to the regime's LMETRIC knee; seeds 3-4
+#         use the held-out test conversations / sessions. Same files as the simulator's.
+case $WL_SET in mix|trace|trace2|paper) ;; *) echo "WL_SET must be mix, trace, trace2 or paper" >&2; exit 1 ;; esac
 WLP=$WL_SET                                   # workload names: <WLP>-L<load>-s<seed>
+PAPER_REGIME=${PAPER_REGIME:-w600c60}         # WL_SET=paper: w600c25 | w600c50 | w600c60
+PAPER_CHAT_POOL=${PAPER_CHAT_POOL:-$HOME/sr_sim/src/sharegpt-llama-3.1-8b-4000.jsonl}
+if [ "$WL_SET" = paper ]; then
+  WLP=$PAPER_REGIME
+  LOADS=${LOADS:-"1 1.25"}                    # x1 / x1.25 of the knee: the operating range
+fi
 LOADS=${LOADS:-"0.5 0.75 1 1.25"}            # DistServe goodput needs loads below the 90% knee
 SEEDS=${SEEDS:-"3 4"}                         # seeds 3, 4 = held out in the simulator study
 CALIBRATE=${CALIBRATE:-1}                     # 1: fit isolated latency on these GPUs first
@@ -102,9 +111,14 @@ PATCH=$REPO/deploy/real/blitz-router-sr-tier.patch
 declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=sr-tier-q
                    [srnew]=sr-expr-q [srhigh]=sr-expr-q [srnocal]=sr-expr-q [polyserve]=polyserve-q
                    [c1]=sr-expr-q [c2]=sr-expr-q [c3]=sr-expr-q [c4]=sr-expr-q
-                   [c5]=sr-expr-q [c6]=sr-expr-q [hand]=sr-expr-q)
-ALL_POLICIES="load lmetric polyserve srtier srnew srhigh srnocal hand c1 c2 c3 c4 c5 c6"   # report order
-SR_LABELS="srnew srhigh srnocal hand c1 c2 c3 c4 c5 c6"  # sr-expr-q labels: one binary, expression per label
+                   [c5]=sr-expr-q [c6]=sr-expr-q [hand]=sr-expr-q
+                   [pbs]=sr-expr-q [avoid]=sr-expr-q [sr351]=sr-expr-q)
+ALL_POLICIES="load lmetric pbs polyserve srtier avoid sr351 srnew srhigh srnocal hand c1 c2 c3 c4 c5 c6"   # report order
+SR_LABELS="pbs avoid sr351 srnew srhigh srnocal hand c1 c2 c3 c4 c5 c6"  # sr-expr-q labels: one binary, expression per label
+# fixed expressions of the regime grid (= deploy/sim/run_sim_sr.sh SIM_POL)
+PBS_EXPR=${PBS_EXPR:-"add(P, BS)"}                                              # tier-unaware control
+AVOID_EXPR=${AVOID_EXPR:-"mul(P, add(BS, mul(4, N_looser)))"}
+SR351_EXPR=${SR351_EXPR:-"sub(add(P, mul(add(add(N_looser, BS), P), P)), N_looser)"}  # job 10627 (ran as srnew in 10632)
 # c1-c6: hand-picked expressions for the trace workloads (C1_EXPR ... overridable)
 source "$REPO/deploy/trace_candidates.sh"
 declare -A EXPRS=()
@@ -196,7 +210,7 @@ t = get_tokenizer(sys.argv[1]); print('   ok: transformers', transformers.__vers
   for f in sharegpt-llama-3.1-8b-300-sps10.jsonl swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
     [ -s "$WL/src/$f" ] || git -C "$REPO" show "$TRACE_COMMIT:workloads/$f" > "$WL/src/$f"
   done
-  [ "$WL_SET" != mix ] && bash "$REPO/scripts/fetch_qwen_traces.sh" "$QWEN_TRACES"
+  case $WL_SET in trace|trace2) bash "$REPO/scripts/fetch_qwen_traces.sh" "$QWEN_TRACES" ;; esac
   for s in $SEEDS; do for L in $LOADS; do
     make_workload "$L" "$s" "$REPO/configs/slo/A40_llama3.1-8b_iso.json" "$WL"
   done; done
@@ -228,6 +242,14 @@ ensure_build_tools() {
 
 make_workload() {  # load seed iso_model outdir
   [ -s "$4/$WLP-L$1-s$2.jsonl" ] && return 0   # deterministic; never rewrite under a running job
+  if [ "$WL_SET" = paper ]; then
+    [ -s "$PAPER_CHAT_POOL" ] || die "missing $PAPER_CHAT_POOL (bash deploy/sim/make_sharegpt_pool.sh)"
+    "$PY" "$REPO/scripts/make_paper_workloads.py" --chat "$PAPER_CHAT_POOL" \
+      --agent "$WL/src/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl" --iso-model "$3" --out-dir "$4" \
+      --regimes "$PAPER_REGIME" --rel "$1" --seeds "$2" >/dev/null
+    [ -s "$4/$WLP-L$1-s$2.jsonl" ] || die "make_paper_workloads.py wrote no $4/$WLP-L$1-s$2.jsonl (LOADS must be written like %g: 1, 1.25)"
+    return 0
+  fi
   if [ "$WL_SET" != mix ]; then
     [ -s "$QWEN_TRACES/qwen_traceA_blksz_16.jsonl" ] || die "missing $QWEN_TRACES: run setup first"
     "$PY" "$REPO/scripts/make_trace_workload.py" --traces-dir "$QWEN_TRACES" --iso-model "$3" \
@@ -389,6 +411,8 @@ experiment() {
   done
   for b in $BASE_RUN; do [ -d "$b" ] || die "BASE_RUN $b not found"; done
   for s in $SEEDS; do for L in $LOADS; do   # check before spending GPU time
+    # paper workloads need no internet: made here if setup did not make them
+    [ "$WL_SET" = paper ] && make_workload "$L" "$s" "$REPO/configs/slo/A40_llama3.1-8b_iso.json" "$WL"
     [ -s "$WL/$WLP-L$L-s$s.jsonl" ] \
       || die "missing $WL/$WLP-L$L-s$s.jsonl: run 'bash $0 setup' with the same LOADS/SEEDS first"
   done; done
@@ -502,7 +526,7 @@ polyserve_prepare() {  # run_dir
 # policies listed in $3 and policies $2 already has (so the first source wins).
 copy_runs() {  # src dst skip-policies
   local src=$1 dst=$2 skip=" $3 " d wl pol
-  for d in "$src"/mix-*/ "$src"/trace-*/ "$src"/trace2-*/; do
+  for d in "$src"/mix-*/ "$src"/trace-*/ "$src"/trace2-*/ "$src"/w[0-9]*c[0-9]*-L*/; do
     [ -d "$d" ] || continue
     wl=$(basename "$d")
     for pol in $ALL_POLICIES; do
@@ -542,11 +566,12 @@ merge() {  # out_dir run_dir...
 report() {  # run_dir [--slo-dir dir]
   local run=$1; shift
   local wls=() pols=()
-  for d in "$run"/mix-* "$run"/trace-* "$run"/trace2-*; do [ -d "$d" ] && wls+=("$(basename "$d")"); done
+  for d in "$run"/mix-* "$run"/trace-* "$run"/trace2-* "$run"/w[0-9]*c[0-9]*-L*; do [ -d "$d" ] && wls+=("$(basename "$d")"); done
   [ ${#wls[@]} -gt 0 ] || { echo "no finished runs in $run"; return 0; }
   for pol in $ALL_POLICIES; do   # every policy with at least one CSV (incl. BASE_RUN copies)
     { compgen -G "$run/mix-*/$pol.csv" || compgen -G "$run/trace-*/$pol.csv" \
-      || compgen -G "$run/trace2-*/$pol.csv"; } >/dev/null && pols+=("$pol")
+      || compgen -G "$run/trace2-*/$pol.csv" || compgen -G "$run/w[0-9]*c[0-9]*-L*/$pol.csv"; } >/dev/null \
+      && pols+=("$pol")
   done
   [ "$#" -eq 0 ] && [ -d "$run/workloads_realslo" ] && set -- --slo-dir "$run/workloads_realslo"
   "$PY" "$REPO/deploy/real/make_report.py" --repo "$REPO" --run-dir "$run" \

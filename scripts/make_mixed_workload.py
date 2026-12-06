@@ -20,6 +20,12 @@ comes from scripts/isolated_latency.py (idle instance, ideal prefix reuse:
 an agent turn re-uses its previous turn's KV). One knob, --load, scales both
 applications' Poisson arrival rates together so the mix stays fixed.
 
+Train / test split (--split train|test): requests of a held-out share of the ShareGPT
+conversations (--test-frac, by `conv_id`; pools from scripts/make_sharegpt_pool.py) and of
+the agent sessions (by `session_id`) are used only for test, the rest only for train, so
+an expression selected on train workloads never sees a test conversation or session.
+The assignment is a fixed hash of the id, the same for every seed, load and regime.
+
 Source pools are cycled in their original order (keeps turn order); every
 reuse of a pool item after the first gets its token ids remapped, so clones do
 not fake prefix-cache hits. Only the prefix every agent session genuinely
@@ -37,6 +43,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import sys
@@ -63,6 +70,24 @@ def _lcp(a, b) -> int:
 
 def _shift(ids, offset, keep=0):
     return ids[:keep] + [t + offset for t in ids[keep:]]
+
+
+def in_test(kind: str, key, frac: float) -> bool:
+    """Fixed hash split: True for the held-out (test) share `frac` of the ids."""
+    h = hashlib.sha256(f"{kind}:{key}".encode()).digest()
+    return int.from_bytes(h[:8], "big") / 2.0 ** 64 < frac
+
+
+def split_pool(pool, kind, key, split, frac):
+    if split == "all":
+        return pool
+    if any(key not in r for r in pool):
+        raise SystemExit(f"--split needs a '{key}' field in every {kind} pool row "
+                         f"(chat pools from scripts/make_sharegpt_pool.py)")
+    out = [r for r in pool if in_test(kind, r[key], frac) == (split == "test")]
+    if not out:
+        raise SystemExit(f"no {kind} items left for split {split}")
+    return out
 
 
 def _poisson_arrivals(rate: float, duration_s: float, rng: random.Random):
@@ -206,11 +231,16 @@ def main() -> None:
     p.add_argument("--chat-tier", type=parse_tier, default=parse_tier("1:3:1.5:250:0"),
                    help="TIER:K_TTFT:K_TPOT[:TTFT_FLOOR_MS[:TPOT_FLOOR_MS]]")
     p.add_argument("--agent-tier", type=parse_tier, default=parse_tier("2:6:4:500:0"))
+    p.add_argument("--split", choices=["all", "train", "test"], default="all",
+                   help="content split: train / test use disjoint conversations and sessions")
+    p.add_argument("--test-frac", type=float, default=0.3, help="held-out share of the ids (--split)")
     args = p.parse_args()
 
     model = json.loads(args.iso_model.read_text())
     chat_pool = [json.loads(l) for l in args.chat.open(encoding="utf-8") if l.strip()]
     agent_pool = [json.loads(l) for l in args.agent.open(encoding="utf-8") if l.strip()]
+    chat_pool = split_pool(chat_pool, "chat", "conv_id", args.split, args.test_frac)
+    agent_pool = split_pool(agent_pool, "agent", "session_id", args.split, args.test_frac)
     rng_c, rng_a = random.Random(args.seed * 2 + 1), random.Random(args.seed * 2 + 2)
 
     chat = build_chat(chat_pool, _poisson_arrivals(args.chat_rps * args.load, args.duration, rng_c),
@@ -232,7 +262,9 @@ def main() -> None:
     n_sub = sum(len(a["sub_requests"]) for a in agents)
     chat_tok = sum(r["input_toks"] + r["output_toks"] for r in chat)
     print(f"wrote {args.output}: {len(code)} code + {len(chat)} chat reqs + {len(agents)} agent sessions "
-          f"({n_sub} calls), load x{args.load}, seed {args.seed}, shared agent prefix {common} tok")
+          f"({n_sub} calls), load x{args.load}, seed {args.seed}, shared agent prefix {common} tok"
+          + (f"; split {args.split}: {len(chat_pool)} chat requests, {len(agent_pool)} sessions in the pool"
+             if args.split != "all" else ""))
     if chat:
         s = sorted(r["ttft_slo_ms"] for r in chat)
         d = sorted(r["tpot_slo_ms"] for r in chat)
