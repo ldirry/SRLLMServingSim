@@ -1,0 +1,420 @@
+%%%%%%%% ICML 2027 SUBMISSION: SKELETON %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Structure modeled on Pruner-Zero (Dong et al., ICML 2024): symbolic metric
+% discovered by genetic programming, a table of existing metrics as expressions,
+% search space -> GP framework -> experiments -> ablations -> analysis, and an
+% appendix with the operator vocabulary, discovered expressions and GP details.
+%
+% Conventions in this skeleton:
+%   \status{...}  what goes here, where the numbers come from (job ids, sections
+%                 of results/slo_routing_results.md), what is still missing.
+%   DONE / RUNNING / TODO mark the state of the evidence, not of the text.
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\documentclass{article}
+
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\newcommand{\theHalgorithm}{\arabic{algorithm}}
+
+% blind submission; [preprint] or [accepted] later
+\usepackage{icml2027}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{mathtools}
+\usepackage{amsthm}
+\usepackage[capitalize,noabbrev]{cleveref}
+\usepackage[textsize=tiny]{todonotes}   % loads xcolor
+
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+
+% ---------------------------------------------------------------- macros
+\newcommand{\method}{SymRoute}                      % working name (old slides)
+\newcommand{\status}[1]{{\color{gray}\small [#1]}}  % planning notes, remove before submission
+\newcommand{\Pfeat}{P}                              % predicted prefill cost (uncached prompt tokens)
+\newcommand{\BS}{BS}                                % running batch size of the instance
+\newcommand{\Nstr}{N_{\text{stricter}}}
+\newcommand{\Nsame}{N_{\text{same}}}
+\newcommand{\Nloose}{N_{\text{looser}}}
+
+\icmltitlerunning{\method: Symbolic SLO-Aware Request Routing for LLM Serving}
+
+\begin{document}
+
+\twocolumn[
+  \icmltitle{\method: Evolving Symbolic SLO-Aware Request Routing Policies\\
+    for Multi-Tenant LLM Serving}
+
+  \begin{icmlauthorlist}
+    \icmlauthor{Anonymous Author}{anon}
+  \end{icmlauthorlist}
+  \icmlaffiliation{anon}{Anonymous Institution}
+  \icmlcorrespondingauthor{Anonymous Author}{anon@example.com}
+  \icmlkeywords{LLM serving, request routing, symbolic regression, genetic programming, SLO}
+
+  \vskip 0.3in
+]
+
+\printAffiliationsAndNotice{}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\begin{abstract}
+\status{5 sentences.
+(1) LLM clusters serve applications with different latency SLOs (interactive chat
+vs.\ agentic sessions) on shared replicas; the router decides which replica serves a request.
+(2) State-of-the-art routers (LMETRIC) score replicas with a hand-designed expression of
+replica load and prefix-cache reuse; designing such scores takes expert trial and error and
+the scores are sensitive to their exact form.
+(3) We cast routing-policy design as symbolic regression: genetic programming over
+expressions in $\Pfeat$, $\BS$ and per-replica SLO-tier counts, with fitness = SLO
+attainment on a simulator calibrated to the real cluster.
+(4) The discovered policy keeps strict requests away from replicas busy with loose,
+prefill-heavy agent sessions; on 4$\times$A40 with Llama-3.1-8B it raises SLO attainment by
+X pp over LMETRIC and the load sustainable at 90\,\% attainment by Y\,\%, on held-out
+conversations and sessions.
+(5) Ablations on calibration, search initialization, tier features, SLO tightness and
+workload regime show when tier-aware routing pays off.}
+\end{abstract}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Introduction}
+\label{sec:intro}
+
+\status{Para 1: LLM serving clusters, data-parallel replicas behind a router; mixed
+applications with different SLOs (chat: tight TTFT + TPOT; agents: loose, long prompts,
+many calls, high prefix reuse). Routing decides both cache reuse and interference.}
+
+\status{Para 2: existing routing scores are symbolic expressions over a few replica
+statistics (\cref{tab:existing}): LOAD, LMETRIC ($\Pfeat\times\BS$), PolyServe. Two
+challenges, mirroring Pruner-Zero: (1) \emph{human dependence}: designed by experts by
+trial and error; (2) \emph{format sensitivity}: small changes of the form change SLO
+attainment a lot. Evidence: appendix~\ref{app:motivation} (hand-written variants avoid /
+mixsym / protect / P+BS differ by up to N pp; sr\#180 vs sr\#351).}
+
+\status{Para 3: two questions. (1) How to formulate a search space that contains the
+existing scores and SLO-aware extensions? (2) How to find a good score when each fitness
+evaluation is a serving run?}
+
+\status{Para 4: answers: search space over replica + tier features (\cref{sec:space});
+GP with semantic deduplication and successive halving on a calibrated simulator
+(\cref{sec:gp}); deployment of the discovered expression in a real router.}
+
+\begin{table}[t]
+\caption{Existing routing scores written as symbolic expressions (lower score wins).
+\status{fill: method, features used, SLO-aware?, cache-aware?, expression.}}
+\label{tab:existing}
+\centering\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccl}
+\toprule
+Method & SLO-aware & Cache-aware & Score $S$ \\
+\midrule
+LOAD (shortest queue) & -- & -- & $4\,N_{\text{wait}} + \BS$ \\
+LMETRIC & -- & \checkmark & $\Pfeat \times \BS$ \\
+PolyServe & \checkmark & -- & \status{latency model} \\
+\method{} (ours) & \checkmark & \checkmark & \status{discovered} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\status{Contributions (numbered, with section refs):
+(1) routing-policy discovery formulated as symbolic regression over replica and SLO-tier
+features; search space containing LOAD/LMETRIC (\cref{sec:space});
+(2) a GP framework that makes simulator-in-the-loop fitness affordable: semantic dedup on
+a bank of synthetic routing situations, asynchronous successive halving, a simulator
+calibrated to the real cluster (\cref{sec:gp,sec:fitness});
+(3) real-cluster results on held-out content: +X pp SLO attainment, +Y\,\% goodput over
+LMETRIC (\cref{sec:main});
+(4) analysis of when tier-aware routing helps (chat share, arrival window, SLO tightness)
+and which terms the search keeps (\cref{sec:analysis}).}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Request Routing and Scheduling for LLM Serving}
+\status{Problem statement (like Pruner-Zero's): replicas $i=1..M$, request $r$ with tier
+$t(r)$; the router sends $r$ to $\arg\min_i S(\mathbf{x}_i(r))$ where $\mathbf{x}_i$ are
+the features of replica $i$ as seen by $r$. Goal: maximize SLO attainment / goodput.
+Works: vLLM, DistServe, Llumnix, LMETRIC, PolyServe, prefix-aware routers
+(SGLang, Preble), agentic serving. Short; long version in appendix~\ref{app:related}.}
+
+\subsection{SLO-Aware and Multi-Tenant Serving}
+\status{Per-request SLOs, tiers, goodput definitions (DistServe: max load at
+$\geq$90\,\% attainment). Our SLO definition: $k\times$ isolated latency.}
+
+\subsection{Symbolic Regression and Program Discovery}
+\status{GP (Koza), SR; AutoML-Zero, Pruner-Zero, discovered heuristics for systems
+(learned schedulers vs.\ interpretable ones). Position: interpretable, deployable as
+a one-line router expression, no learned model at serving time.}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{\method{} Framework}
+\label{sec:method}
+
+\begin{figure*}[t]
+\centering
+\fbox{\parbox{0.95\textwidth}{\centering\vspace{2.5cm}\status{Figure 1: overview.
+Population of expression trees $\to$ selection / crossover / mutation $\to$ semantic
+dedup on a scenario bank $\to$ ASHA rungs on the calibrated simulator (fitness = SLO
+attainment) $\to$ held-out check $\to$ one-line expression in the real router.}\vspace{2.5cm}}}
+\caption{Overview of \method{}.}
+\label{fig:overview}
+\end{figure*}
+
+\subsection{Search Space}
+\label{sec:space}
+\status{Replica features as inputs (\cref{tab:features}): $\Pfeat$ (predicted uncached
+prefill tokens of $r$ on replica $i$, i.e.\ cache-aware cost), $\BS$ (running batch),
+$\Nstr$, $\Nsame$, $\Nloose$ (requests on $i$ with a stricter / same / looser SLO tier
+than $r$). Operators: add, sub, mul, protected div, sqrt, log, square (vocabulary in
+appendix~\ref{app:vocab}). Expression trees, max size 19, depth 7. LOAD and LMETRIC are
+points of this space. No old XP/D features.}
+
+\begin{table}[t]
+\caption{Inputs of the search space: features of replica $i$ as seen by request $r$.
+\status{exact definitions in appendix~\ref{app:space}.}}
+\label{tab:features}
+\centering\small
+\begin{tabular}{lp{0.72\columnwidth}}
+\toprule
+Feature & Meaning \\
+\midrule
+$\Pfeat$ & predicted prefill tokens of $r$ on $i$ (prompt minus cached prefix) \\
+$\BS$ & running batch size of $i$ \\
+$\Nstr$ & requests on $i$ with a stricter SLO tier than $r$ \\
+$\Nsame$ & requests on $i$ with the same tier as $r$ \\
+$\Nloose$ & requests on $i$ with a looser tier than $r$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Genetic Programming Framework}
+\label{sec:gp}
+\status{Algorithm 1 (pseudo-code like Pruner-Zero's). Initialization: LMETRIC + random
+trees (main), random only (ablation), hand-written seeds (ablation). Tournament / top-k
+selection, subtree crossover, node mutation, parsimony pressure.
+\textbf{Semantic deduplication} (our counterpart of Pruner-Zero's OOS): two expressions
+that choose the same replica on every situation of a fixed bank of synthetic routing
+situations are the same policy and are simulated once.
+\textbf{Asynchronous successive halving}: a candidate first runs one rung of workloads;
+only the top $1/\eta$ advance. Workers never wait for a generation barrier.}
+
+\subsection{Fitness on a Calibrated Simulator}
+\label{sec:fitness}
+\status{LLMServingSim with the cluster config of the real 4$\times$A40 setup; sim-to-real
+calibration knobs fitted to one real run of LOAD + LMETRIC (coordinate search),
+validated on held-out seeds and on policies never fitted (srtier: max error 1.5 pp; old
+mix, job 10632). Fitness = mean SLO attainment over training workloads (seeds 0--2, train
+conversations / sessions) at x1 and x1.25 of each regime's LMETRIC knee. Cost per
+evaluation, budget, parallelism.}
+
+\subsection{Discovered Policy}
+\label{sec:discovered}
+\status{TODO (paper SR job): the winner, simplified; interpretation term by term
+(cache-aware prefill cost $\times$ load, plus a penalty for looser-tier requests on the
+replica, \dots). Compare with the hand-written srtier
+$\Pfeat(\BS + 8\Nloose + \Nstr)$.}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Setup}
+\label{sec:setup}
+\status{\textbf{Hardware / serving}: 4$\times$A40, one vLLM (yaullm) engine per GPU,
+Llama-3.1-8B bf16, prefix caching + chunked prefill, blitz-router with the policy patch.
+\textbf{Workloads}: the chat (ShareGPT) and agentic (SWE-bench sessions) workloads
+published with LLMServingSim, mixed into two tiers; Poisson arrivals (chat requests,
+agent session starts), agent calls closed-loop with recorded tool times; 600\,s windows;
+regimes = chat share 25\,\% / 60\,\%; loads relative to each regime's LMETRIC knee.
+Train/test split by conversation and session (30\,\% held out).
+Second workload: Alibaba Qwen traces (trace2), real arrivals.
+\textbf{SLOs}: chat TTFT $3\times$ / TPOT $1.75\times$ isolated latency (floor 250\,ms),
+agents $6\times$ / $4\times$ (floor 500\,ms).
+\textbf{Metrics}: SLO attainment, goodput (max load with $\geq$90\,\% / 95\,\% attainment),
+mean TTFT / TPOT, per-tier attainment.
+\textbf{Baselines}: LOAD, LMETRIC, PolyServe (re-implemented, latency model profiled on the
+A40s, SLO scale tuned on a training seed), P+BS (tier-unaware control), hand-written
+srtier.}
+
+\subsection{Main Results on the Real Cluster}
+\label{sec:main}
+\begin{table*}[t]
+\caption{SLO attainment (\%) on the real 4$\times$A40 cluster, held-out seeds and
+content, at x1 / x1.25 of each regime's LMETRIC knee.
+\status{RUNNING/TODO: paper GPU jobs (G25, G60, N25, N60). Columns: regime, load, LOAD,
+LMETRIC, PolyServe, P+BS, srtier, \method{}; plus goodput L@90 and TTFT/TPOT.}}
+\label{tab:main}
+\centering\small
+\begin{tabular}{llcccccc}
+\toprule
+Regime & Load & LOAD & LMETRIC & PolyServe & P+BS & srtier & \method{} \\
+\midrule
+25\,\% chat & x1    & & & & & & \\
+            & x1.25 & & & & & & \\
+60\,\% chat & x1    & & & & & & \\
+            & x1.25 & & & & & & \\
+\bottomrule
+\end{tabular}
+\end{table*}
+\status{Text: gain over LMETRIC, where it comes from (chat tier attainment), what it
+costs (agent tier), TTFT/TPOT. Earlier evidence (old 120\,s mix, job 10632): srtier
++7.0 pp mean, +12.4 pp at x1--x1.25, goodput +42--44\,\%.}
+
+\subsection{Generalization Across Workload Regimes}
+\label{sec:regimes}
+\status{DONE (simulator): regime grid, chat share 25/50/60\,\% $\times$ window
+120/300/600\,s, each at its own knee (jobs 10665/10666, bisected knees): best rule
+$\geq$+10 pp in 7 of 9 regimes. Figure: gain vs chat share per window. TODO: the
+discovered policy on all 9 regimes; trace2 (realistic, gain small: +2 pp, job 10660)
+as the honest boundary.}
+
+\subsection{Ablation Study}
+\label{sec:ablation}
+\status{Short paragraphs, details in the appendix:
+\textbf{Evolution vs.\ random search} (convergence plot; TODO).
+\textbf{Initialization}: random only vs LMETRIC warm start vs hand-written seeds (TODO;
+old: human seeds made SR's own contribution small).
+\textbf{Tier features}: search over $\{\Pfeat,\BS\}$ only vs all features (TODO; P+BS
+alone already +8.6 pp mean in the regime grid).
+\textbf{Calibration}: search on the uncalibrated simulator (srnocal) vs calibrated (TODO
+for the paper regimes; old mix: job 10622 validation table).
+\textbf{SLO tightness $k$}: rescoring, knee recomputed per $k$ (TODO).
+\textbf{Chat length distribution}: ShareGPT without the long-answer filter (TODO).
+\textbf{Arrival burstiness}: Gamma arrivals (TODO, simulator).
+\textbf{Third application / replicas per tier}: 3 tiers on 4 vs 8 replicas (TODO,
+simulator).}
+
+\subsection{Analysis}
+\label{sec:analysis}
+\status{(1) When does tier-aware routing pay off: prompt/output asymmetry between apps,
+chat share, warm-up vs steady state (knee drops 31--45\,\% from 120 to 600\,s).
+(2) Operator/feature frequency among good expressions vs fitness (like Pruner-Zero
+Fig.~4): how often $\Nloose$ appears, multiplicative vs additive penalties.
+(3) Sim-to-real fidelity: simulated vs real attainment per policy; the simulator
+overrates P-heavy expressions (sr\#351 by 4--6.5 pp).}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Limitations}
+\label{sec:limitations}
+\status{4 GPUs, one model; agent sessions from LLMServingSim (50 SWE-bench sessions, 2
+repos, $\leq$20 calls, short tool times; recorded with Qwen3, served by Llama); ShareGPT
+pool filtered to long answers by its generator; Poisson arrivals; SLO multipliers are
+our choice (sensitivity in \cref{sec:ablation}); gain small on the realistic trace.}
+
+\section{Conclusion}
+\label{sec:conclusion}
+\status{3--4 sentences.}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section*{Software and Data}
+\status{Anonymous repository: simulator changes, router patch, workload generators,
+search code, calibration files, all run reports.}
+
+\section*{AI Use Statement}
+\status{Required by ICML 2027: how AI tools were used in the research and writing.}
+
+\section*{Impact Statement}
+This paper presents work whose goal is to advance the field of Machine Learning. There
+are many potential societal consequences of our work, none which we feel must be
+specifically highlighted here.
+
+\nocite{dong2024prunerzero}
+\bibliography{refs}
+\bibliographystyle{icml2027}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% APPENDIX
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\newpage
+\appendix
+\onecolumn
+
+\section{Extended Related Work}
+\label{app:related}
+\status{LLM serving systems; routing and load balancing; prefix-cache-aware routing;
+SLO-aware scheduling; agentic workloads; symbolic regression / GP / program discovery
+(AutoML-Zero, Pruner-Zero, FunSearch-style). Comparison table with counterparts like
+Pruner-Zero Table 8: task, inputs, output, search strategy, objective, interpretable?,
+deployed on real hardware?}
+
+\section{Motivation: Sensitivity of Hand-Written Routing Scores}
+\label{app:motivation}
+\status{Table of hand-written variants (avoid, mixsym, protect, P+BS, srtier, \dots)
+and their SLO attainment: small changes of the form, large changes in attainment.
+Source: regime grid + earlier sweeps in \texttt{results/slo\_routing\_results.md}.}
+
+\section{Search Space Details}
+\label{app:space}
+\subsection{Feature Definitions and Router Implementation}
+\status{Exact definition of each feature in the simulator router and in the real router
+(prefix-match prediction for $\Pfeat$, what counts in $\BS$, tier comparison); the
+router-counter fix.}
+\subsection{Operator Vocabulary}
+\label{app:vocab}
+\status{Table like Pruner-Zero Table 10: op id, symbol, arity, definition, protected
+versions.}
+\subsection{Discovered Expressions}
+\status{Leaderboard: top expressions of each search with training fitness and
+held-out SLO attainment (sr\#351, sr\#180, the paper winner, \dots).}
+\subsection{Interpretation of the Discovered Policy}
+\status{Term-by-term reading; behaviour on synthetic routing situations.}
+
+\section{Genetic Programming Details}
+\label{app:gp}
+\status{Population, operators and probabilities, parsimony, size/depth limits,
+semantic-dedup scenario bank, ASHA rungs and $\eta$, budget, number of simulations,
+wall-clock and CPU cost, seeds; convergence curves.}
+
+\section{Simulator and Calibration}
+\label{app:calibration}
+\status{LLMServingSim configuration (cluster config with real KV capacity), calibration
+knobs, fitting procedure, validation tables (sim vs real per policy and load, held-out
+seed and policy), the known bias (P-heavy expressions).}
+
+\section{Workloads}
+\label{app:workloads}
+\subsection{Chat: ShareGPT}
+\status{Pool from LLMServingSim's generator (shibing624/sharegpt\_gpt4, Llama-3.1
+tokenizer, $\geq$256 input / $\geq$512 output tokens); 300 requests as published,
+extended to 4000 with the same generator settings (first 300 identical); multi-turn
+context; unfiltered pool as an ablation.}
+\subsection{Agents: SWE-bench Sessions}
+\status{50 sessions published with LLMServingSim (recorded with Qwen3-30B-A3B), calls
+per session, context lengths, tool times; closed-loop replay.}
+\subsection{Mixing, Arrivals and Regimes}
+\status{Tier assignment by application; Poisson rates; chat share; arrival window;
+per-regime LMETRIC knee (bisection); loads x1 / x1.25.}
+\subsection{Train / Test Split}
+\status{Fixed hash of conversation / session id, 30\,\% test; seeds 0--2 train,
+3--4 test.}
+\subsection{Realistic Trace (trace2)}
+\status{Alibaba Qwen chat + code traces, real arrivals, tiers, rates.}
+\subsection{Known Limitations of the Workloads}
+\status{Table from \texttt{results/slo\_routing\_results.md} (``Known weaknesses of the two
+datasets'').}
+
+\section{SLO Definition and Sensitivity}
+\label{app:slo}
+\status{Isolated-latency model (fit, accuracy), tier specs, floors; $k$ sweep table:
+per $k$ the LMETRIC knee and the gains at x1 / x1.25.}
+
+\section{Real Deployment Details}
+\label{app:deployment}
+\status{Engines and flags, router patch (sr-expr-q evaluates any expression of the
+grammar), replay client, cold caches per run, PolyServe re-implementation and tuning,
+run-to-run noise.}
+
+\section{Expanded Results}
+\label{app:results}
+\status{Per load and seed tables; per-tier attainment; TTFT / TPOT distributions;
+full regime-grid tables (9 regimes $\times$ 8 policies); trace2 results; GPU noise.}
+
+\end{document}
