@@ -16,6 +16,7 @@
 \usepackage{graphicx}
 \usepackage{subcaption}
 \usepackage{booktabs}
+\usepackage{multirow}
 \usepackage{hyperref}
 \newcommand{\theHalgorithm}{\arabic{algorithm}}
 
@@ -229,7 +230,7 @@ $\Pfeat(\BS + 8\Nloose + \Nstr)$.}
 \subsection{Setup}
 \label{sec:setup}
 \status{\textbf{Hardware / serving}: 4$\times$A40, one vLLM (yaullm) engine per GPU,
-Llama-3.1-8B bf16, prefix caching + chunked prefill, blitz-router with the policy patch.
+three Qwen3 and three Llama-3 models (bf16, each fits one A40), prefix caching + chunked prefill, blitz-router with the policy patch.
 \textbf{Workloads}: the chat (ShareGPT) and agentic (SWE-bench sessions) workloads
 published with LLMServingSim, mixed into two tiers; Poisson arrivals (chat requests,
 agent session starts), agent calls closed-loop with recorded tool times; 600\,s windows;
@@ -240,27 +241,49 @@ Second workload: Alibaba Qwen traces (trace2), real arrivals.
 agents $6\times$ / $4\times$ (floor 500\,ms).
 \textbf{Metrics}: SLO attainment, goodput (max load with $\geq$90\,\% / 95\,\% attainment),
 mean TTFT / TPOT, per-tier attainment.
-\textbf{Baselines}: LOAD, LMETRIC, PolyServe (re-implemented, latency model profiled on the
+\textbf{Baselines}: vLLM-LOAD, LMETRIC, PolyServe (re-implemented, latency model profiled on the
 A40s, SLO scale tuned on a training seed), P+BS (tier-unaware control), hand-written
 srtier.}
 
 \subsection{Main Results on the Real Cluster}
 \label{sec:main}
 \begin{table*}[t]
-\caption{SLO attainment (\%) on the real 4$\times$A40 cluster, held-out seeds and
-content, at x1 / x1.25 of each regime's LMETRIC knee.
-\status{RUNNING/TODO: paper GPU jobs (G25, G60, N25, N60). Columns: regime, load, LOAD,
-LMETRIC, PolyServe, P+BS, srtier, \method{}; plus goodput L@90 and TTFT/TPOT.}}
+\caption{SLO attainment (\%, higher is better) of routing policies on the real
+4$\times$A40 cluster (one engine per GPU) for three Qwen3 and three Llama-3 models.
+Strict share: fraction of requests in the strict (chat) tier; the rest are agentic
+SWE-bench calls. Held-out seeds and content; mean over x1 and x1.25 of each regime's
+LMETRIC knee. Best per column in bold.
+\status{RUNNING/TODO. Llama-3.1-8B: paper GPU jobs (G25, G60, N25, N60), 25\,\% and
+60\,\% only. Still needed per model: isolated-latency SLO model, calibration, knees of
+each regime, G and N jobs. Models must fit one A40 (48\,GB, bf16): sizes below are
+placeholders. 40\,\% regime not yet defined (grid has 25/50/60\,\%). Goodput and
+TTFT/TPOT for the same runs: \cref{app:results}. P+BS and srtier go to the ablation.}}
 \label{tab:main}
 \centering\small
 \begin{tabular}{llcccccc}
 \toprule
-Regime & Load & LOAD & LMETRIC & PolyServe & P+BS & srtier & \method{} \\
+\multirow{2}{*}{Strict share} & \multirow{2}{*}{Method}
+  & \multicolumn{3}{c}{Qwen3} & \multicolumn{3}{c}{Llama-3} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+ & & 4B & 8B & 14B & 3.2-1B & 3.2-3B & 3.1-8B \\
 \midrule
-25\,\% chat & x1    & & & & & & \\
-            & x1.25 & & & & & & \\
-60\,\% chat & x1    & & & & & & \\
-            & x1.25 & & & & & & \\
+\multirow{4}{*}{25\,\%}
+ & vLLM-LOAD   & & & & & & \\
+ & LMETRIC     & & & & & & \\
+ & PolyServe   & & & & & & \\
+ & \method{}   & & & & & & \\
+\midrule
+\multirow{4}{*}{40\,\%}
+ & vLLM-LOAD   & & & & & & \\
+ & LMETRIC     & & & & & & \\
+ & PolyServe   & & & & & & \\
+ & \method{}   & & & & & & \\
+\midrule
+\multirow{4}{*}{60\,\%}
+ & vLLM-LOAD   & & & & & & \\
+ & LMETRIC     & & & & & & \\
+ & PolyServe   & & & & & & \\
+ & \method{}   & & & & & & \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -302,16 +325,10 @@ Fig.~4): how often $\Nloose$ appears, multiplicative vs additive penalties.
 overrates P-heavy expressions (sr\#351 by 4--6.5 pp).}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-\section{Limitations}
-\label{sec:limitations}
-\status{4 GPUs, one model; agent sessions from LLMServingSim (50 SWE-bench sessions, 2
-repos, $\leq$20 calls, short tool times; recorded with Qwen3, served by Llama); ShareGPT
-pool filtered to long answers by its generator; Poisson arrivals; SLO multipliers are
-our choice (sensitivity in \cref{sec:ablation}); gain small on the realistic trace.}
-
 \section{Conclusion}
 \label{sec:conclusion}
-\status{3--4 sentences.}
+\status{3--4 sentences; last sentence points to limitations and future work
+(\cref{app:limitations}).}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section*{Software and Data}
@@ -416,5 +433,18 @@ run-to-run noise.}
 \label{app:results}
 \status{Per load and seed tables; per-tier attainment; TTFT / TPOT distributions;
 full regime-grid tables (9 regimes $\times$ 8 policies); trace2 results; GPU noise.}
+
+\section{Limitations and Future Work}
+\label{app:limitations}
+\subsection{Limitations}
+\status{4 GPUs, one engine per GPU, small models; agent sessions from LLMServingSim (50
+SWE-bench sessions, 2 repos, $\leq$20 calls, short tool times; recorded with Qwen3);
+ShareGPT pool filtered to long answers by its generator; Poisson arrivals; SLO
+multipliers are our choice (sensitivity in \cref{app:slo}); gain small on the realistic
+trace.}
+\subsection{Future Work}
+\status{Larger clusters and tensor-parallel models; more than two tiers; online
+re-search when the workload mix drifts; searching the scheduler (admission, preemption)
+next to the router; richer agent traces (e.g.\ OpenHands / SWE-agent trajectories).}
 
 \end{document}
