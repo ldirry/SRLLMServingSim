@@ -206,30 +206,12 @@ style. Rung sizes and operator set: take from the paper search.}}
 
 \subsection{Search Space}
 \label{sec:space}
-\status{Replica features as inputs (\cref{tab:features}): $\Pfeat$ (predicted uncached
-prefill tokens of $r$ on replica $i$, i.e.\ cache-aware cost), $\BS$ (running batch),
-$\Nstr$, $\Nsame$, $\Nloose$ (requests on $i$ with a stricter / same / looser SLO tier
-than $r$). Operators: add, sub, mul, protected div, sqrt, log, square (vocabulary in
-appendix~\ref{app:vocab}). Expression trees, max size 19, depth 7. LOAD and LMETRIC are
-points of this space. No old XP/D features.}
-
-\begin{table}[t]
-\caption{Inputs of the search space: features of replica $i$ as seen by request $r$.
-\status{exact definitions in appendix~\ref{app:space}.}}
-\label{tab:features}
-\centering\small
-\begin{tabular}{lp{0.72\columnwidth}}
-\toprule
-Feature & Meaning \\
-\midrule
-$\Pfeat$ & predicted prefill tokens of $r$ on $i$ (prompt minus cached prefix) \\
-$\BS$ & running batch size of $i$ \\
-$\Nstr$ & requests on $i$ with a stricter SLO tier than $r$ \\
-$\Nsame$ & requests on $i$ with the same tier as $r$ \\
-$\Nloose$ & requests on $i$ with a looser tier than $r$ \\
-\bottomrule
-\end{tabular}
-\end{table}
+\status{Replica features as inputs, defined in the text (exact definitions in
+appendix~\ref{app:space}): $\Pfeat$ (predicted uncached prefill tokens of $r$ on replica
+$i$, i.e.\ cache-aware cost), $\BS$ (running batch), $\Nstr$, $\Nsame$, $\Nloose$
+(requests on $i$ with a stricter / same / looser SLO tier than $r$). Operators: add, sub,
+mul, protected div, sqrt, log, square (vocabulary in appendix~\ref{app:vocab}).
+Expression trees, max size 19, depth 7. LOAD and LMETRIC are points of this space.}
 
 \subsection{Genetic Programming Framework}
 \label{sec:gp}
@@ -326,8 +308,15 @@ Train/test split by conversation and session (30\,\% held out).
 Second workload: Alibaba Qwen traces (trace2), real arrivals.
 \textbf{SLOs}: chat TTFT $3\times$ / TPOT $1.75\times$ isolated latency (floor 250\,ms),
 agents $6\times$ / $4\times$ (floor 500\,ms).
-\textbf{Metrics}: SLO attainment, goodput (max load with $\geq$90\,\% / 95\,\% attainment),
-mean TTFT / TPOT, per-tier attainment.
+\textbf{Metrics}: SLO attainment (share of requests meeting both TTFT and TPOT SLO);
+\emph{goodput} as in DistServe: the highest request rate at which $\geq$90\,\% of
+requests meet their SLO, per GPU; we interpolate the attainment-vs-load curve linearly
+between measured loads and report req/s per GPU and the gain over LMETRIC (95\,\% in
+the appendix); per-tier attainment; P50/P99 TTFT and TPOT per tier.}
+\status{Note: the knee is LMETRIC's 90\,\% point on the grid seeds, so LMETRIC's
+goodput is $\approx$x1 by construction; on held-out seeds it is measured again (e.g.\
+x1.01 for w600c60). Goodput needs the load sweep x0.5--x1.5; with only x1 / x1.25 it
+can only be bounded ($\geq$x1.25).
 \textbf{Baselines}: vLLM-LOAD, LMETRIC, PolyServe (re-implemented, latency model profiled on the
 A40s, SLO scale tuned on a training seed).}
 
@@ -389,6 +378,29 @@ attainment at every load (agent row; the grid reports only give the chat tier at
 x1--x1.5), and the w600c50 regime on the GPUs.}}
 \label{fig:attainment}
 \end{figure*}
+
+\begin{table}[t]
+\caption{Goodput (DistServe definition: highest rate with $\geq$90\,\% SLO attainment, per
+GPU) and P99 latency per tier at x1.25. Llama-3.1-8B, 60\,\% strict share, held-out
+workloads.
+\status{TODO: from the x0.5--x1.5 sweep of the paper GPU runs. Per-GPU goodput =
+(L@90 $\times$ knee rate) / 4. All models and shares: \cref{app:results}.}}
+\label{tab:goodput}
+\centering\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{2}{c}{Goodput} & \multicolumn{2}{c}{Chat P99 (ms)} & \multicolumn{2}{c}{Agent P99 (ms)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Method & req/s/GPU & vs.\ LMETRIC & TTFT & TPOT & TTFT & TPOT \\
+\midrule
+vLLM-LOAD & & & & & & \\
+LMETRIC   & & -- & & & & \\
+PolyServe & & & & & & \\
+\method{} & & & & & & \\
+\bottomrule
+\end{tabular}}
+\end{table}
 
 \subsection{Generalization Across Workload Regimes}
 \label{sec:regimes}
