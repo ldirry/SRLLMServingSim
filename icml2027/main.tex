@@ -361,7 +361,7 @@ per model: isolated-latency SLO model, calibration, knees of each regime, G and 
 Every model must fit one A40 (48\,GB) with room for KV cache. Qwen3-30B-A3B (the model
 that recorded the SWE-bench sessions) only in FP8 ($\approx$31\,GB); check that vLLM
 runs its FP8 MoE on Ampere. Goodput and TTFT/TPOT for the same runs:
-\cref{app:results}. Curves: \cref{fig:main-curves}; per tier: \cref{fig:tiers}.}}
+\cref{app:results}. Per-tier curves: \cref{fig:main-curves}.}}
 \label{tab:main}
 \centering\small
 \begin{tabular}{llccccc}
@@ -395,13 +395,16 @@ mean, +12.4 pp at x1--x1.25, goodput +42--44\,\%.}
 \begin{figure*}[t]
 \centering
 \includegraphics[width=\textwidth]{figures/fig_main_curves.pdf}
-\caption{End-to-end SLO attainment against request rate per GPU, for two strict shares
-(rows) and five models (columns), on held-out workloads. Goodput is the rate where a
-curve crosses the 90\,\% line (\cref{tab:goodput}).
+\caption{End-to-end SLO attainment of the tight tier (chat, top) and the loose tier
+(agents, bottom) against request rate per GPU, for five models (columns), at 60\,\%
+strict share on held-out workloads. All-request attainment and goodput:
+\cref{tab:main,tab:goodput}.
 \status{DRAFT, layout after SOLA Fig.~7. Only the Llama-3.1-8B column has data, from the
-simulator regime grid (jobs 10665/10666, 600\,s, seeds 3--4), \method{} = sr\#351
-stand-in. NEEDS per model: real-cluster load sweep (x0.75--x1.5 of the knee; both seeds
-at x1 / x1.25, one seed elsewhere), the paper winner, PolyServe.}}
+simulator regime grid (w600c60, jobs 10665/10666, seeds 3--4; chat tier only from the
+knee up), \method{} = sr\#351 stand-in. NEEDS per model: real-cluster load sweep
+(x0.75--x1.5 of the knee; both seeds at x1 / x1.25, one seed elsewhere) with per-tier
+attainment, the paper winner, PolyServe. 25\,\% strict share: same figure in the
+appendix.}}
 \label{fig:main-curves}
 \end{figure*}
 
@@ -451,21 +454,7 @@ simulator).}
 
 \subsection{Analysis}
 \label{sec:analysis}
-\begin{figure*}[t]
-\centering
-\includegraphics[width=\textwidth]{figures/fig_tiers.pdf}
-\caption{Where the gain comes from: SLO attainment of all requests, the chat tier and the
-agent tier against request rate per GPU (Llama-3.1-8B, 60\,\% strict share).
-\status{DRAFT from the simulator regime grid (w600c60, jobs 10665/10666), \method{} =
-sr\#351 stand-in. NEEDS: per-tier attainment at every load from the paper GPU runs
-(the grid reports give the chat tier only from x1 up, the agent tier not at all), the
-paper winner, PolyServe.}}
-\label{fig:tiers}
-\end{figure*}
-
-\status{Per-tier view in \cref{fig:tiers}: chat attainment is where \method{} gains, the
-agent tier is what it spends.
-(1) When does tier-aware routing pay off: prompt/output asymmetry between apps,
+\status{(1) When does tier-aware routing pay off: prompt/output asymmetry between apps,
 chat share, warm-up vs steady state (knee drops 31--45\,\% from 120 to 600\,s).
 (2) Operator/feature frequency among good expressions vs fitness (like Pruner-Zero
 Fig.~4): how often $\Nloose$ appears, multiplicative vs additive penalties.

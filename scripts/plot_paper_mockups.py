@@ -4,11 +4,11 @@
   python scripts/plot_paper_mockups.py --grid current/current_slurm_output.txt \
       --runs outputs/slo/sr --out icml2027/figures
 
-fig_main_curves: SLO attainment vs request rate per GPU, strict share (rows) x model
+fig_main_curves: SLO attainment vs request rate per GPU, tier (rows) x model
   (columns), SOLA-style. Only the Llama-3.1-8B column has data so far: the regime-grid
   reports (jobs 10665 / 10666, simulator, w600 regimes, seeds 3-4). SymRoute is a
   stand-in: sr#351, an earlier SR expression.
-fig_tiers: all requests / chat tier / agent tier for one model and share (analysis).
+  Rows: tight tier (chat) and loose tier (agents) at 60 % strict share.
   The reports give the chat tier at x1-x1.5 only; the agent panel stays empty until the
   per-tier numbers are exported.
 fig_convergence: one search (random init): every candidate (first workload and, if it
@@ -110,64 +110,42 @@ def target_line(ax):
     ax.set_yticks([0, 50, 90])
 
 
-def fig_main(grid: dict, out: Path):
-    """SOLA-style main figure: strict share (rows) x model (columns), absolute load."""
+def fig_main(grid: dict, out: Path, rg: str = "w600c60"):
+    """SOLA-style main figure: tight / loose tier (rows) x model (columns), absolute load."""
     from matplotlib.ticker import MaxNLocator
-    rows = [("w600c25", "25 %"), ("w600c60", "60 %")]
+    rows = [("chat", "Tight tier (chat)"), ("agent", "Loose tier (agents)")]
+    xs = per_gpu(rg)
     fig, axes = plt.subplots(len(rows), len(MODELS), figsize=(6.75, 2.75), sharey=True)
     for c, model in enumerate(MODELS):
-        for r, (rg, share) in enumerate(rows):
+        for r, (key, rname) in enumerate(rows):
             ax = axes[r][c]
             target_line(ax)
             if r == 0:
                 ax.set_title(model, fontsize=7)
             if c == 0:
-                ax.set_ylabel(f"strict share {share}\nSLO attainment (%)", fontsize=7)
+                ax.set_ylabel(f"{rname}\nSLO attainment (%)", fontsize=7)
             if model != DATA_MODEL:
                 ax.text(0.5, 0.45, "not run yet", ha="center", va="center",
                         transform=ax.transAxes, color=INK2, fontsize=7)
                 ax.set_xticks([])
                 continue
-            plot_methods(ax, per_gpu(rg), grid[rg]["overall"], legend=(r == 0))
+            ax.set_xlim(xs[0] - 0.06, xs[-1] + 0.06)
             ax.xaxis.set_major_locator(MaxNLocator(3))
             ax.tick_params(labelsize=6.5)
             if r == len(rows) - 1:
                 ax.set_xlabel("req/s per GPU", fontsize=7)
+            if key == "agent":
+                ax.text(0.5, 0.45, "not exported yet", ha="center", va="center",
+                        transform=ax.transAxes, color=INK2, fontsize=7)
+                continue
+            plot_methods(ax, xs, grid[rg][key], legend=(r == 0))
     h, l = axes[0][MODELS.index(DATA_MODEL)].get_legend_handles_labels()
     fig.legend(h, l, loc="upper center", ncol=4, bbox_to_anchor=(0.5, 1.0), fontsize=7)
-    fig.text(0.01, 0.005, "DRAFT: Llama-3.1-8B column = simulator regime grid (jobs 10665/10666, "
-             "600 s, held-out seeds 3-4), SymRoute = sr#351 stand-in; PolyServe and the other "
-             "models not run yet.", fontsize=5.5, color=INK2)
+    fig.text(0.01, 0.005, "DRAFT: Llama-3.1-8B = simulator regime grid (w600c60, jobs 10665/10666, "
+             "held-out seeds 3-4; chat tier only from the knee up), SymRoute = sr#351 stand-in; "
+             "agent tier, PolyServe and the other models not yet.", fontsize=5.3, color=INK2)
     fig.tight_layout(rect=(0, 0.03, 1, 0.92), w_pad=0.4, h_pad=0.6)
     save(fig, out / "fig_main_curves")
-
-
-def fig_tiers(grid: dict, out: Path, rg: str = "w600c60"):
-    """Analysis figure: all requests / chat tier / agent tier, one model and share."""
-    panels = [("overall", "All requests"), ("chat", "Chat tier (strict)"),
-              ("agent", "Agent tier (loose)")]
-    fig, axes = plt.subplots(1, 3, figsize=(6.75, 2.0), sharey=True, sharex=True)
-    xs = per_gpu(rg)
-    axes[0].set_xlim(xs[0] - 0.06, xs[-1] + 0.06)
-    for k, (key, title) in enumerate(panels):
-        ax = axes[k]
-        target_line(ax)
-        ax.set_title(title, fontsize=7.5)
-        ax.set_xlabel("req/s per GPU", fontsize=7)
-        ax.set_xticks(xs, [f"{x:.2f}" for x in xs], fontsize=6.5)
-        if key == "agent":
-            ax.text(0.5, 0.45, "per-tier numbers\nnot exported yet", ha="center",
-                    va="center", transform=ax.transAxes, color=INK2, fontsize=7)
-            continue
-        plot_methods(ax, xs, grid[rg][key], legend=(k == 0))
-    axes[0].set_ylabel("SLO attainment (%)", fontsize=7)
-    h, l = axes[0].get_legend_handles_labels()
-    fig.legend(h, l, loc="upper center", ncol=4, bbox_to_anchor=(0.5, 1.0), fontsize=7)
-    fig.text(0.01, 0.005, f"DRAFT: simulator, {rg} (60 % strict share), Llama-3.1-8B, jobs "
-             "10665/10666; SymRoute = sr#351 stand-in; chat tier only from the knee upward.",
-             fontsize=5.5, color=INK2)
-    fig.tight_layout(rect=(0, 0.04, 1, 0.88), w_pad=0.6)
-    save(fig, out / "fig_tiers")
 
 
 def load_events(run: Path):
@@ -323,7 +301,6 @@ def main():
     style()
     grid = parse_grid(Path(a.grid).read_text())
     fig_main(grid, Path(a.out))
-    fig_tiers(grid, Path(a.out))
     fig_conv(Path(a.runs), Path(a.out))
     fig_teaser(Path(a.tier_workload), Path(a.out))
 
