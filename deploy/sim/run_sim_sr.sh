@@ -111,6 +111,7 @@ REGIME_POLICIES=${REGIME_POLICIES:-"lmetric pbs pbsnl srtier"}
 REGIME_JOBS=${REGIME_JOBS:-24}
 REGIME_ARGS=${REGIME_ARGS:-}                      # e.g. "--shares 0.25 0.5 --loose api"
 REGIME_FAMILY=${REGIME_FAMILY:-trace}             # trace = Qwen chat + code/API | mix = ShareGPT + SWE-bench x window
+REGIME_OUT=${REGIME_OUT:-}                        # repo-relative; an earlier job's regime dir resumes it (knees, CSVs)
 SRTIER_EXPR="mul(P, add(BS, add(mul(8, N_looser), N_stricter)))"
 SR351_EXPR="sub(add(P, mul(add(add(N_looser, BS), P), P)), N_looser)"   # from-scratch winner, job 10627
 # Policies the calibration is fitted to (CAL_POLICIES) and only validated on
@@ -431,10 +432,11 @@ stage_regime() {
   pol_check $REGIME_POLICIES
   local pols=() p
   for p in $REGIME_POLICIES; do pols+=(--policy "$p=${SIM_POL[$p]}"); done
-  log "regime ($REGIME_FAMILY): $REGIME_POLICIES, $REGIME_JOBS parallel, calibration ${CALIBRATION:-none} ${REGIME_ARGS}"
+  local rout=${REGIME_OUT:-$OUT_REL/regime}
+  log "regime ($REGIME_FAMILY) -> $rout: $REGIME_POLICIES, $REGIME_JOBS parallel, calibration ${CALIBRATION:-none} ${REGIME_ARGS}"
   # shellcheck disable=SC2086
-  SIM_CALIBRATION=$CALIBRATION cexec python3 scripts/regime_grid.py "${src[@]}"     --iso-model "$ISO_MODEL" --out-dir "$OUT_REL/regime" --cluster-config "$CLUSTER_CONFIG"     --jobs "$REGIME_JOBS" "${pols[@]}" $REGIME_ARGS > "$OUT/regime_stdout.txt" 2>&1     || { tail -30 "$OUT/regime_stdout.txt"; die "regime grid failed"; }
-  cat "$OUT/regime/report.txt"
+  SIM_CALIBRATION=$CALIBRATION cexec python3 scripts/regime_grid.py "${src[@]}"     --iso-model "$ISO_MODEL" --out-dir "$rout" --cluster-config "$CLUSTER_CONFIG"     --jobs "$REGIME_JOBS" "${pols[@]}" $REGIME_ARGS > "$OUT/regime_stdout.txt" 2>&1     || { tail -30 "$OUT/regime_stdout.txt"; die "regime grid failed"; }
+  cat "$REPO/$rout/report.txt"
 }
 
 stage_real() {

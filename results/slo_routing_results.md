@@ -1136,6 +1136,47 @@ Grid: chat share of the requests 25 % (= the old mix) / 50 % / 60 % x arrival wi
 - Seeds: held-out seeds 3-4; 600 s uses seed 3 only (5x the requests per run).
 - Check: the 120 s / 25 % workloads are byte-identical to the old mix-L*-s* files.
 
+### Result (jobs 10663: 120 / 300 s, seeds 3-4; 10664: 600 s, seed 3; ~1.5 h each)
+
+Mean SLO % over loads x1-x1.4 of each regime's LMETRIC knee (the region where routing
+matters). L@90 is relative to the knee:
+
+| regime | knee req/s | LOAD | LMETRIC | P+BS | srtier | best rule | best − LMETRIC | L@90 LMETRIC → best |
+|---|---|---|---|---|---|---|---|---|
+| 120 s, 25 % chat (old mix) | 5.74 | 70.6 | 88.4 | 96.1 | 98.2 | avoid 98.7 | **+10.3** | x1.13 → ≥ x1.4 |
+| 120 s, 50 % | 4.64 | 62.9 | 79.0 | 86.2 | 86.7 | sr351 / sr180 91.0 | **+12.0** | x1.05 → x1.26 |
+| 120 s, 60 % (71 % actual) | 4.48 | 55.7 | 71.5 | 80.4 | 70.2 | P+BS 80.4 | +8.9 | x0.99 → x1.16 |
+| 300 s, 25 % | 4.98 | 56.6 | 83.7 | 88.1 | 93.2 | srtier 93.2 | +9.5 | x0.96 → x1.31 |
+| 300 s, 50 % | 2.82 | 80.8 | 96.3 | 95.0 | 99.2 | srtier 99.2 | +2.9 * | ≥ x1.4 |
+| 300 s, 60 % | 3.37 | 64.4 | 82.6 | 89.0 | 95.0 | avoid 95.4 | **+12.8** | x1.10 → x1.37 |
+| 600 s, 25 % | 3.94 | 53.2 | 83.5 | 92.0 | 91.0 | sr351 92.7 | +9.2 | x1.02 → x1.29 |
+| 600 s, 50 % | 2.64 | 73.8 | 93.9 | 95.5 | 98.6 | srtier 98.6 | +4.7 * | x1.32 → ≥ x1.4 |
+| 600 s, 60 % | 2.45 | 78.9 | 95.7 | 93.7 | 99.4 | avoid 99.5 | +3.8 * | x1.36 → ≥ x1.4 |
+
+\* The knee was estimated too low: LMETRIC is still ≥ 87 % at x1.4, so the grid does not reach the
+overload region. At x1.4, avoid / srtier are 99 % vs LMETRIC 88 % (600 s, 60 %). This is being
+re-run with x1.7 and x2, and the 600 s regimes also get seed 4.
+
+- **The old mix's gain is not a warm-up effect.** Over 10-minute steady state, the best rule is +9.2 pp
+  above the knee and L@90 is +26 % (25 % chat). srtier is +7.5 pp; at 300 s it is +9.5 pp and L@90 +36 %.
+- **The short window overstated capacity, not the gain.** LMETRIC's knee drops with the window:
+  - 25 % chat: 5.74 → 4.98 → 3.94 req/s (-31 %);
+  - 50 % / 60 % chat: -43 % / -45 %.
+
+  In steady state the cluster holds the agent load of ~45 concurrent sessions. The old x1
+  (8 req/s) is about 2x the steady-state knee.
+- **The tier features matter most when chat is not a small minority.**
+  - At 25 % chat the tier-free P+BS already gives most of the gain (600 s: +8.5 of +9.2).
+  - At 60 % chat P+BS is level with or below LMETRIC, and the tier rules add +6 pp over it (300 s: avoid 95.4 vs P+BS 89.0).
+  - This matches the trace2 grid, where the tier gain was largest at 63 % chat.
+- **No rule wins everywhere.**
+  - avoid / srtier / sr351 / sr180 / P+BS each top at least one regime.
+  - srtier is within ~2 pp of the best in 7 of 9 regimes. It collapses only at 120 s / 71 % chat (64 % at x1.2 vs sr351 89 %), where chat avoiding agents piles up chat.
+  - The from-scratch sr351 is within ~3 pp of the best everywhere. However, on the GPUs it gained only +2.6 (the simulator overrates P-heavy rules).
+- The workloads of the 120 s / 60 % regime are small: 14 agent sessions, and the drawn sessions were short, so the actual chat share is 71 %.
+- **Paper setting candidate:** 600 s windows (steady state) at 25 % and 60 % chat. One regime where P+BS
+  carries the gain and one where the tier features are needed.
+
 ### Known weaknesses of the two datasets (to fix or state in the paper)
 
 | issue | detail | consequence | fix |
