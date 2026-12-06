@@ -213,42 +213,52 @@ def save(fig, prefix: Path):
     print("wrote", f"{prefix}.pdf/.png")
 
 
-# Real 4xA40, old 120 s two-tier mix, x1.25 of the knee, mean of seeds 3-4
-# (job 10632, results/slo_routing_results.md): (all, chat T1, agent T2) SLO %.
-TEASER = [
-    ("vLLM-LOAD", C_LOAD, (62.1, 17, 78)),
-    ("LMETRIC", C_LMETRIC, (80.0, 28, 99)),
-    ("PolyServe", C_POLY, (77.0, 32, 93)),
-    ("SymRoute", C_SR, (90.9, 73, 98)),
-]
+def load_tiers(path: Path):
+    """Per request of a mixed workload: (app, prompt toks, output toks, TTFT SLO, TPOT SLO)."""
+    rows = []
+    for line in path.read_text().splitlines():
+        d = json.loads(line)
+        app = d.get("app") or ("agent" if "session_id" in d else "chat")
+        for s in d.get("sub_requests", [d]):
+            if s.get("ttft_slo_ms") is None:
+                continue
+            rows.append((app, s["input_toks"], s["output_toks"], s["ttft_slo_ms"],
+                         s["tpot_slo_ms"]))
+    return rows
 
 
-def fig_teaser(out: Path):
-    groups = ["chat tier\n(strict)", "agent tier\n(loose)", "all\nrequests"]
-    order = (1, 2, 0)
-    fig, ax = plt.subplots(figsize=(2.6, 2.0))
-    n = len(TEASER)
-    w = 0.8 / n
-    for k, (name, col, vals) in enumerate(TEASER):
-        xs = [g + (k - (n - 1) / 2) * w for g in range(len(groups))]
-        ys = [vals[i] for i in order]
-        ax.bar(xs, ys, width=w * 0.88, color=col, label=name, zorder=3)
-        if name in ("LMETRIC", "SymRoute"):  # label only the two the text compares
-            for x, y in zip(xs, ys):
-                ax.text(x, y + 1.5, f"{y:.0f}", ha="center", va="bottom", fontsize=5.5,
-                        color=INK)
-    ax.set_xticks(range(len(groups)), groups)
-    ax.set_ylim(0, 108)
-    ax.set_yticks([0, 25, 50, 75, 100])
-    ax.set_ylabel("SLO attainment (%)")
-    ax.grid(axis="y", color=GRID, lw=0.6, zorder=0)
-    ax.tick_params(axis="x", length=0)
-    fig.legend(*ax.get_legend_handles_labels(), loc="upper center", ncol=2, fontsize=6.5,
-               handlelength=1.0, columnspacing=0.8, bbox_to_anchor=(0.55, 1.0))
-    fig.text(0.01, 0.0, "DRAFT: real 4xA40, old 120 s mix (job 10632), x1.25 knee.\n"
-             "SymRoute stand-in = srtier.", fontsize=5, color=INK2)
-    fig.tight_layout(rect=(0, 0.06, 1, 0.84))
-    save(fig, out / "fig_teaser_tiers")
+def fig_teaser(wl: Path, out: Path):
+    """Figure 1(b): what the two tiers ask for (no results): per-request TTFT and TPOT SLO."""
+    import statistics as st
+    rows = load_tiers(wl)
+    tiers = [  # app, name, rule, face, edge, label position (TTFT s, TPOT ms)
+        ("chat", "chat (strict)", "TTFT 3x, TPOT 1.75x isolated", "white", INK, (0.215, 80)),
+        ("agent", "agent calls (loose)", "TTFT 6x, TPOT 4x isolated", "#9c9c9c", "#9c9c9c",
+         (0.215, 152)),
+    ]
+    fig, ax = plt.subplots(figsize=(2.6, 2.1))
+    for app, name, rule, face, edge, (lx, ly) in tiers:
+        r = [x for x in rows if x[0] == app]
+        ax.scatter([x[3] / 1000 for x in r], [x[4] for x in r], s=9, marker="s",
+                   facecolors=face, edgecolors=edge, linewidths=0.5, alpha=0.85,
+                   zorder=3 if app == "chat" else 2)
+        pin = st.median(x[1] for x in r)
+        pout = st.median(x[2] for x in r)
+        ax.text(lx, ly, f"{name}\n{rule}\nmedian {pin / 1000:.1f}k prompt / {pout:.0f} output tokens",
+                fontsize=5.5, color=INK, va="center", ha="left")
+    ax.set_xscale("log")
+    ax.set_xticks([0.25, 0.5, 1, 2, 4], ["0.25", "0.5", "1", "2", "4"])
+    ax.minorticks_off()
+    ax.set_xlim(0.2, 4.5)
+    ax.set_ylim(0, 175)
+    ax.set_yticks([0, 50, 100, 150])
+    ax.set_xlabel("TTFT SLO (s)")
+    ax.set_ylabel("TPOT SLO (ms)")
+    ax.grid(color=GRID, lw=0.5, zorder=0)
+    fig.text(0.01, 0.0, f"DRAFT: {wl.name}, old 120 s mix (same tier rules as the paper);\n"
+             "one square per request.", fontsize=4.8, color=INK2)
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    save(fig, out / "fig_teaser_slo")
 
 
 def main():
@@ -257,11 +267,12 @@ def main():
     ap.add_argument("--grid", default="current/current_slurm_output.txt")
     ap.add_argument("--runs", default="outputs/slo/sr")
     ap.add_argument("--out", default="icml2027/figures")
+    ap.add_argument("--tier-workload", default="workloads/slo/mix-L1-s3.jsonl")
     a = ap.parse_args()
     style()
     fig3(parse_grid(Path(a.grid).read_text()), Path(a.out))
     fig_conv(Path(a.runs), Path(a.out))
-    fig_teaser(Path(a.out))
+    fig_teaser(Path(a.tier_workload), Path(a.out))
 
 
 if __name__ == "__main__":

@@ -108,16 +108,17 @@ Points to \cref{fig:teaser}.}
 \label{fig:teaser-scenario}
 \end{subfigure}\hfill
 \begin{subfigure}[b]{0.37\textwidth}\centering
-\includegraphics[width=\linewidth]{figures/fig_teaser_tiers.pdf}
-\caption{Per-tier SLO attainment.
-\status{DRAFT: real cluster, old 120\,s mix (job 10632), x1.25, \method{} = srtier
-stand-in. NEEDS: paper runs (Llama-3.1-8B, 60\,\% strict share, x1.25) with the
-winner and a PolyServe run on the paper workloads.}}
-\label{fig:teaser-tiers}
+\includegraphics[width=\linewidth]{figures/fig_teaser_slo.pdf}
+\caption{Per-request SLOs of the two tiers.
+\status{DRAFT from the old mix workload (mix-L1-s3, same tier rules). NEEDS: redraw from
+a paper workload (e.g.\ w600c60-L1-s3, generated on the cluster) and with the final $k$.}}
+\label{fig:teaser-slo}
 \end{subfigure}
 \caption{(a) LMETRIC's score sees cache reuse and load but not the SLO tier of the
-requests on a replica. (b) Under LMETRIC the agents have slack while chat requests miss
-their SLO; \method{} moves part of that slack to the chat tier.}
+requests on a replica. (b) The two tiers ask for different things: chat requests have short
+prompts, long answers and a tight TPOT budget; agent calls have long, mostly cached prompts,
+short outputs and budgets two to four times looser. A request's TTFT budget scales with its
+isolated latency, so it varies within a tier.}
 \label{fig:teaser}
 \end{figure*}
 
