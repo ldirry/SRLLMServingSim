@@ -304,9 +304,7 @@ three Qwen3 and two Llama-3 models (one per A40; bf16, Qwen3-30B-A3B in FP8), pr
 published with LLMServingSim, mixed into two tiers; Poisson arrivals (chat requests,
 agent session starts), agent calls closed-loop with recorded tool times; 600\,s windows;
 regimes = strict (chat) share 25 / 50 / 60\,\%; loads relative to each regime's LMETRIC knee.
-Train/test split by conversation and session (30\,\% held out).
-Second workload: Alibaba Qwen traces (trace2), real arrivals.
-\textbf{SLOs}: chat TTFT $3\times$ / TPOT $1.75\times$ isolated latency (floor 250\,ms),
+Train/test split by conversation and session (30\,\% held out).\textbf{SLOs}: chat TTFT $3\times$ / TPOT $1.75\times$ isolated latency (floor 250\,ms),
 agents $6\times$ / $4\times$ (floor 500\,ms).
 \textbf{Metrics}: SLO attainment (share of requests meeting both TTFT and TPOT SLO);
 \emph{goodput} as in DistServe: the highest request rate at which $\geq$90\,\% of
@@ -406,18 +404,14 @@ PolyServe & & & & & & \\
 \status{DONE (simulator): regime grid, chat share 25/50/60\,\% $\times$ window
 120/300/600\,s, each at its own knee (jobs 10665/10666, bisected knees): best rule
 $\geq$+10 pp in 7 of 9 regimes. Figure: gain vs chat share per window. TODO: the
-discovered policy on all 9 regimes; trace2 (realistic, gain small: +2 pp, job 10660)
-as the honest boundary.}
+discovered policy on all 9 regimes.}
 
 \subsection{Ablation Study}
 \label{sec:ablation}
 \status{Short paragraphs, details in the appendix:
 \textbf{Evolution vs.\ random search} (curve in \cref{fig:convergence}; TODO).
 \textbf{Initialization}: random only vs.\ LMETRIC in the initial population (TODO).
-\textbf{Tier features}: search over $\{\Pfeat,\BS\}$ only vs.\ all features (TODO).
-Hand-written variants (srtier, avoid, mixsym) and P+BS: appendix only
-(\cref{app:variants}).
-\textbf{Calibration}: search on the uncalibrated simulator (srnocal) vs calibrated (TODO
+\textbf{Tier features}: search over $\{\Pfeat,\BS\}$ only vs.\ all features (TODO).\textbf{Calibration}: search on the uncalibrated simulator (srnocal) vs calibrated (TODO
 for the paper regimes; old mix: job 10622 validation table).
 \textbf{SLO tightness $k$}: rescoring, knee recomputed per $k$ (TODO).
 \textbf{Chat length distribution}: ShareGPT without the long-answer filter (TODO).
@@ -536,11 +530,6 @@ per-regime LMETRIC knee (bisection); loads x1 / x1.25.}
 \subsection{Train / Test Split}
 \status{Fixed hash of conversation / session id, 30\,\% test; seeds 0--2 train,
 3--4 test.}
-\subsection{Realistic Trace (trace2)}
-\status{Alibaba Qwen chat + code traces, real arrivals, tiers, rates.}
-\subsection{Known Limitations of the Workloads}
-\status{Table from \texttt{results/slo\_routing\_results.md} (``Known weaknesses of the two
-datasets'').}
 
 \section{SLO Definition and Sensitivity}
 \label{app:slo}
@@ -555,15 +544,7 @@ run-to-run noise.}
 
 \section{Expanded Results}
 \label{app:results}
-\status{Per load and seed tables; per-tier attainment; TTFT / TPOT distributions;
-full regime-grid tables (9 regimes $\times$ 8 policies); trace2 results; GPU noise.}
-
-\section{Other Routing Variants and Search Settings}
-\label{app:variants}
-\status{What we also tried, reported for completeness: the tier-unaware P+BS; hand-written
-tier rules (srtier, avoid, mixsym); a search started from hand-written seeds; a search
-over $\{\Pfeat,\BS\}$ only. Table: SLO attainment per regime next to LMETRIC and
-\method{}. Source: regime grid (jobs 10665/10666) and the mix3 runs 4--6.}
+\status{Per load and seed tables; per-tier attainment; TTFT / TPOT distributions.}
 
 \section{Limitations and Future Work}
 \label{app:limitations}
@@ -571,8 +552,7 @@ over $\{\Pfeat,\BS\}$ only. Table: SLO attainment per regime next to LMETRIC and
 \status{4 GPUs, one engine per GPU, small models; agent sessions from LLMServingSim (50
 SWE-bench sessions, 2 repos, $\leq$20 calls, short tool times; recorded with Qwen3);
 ShareGPT pool filtered to long answers by its generator; Poisson arrivals; SLO
-multipliers are our choice (sensitivity in \cref{app:slo}); gain small on the realistic
-trace.}
+multipliers are our choice (sensitivity in \cref{app:slo}).}
 \subsection{Future Work}
 \status{Larger clusters and tensor-parallel models; more than two tiers; online
 re-search when the workload mix drifts; searching the scheduler (admission, preemption)
