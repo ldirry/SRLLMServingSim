@@ -1,0 +1,49 @@
+% Figure 1(a): routing a chat request next to agent sessions (illustrative values).
+% Colors: srblue / lmorange / agentgray are defined in main.tex.
+\begin{tikzpicture}[font=\scriptsize, >={Stealth[length=2mm]}]
+\newcommand{\cq}[2]{\draw[fill=white] (#1+0.25,#2-0.13) rectangle ++(0.24,0.26);}
+\newcommand{\aq}[2]{\draw[fill=agentgray] (#1+0.25,#2-0.13) rectangle ++(0.5,0.26);}
+
+% request and router
+\node[draw, rounded corners, align=center, text width=1.55cm] (req) at (0,0)
+  {chat request $r$\\(strict tier)};
+\node[draw, rounded corners, align=center, text width=1.45cm, fill=gray!8] (router) at (2.3,0)
+  {router\\[1pt]$\arg\min_i S_i$};
+\draw[->] (req) -- (router);
+
+% column headers
+\node at (6.0,2.0) {replica queue};
+\node at (8.6,2.0) {$\Pfeat$};
+\node at (9.35,2.0) {$\BS$};
+\node at (10.05,2.0) {$\Nloose$};
+\node[align=center] at (11.15,2.05) {LMETRIC\\$\Pfeat\times\BS$};
+
+% replicas: box, GPU label, queue, feature values
+\foreach \y/\g in {1.35/1, 0.45/2, -0.45/3, -1.35/4} {
+  \draw[rounded corners] (4.0,\y-0.3) rectangle (7.95,\y+0.3);
+  \node[anchor=west] at (4.02,\y) {GPU \g};
+}
+\cq{4.75}{1.35}\cq{5.05}{1.35}\cq{5.35}{1.35}\aq{5.65}{1.35}
+\cq{4.75}{0.45}\cq{5.05}{0.45}\aq{5.35}{0.45}\aq{5.9}{0.45}\aq{6.45}{0.45}\aq{7.0}{0.45}
+\cq{4.75}{-0.45}\cq{5.05}{-0.45}\cq{5.35}{-0.45}
+\cq{4.75}{-1.35}\cq{5.05}{-1.35}\cq{5.35}{-1.35}\aq{5.65}{-1.35}\aq{6.2}{-1.35}
+
+\foreach \y/\p/\b/\l/\s in {1.35/1000/4/1/4000, -0.45/400/3/0/1200, -1.35/1000/5/2/5000} {
+  \node at (8.6,\y) {\p}; \node at (9.35,\y) {\b}; \node at (10.05,\y) {\l};
+  \node at (11.15,\y) {\s};
+}
+\node at (8.6,0.45) {150}; \node at (9.35,0.45) {6}; \node at (10.05,0.45) {4};
+\node[text=lmorange] at (11.15,0.45) {\textbf{900} (min)};
+\node[text=black!60] at (8.6,0.08) {\tiny prefix cached};
+
+% decisions
+\draw[->, very thick, lmorange, dashed] (router.east) -- (4.0,0.45);
+\draw[->, very thick, srblue] (router.east) -- (4.0,-0.45);
+\node[text=lmorange, anchor=south] at (3.35,0.5) {LMETRIC};
+\node[text=srblue, anchor=north] at (3.35,-0.5) {\method{}};
+
+% legend
+\cq{3.75}{-2.05}\node[anchor=west] at (4.3,-2.05) {chat request (strict)};
+\aq{6.15}{-2.05}\node[anchor=west] at (6.95,-2.05) {agent call, long prompt (loose)};
+\node[anchor=west, text=black!60] at (-0.8,-2.05) {illustrative values};
+\end{tikzpicture}

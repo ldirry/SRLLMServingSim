@@ -1,0 +1,40 @@
+% Figure 2: overview of the search (draft). Colors are defined in main.tex.
+\begin{tikzpicture}[font=\footnotesize, >={Stealth[length=2mm]},
+  box/.style={draw, rounded corners, align=center, text width=3.1cm, minimum height=1.5cm,
+              fill=gray!6},
+  io/.style={draw=black!50, dashed, rounded corners, align=center, text width=3.3cm,
+             minimum height=0.9cm},
+  res/.style={draw=srblue, thick, rounded corners, align=center, text width=2.9cm,
+              minimum height=1.0cm}]
+
+% search loop
+\node[box] (pop) at (0,0) {\textbf{Population}\\expression trees, e.g.\\
+  $\Pfeat\times(\BS+\Nloose)$};
+\node[box] (var) at (4.0,0) {\textbf{Variation}\\subtree crossover,\\node / subtree mutation};
+\node[box] (dedup) at (8.0,0) {\textbf{Semantic dedup}\\same choices on a bank of\\
+  routing situations $\Rightarrow$ skip};
+\node[box, text width=3.7cm] (fit) at (12.3,0) {\textbf{Fitness}: SLO attainment\\
+  on the calibrated simulator\\rung 1 $\to$ 2 $\to$ 3, top $1/\eta$ advance};
+
+\draw[->] (pop) -- (var);
+\draw[->] (var) -- (dedup);
+\draw[->] (dedup) -- (fit);
+\draw[->] (fit.south) -- ++(0,-0.55) -| node[pos=0.25, below] {selection by fitness} (pop.south);
+
+% inputs
+\node[io, text width=4.4cm] (feat) at (2.0,2.1) {features $\Pfeat,\BS,\Nstr,\Nsame,\Nloose$\\
+  operators $+,-,\times,\div,\sqrt{\cdot},\log$};
+\draw[->, black!60] (feat.south) -- ++(0,-0.3) -| (pop.north);
+\node[io] (cal) at (10.4,2.1) {\textbf{Calibration}\\one real run of LOAD + LMETRIC};
+\node[io] (wl) at (14.2,2.1) {\textbf{Training workloads}\\chat + agents, seeds 0--2};
+\draw[->, black!60] (cal.south) -- ++(0,-0.3) -| ([xshift=-7mm]fit.north);
+\draw[->, black!60] (wl.south) -- ++(0,-0.3) -| ([xshift=7mm]fit.north);
+
+% after the search
+\node[res] (win) at (17.6,0.85) {\textbf{Winner}\\one-line expression};
+\node[res] (hold) at (17.6,-0.55) {\textbf{Held-out check}\\test seeds and content};
+\node[res] (real) at (17.6,-1.95) {\textbf{Real router}\\4$\times$A40, vLLM engines};
+\draw[->] (fit.east) -- ++(0.35,0) |- (win.west);
+\draw[->] (win) -- (hold);
+\draw[->] (hold) -- (real);
+\end{tikzpicture}

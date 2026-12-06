@@ -213,6 +213,44 @@ def save(fig, prefix: Path):
     print("wrote", f"{prefix}.pdf/.png")
 
 
+# Real 4xA40, old 120 s two-tier mix, x1.25 of the knee, mean of seeds 3-4
+# (job 10632, results/slo_routing_results.md): (all, chat T1, agent T2) SLO %.
+TEASER = [
+    ("vLLM-LOAD", C_LOAD, (62.1, 17, 78)),
+    ("LMETRIC", C_LMETRIC, (80.0, 28, 99)),
+    ("PolyServe", C_POLY, (77.0, 32, 93)),
+    ("SymRoute", C_SR, (90.9, 73, 98)),
+]
+
+
+def fig_teaser(out: Path):
+    groups = ["chat tier\n(strict)", "agent tier\n(loose)", "all\nrequests"]
+    order = (1, 2, 0)
+    fig, ax = plt.subplots(figsize=(2.6, 2.0))
+    n = len(TEASER)
+    w = 0.8 / n
+    for k, (name, col, vals) in enumerate(TEASER):
+        xs = [g + (k - (n - 1) / 2) * w for g in range(len(groups))]
+        ys = [vals[i] for i in order]
+        ax.bar(xs, ys, width=w * 0.88, color=col, label=name, zorder=3)
+        if name in ("LMETRIC", "SymRoute"):  # label only the two the text compares
+            for x, y in zip(xs, ys):
+                ax.text(x, y + 1.5, f"{y:.0f}", ha="center", va="bottom", fontsize=5.5,
+                        color=INK)
+    ax.set_xticks(range(len(groups)), groups)
+    ax.set_ylim(0, 108)
+    ax.set_yticks([0, 25, 50, 75, 100])
+    ax.set_ylabel("SLO attainment (%)")
+    ax.grid(axis="y", color=GRID, lw=0.6, zorder=0)
+    ax.tick_params(axis="x", length=0)
+    fig.legend(*ax.get_legend_handles_labels(), loc="upper center", ncol=2, fontsize=6.5,
+               handlelength=1.0, columnspacing=0.8, bbox_to_anchor=(0.55, 1.0))
+    fig.text(0.01, 0.0, "DRAFT: real 4xA40, old 120 s mix (job 10632), x1.25 knee.\n"
+             "SymRoute stand-in = srtier.", fontsize=5, color=INK2)
+    fig.tight_layout(rect=(0, 0.06, 1, 0.84))
+    save(fig, out / "fig_teaser_tiers")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -223,6 +261,7 @@ def main():
     style()
     fig3(parse_grid(Path(a.grid).read_text()), Path(a.out))
     fig_conv(Path(a.runs), Path(a.out))
+    fig_teaser(Path(a.out))
 
 
 if __name__ == "__main__":
