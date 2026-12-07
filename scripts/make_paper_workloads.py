@@ -20,7 +20,7 @@ Used by deploy/sim/run_sim_sr.sh (WL_SET=paper) and deploy/real/run_real_eval.sh
   python scripts/make_paper_workloads.py --chat ~/sr_sim/src/sharegpt-llama-3.1-8b-4000.jsonl \\
       --agent ~/sr_sim/src/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl \\
       --iso-model configs/slo/A40_llama3.1-8b_iso.json --out-dir workloads/slo \\
-      --regimes w600c25 w600c60 --rel 1 1.25 --seeds 0 1 2 3 4
+      --regimes w600c25 w600c75 --rel 1 1.25 --seeds 0 1 2 3 4
 """
 from __future__ import annotations
 
@@ -38,6 +38,11 @@ REGIMES = {
     "w600c25": {"window": 600, "share": 0.25, "knee": 0.484},   # 3.87 req/s
     "w600c50": {"window": 600, "share": 0.50, "knee": 0.434},   # 3.47 req/s
     "w600c60": {"window": 600, "share": 0.60, "knee": 0.411},   # 3.29 req/s
+    # paper: trains on 25 % + 75 %, 50 % is the held-out share. Knee not measured yet:
+    #   SKIP_A=1 RESUME_B=10666 CHAT_POOL=sharegpt-llama-3.1-8b-4000.jsonl \\
+    #     SHARES="0.25 0.5 0.6 0.75" bash deploy/sim/submit_mix_grid.sh
+    # then put knees.json["w600c75"] here (x BASE_RATE).
+    "w600c75": {"window": 600, "share": 0.75, "knee": None},
 }
 
 
@@ -51,7 +56,7 @@ def main():
     p.add_argument("--agent", type=Path, required=True)
     p.add_argument("--iso-model", type=Path, required=True)
     p.add_argument("--out-dir", type=Path, required=True)
-    p.add_argument("--regimes", nargs="+", default=["w600c25", "w600c60"], choices=sorted(REGIMES))
+    p.add_argument("--regimes", nargs="+", default=["w600c25", "w600c75"], choices=sorted(REGIMES))
     p.add_argument("--rel", nargs="+", type=float, default=[1.0, 1.25], help="loads relative to the knee")
     p.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2, 3, 4])
     p.add_argument("--first-test-seed", type=int, default=3)
@@ -59,6 +64,9 @@ def main():
     p.add_argument("--force", action="store_true", help="rewrite existing files")
     a = p.parse_args()
     a.out_dir.mkdir(parents=True, exist_ok=True)
+    unknown = [n for n in a.regimes if REGIMES[n]["knee"] is None]
+    if unknown:
+        sys.exit(f"no LMETRIC knee for {unknown} yet: measure it first (see REGIMES)")
     for name in a.regimes:
         rg = REGIMES[name]
         for rel in a.rel:

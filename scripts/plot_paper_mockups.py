@@ -8,7 +8,8 @@ fig_main_curves: SLO attainment vs request rate per GPU, tier (rows) x model
   (columns), SOLA-style. Only the Llama-3.1-8B column has data so far: the regime-grid
   reports (jobs 10665 / 10666, simulator, w600 regimes, seeds 3-4). SymRoute is a
   stand-in: sr#351, an earlier SR expression.
-  Rows: tight tier (chat) and loose tier (agents) at 60 % strict share.
+  Rows: tight tier (chat) and loose tier (agents) at 50 % strict share (the share the
+  search never trains on; it trains on 25 % and 75 %).
   The reports give the chat tier at x1-x1.5 only; the agent panel stays empty until the
   per-tier numbers are exported.
 fig_convergence: one search (random init): every candidate (first workload and, if it
@@ -80,7 +81,7 @@ def parse_grid(text: str) -> dict:
 
 
 # Cluster request rate (req/s, 4 GPUs) at each regime's LMETRIC knee (jobs 10665/10666).
-KNEE_RPS = {"w600c25": 3.87, "w600c50": 3.47, "w600c60": 3.29}
+KNEE_RPS = {"w600c25": 3.87, "w600c50": 3.47, "w600c60": 3.29}   # w600c75: not measured yet
 N_GPU = 4
 MODELS = ["Qwen3-8B", "Qwen3-14B", "Qwen3-30B-A3B", "Llama-3.2-3B", "Llama-3.1-8B"]
 DATA_MODEL = "Llama-3.1-8B"   # the only model with runs so far (simulator)
@@ -110,7 +111,7 @@ def target_line(ax):
     ax.set_yticks([0, 50, 90])
 
 
-def fig_main(grid: dict, out: Path, rg: str = "w600c60"):
+def fig_main(grid: dict, out: Path, rg: str = "w600c50"):
     """SOLA-style main figure: tight / loose tier (rows) x model (columns), absolute load."""
     from matplotlib.ticker import MaxNLocator
     rows = [("chat", "Tight tier (chat)"), ("agent", "Loose tier (agents)")]
@@ -141,7 +142,7 @@ def fig_main(grid: dict, out: Path, rg: str = "w600c60"):
             plot_methods(ax, xs, grid[rg][key], legend=(r == 0))
     h, l = axes[0][MODELS.index(DATA_MODEL)].get_legend_handles_labels()
     fig.legend(h, l, loc="upper center", ncol=4, bbox_to_anchor=(0.5, 1.0), fontsize=7)
-    fig.text(0.01, 0.005, "DRAFT: Llama-3.1-8B = simulator regime grid (w600c60, jobs 10665/10666, "
+    fig.text(0.01, 0.005, "DRAFT: Llama-3.1-8B = simulator regime grid (w600c50, jobs 10665/10666, "
              "held-out seeds 3-4; chat tier only from the knee up), SymRoute = sr#351 stand-in; "
              "agent tier, PolyServe and the other models not yet.", fontsize=5.3, color=INK2)
     fig.tight_layout(rect=(0, 0.03, 1, 0.92), w_pad=0.4, h_pad=0.6)
@@ -243,9 +244,9 @@ def save(fig, prefix: Path):
 
 
 # Goodput (highest load with >= X % attainment) relative to LMETRIC, per model.
-# Llama-3.1-8B: simulator regime grid, w600c60, L@90 = LOAD x0.79, LMETRIC x1.01,
-# sr#351 x1.22 (jobs 10665/10666). Nothing yet at 99 %.
-GOODPUT = {90: {"Llama-3.1-8B": {"load": 0.79, "lmetric": 1.01, "sr351": 1.22}}, 99: {}}
+# Llama-3.1-8B: simulator regime grid, w600c50, L@90 = LOAD x0.59, LMETRIC x0.98,
+# sr#351 x1.17 (jobs 10665/10666). Nothing yet at 99 % (LOAD is < x0.5 even at 95 %).
+GOODPUT = {90: {"Llama-3.1-8B": {"load": 0.59, "lmetric": 0.98, "sr351": 1.17}}, 99: {}}
 
 
 def fig_goodput(out: Path):
@@ -279,7 +280,7 @@ def fig_goodput(out: Path):
     fig.legend([Patch(color=col) for _, _, col, _ in METHODS], [m[1] for m in METHODS],
                loc="upper center", ncol=2, fontsize=6.3, handlelength=1.0, columnspacing=0.8,
                bbox_to_anchor=(0.55, 1.0))
-    fig.text(0.01, 0.0, "DRAFT: only Llama-3.1-8B @90 %, simulator grid w600c60, SymRoute = "
+    fig.text(0.01, 0.0, "DRAFT: only Llama-3.1-8B @90 %, simulator grid w600c50, SymRoute = "
              "sr#351 stand-in.", fontsize=4.8, color=INK2)
     fig.tight_layout(rect=(0, 0.03, 1, 0.86), h_pad=0.4)
     save(fig, out / "fig_goodput")

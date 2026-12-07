@@ -113,7 +113,7 @@ Points to \cref{fig:teaser}.}
 \includegraphics[width=\linewidth]{figures/fig_teaser_slo.pdf}
 \caption{Per-request SLOs of the two tiers.
 \status{DRAFT from the old mix workload (mix-L1-s3, same tier rules). NEEDS: redraw from
-a paper workload (e.g.\ w600c60-L1-s3, generated on the cluster) and with the final $k$.}}
+a paper workload (e.g.\ w600c50-L1-s3, generated on the cluster) and with the final $k$.}}
 \label{fig:teaser-slo}
 \end{subfigure}
 \caption{(a) LMETRIC's score sees cache reuse and load but not the SLO tier of the
@@ -331,7 +331,12 @@ three Qwen3 and two Llama-3 models (one per A40; bf16, Qwen3-30B-A3B in FP8), pr
 \textbf{Workloads}: the chat (ShareGPT) and agentic (SWE-bench sessions) workloads
 published with LLMServingSim, mixed into two tiers; Poisson arrivals (chat requests,
 agent session starts), agent calls closed-loop with recorded tool times; 600\,s windows;
-regimes = strict (chat) share 25 / 50 / 60\,\%; loads relative to each regime's LMETRIC knee.
+regimes = strict (chat) share 25 / 50 / 75\,\%; loads relative to each regime's LMETRIC knee.
+\textbf{One search, no per-model tuning}: the simulator is calibrated once, on
+Llama-3.1-8B; the search runs once, on 25\,\% and 75\,\% (training seeds); its winner
+is deployed unchanged on all five models and all three shares. 50\,\% is never seen
+during the search, and four of the five models never run in the simulator. Per model we
+only fit the isolated-latency model (for the SLOs) and measure the knees.
 Train/test split by conversation and session (30\,\% held out).
 \textbf{SLOs}: chat TTFT $3\times$ / TPOT $1.75\times$ isolated latency (floor 250\,ms),
 agents $6\times$ / $4\times$ (floor 500\,ms).
@@ -342,7 +347,7 @@ between measured loads and report req/s per GPU and the gain over LMETRIC (95\,\
 the appendix); per-tier attainment; P50/P99 TTFT and TPOT per tier.}
 \status{Note: the knee is LMETRIC's 90\,\% point on the grid seeds, so LMETRIC's
 goodput is $\approx$x1 by construction; on held-out seeds it is measured again (e.g.\
-x1.01 for w600c60). Goodput needs the load sweep x0.5--x1.5; with only x1 / x1.25 it
+x0.98 for w600c50 in the simulator). Goodput needs the load sweep x0.5--x1.5; with only x1 / x1.25 it
 can only be bounded ($\geq$x1.25).
 \textbf{Baselines}: vLLM-LOAD, LMETRIC, PolyServe (re-implemented, latency model profiled on the
 A40s, SLO scale tuned on a training seed).}
@@ -353,7 +358,7 @@ replicas, one engine per A40 (no tensor parallelism). Chat requests come from Sh
 agent calls from SWE-bench sessions. A request's SLO is $k\times$ its isolated latency
 (chat: TTFT $3\times$, TPOT $1.75\times$, TTFT $\geq$250\,ms; agents: $6\times$,
 $4\times$, $\geq$500\,ms); the table gives the median per request. Knee: LMETRIC's
-90\,\% load at 25 / 50 / 60\,\% strict share.
+90\,\% load at 25 / 50 / 75\,\% strict share.
 \status{Llama-3.1-8B from the existing isolated-latency fit and regime grid (SLO medians
 from an old-mix workload with the same rules). NEEDS per model: isolated-latency fit,
 knee bisection per strict share.}}
@@ -364,7 +369,7 @@ knee bisection per strict share.}}
 \toprule
  & & \multicolumn{2}{c}{Median SLO, TTFT / TPOT (ms)} & Knee (req/s/GPU) \\
 \cmidrule(lr){3-4}
-Model & Weights & Chat (strict) & Agents (loose) & 25 / 50 / 60\,\% \\
+Model & Weights & Chat (strict) & Agents (loose) & 25 / 50 / 75\,\% \\
 \midrule
 Qwen3-8B      & bf16 & & & \\
 Qwen3-14B     & bf16 & & & \\
@@ -382,10 +387,13 @@ Llama-3.1-8B  & bf16 & 316 / 50 & 500 / 117 & 0.97 / 0.87 / 0.82 \\
 4$\times$A40 cluster (one engine per GPU) for three Qwen3 and two Llama-3 models.
 Strict share: fraction of requests in the strict (chat) tier; the rest are agentic
 SWE-bench calls. Held-out seeds and content; mean over x1 and x1.25 of each regime's
-LMETRIC knee. Best per column and strict share in bold.
-\status{RUNNING/TODO. Llama-3.1-8B: paper GPU jobs (G25, G60, N25, N60), 25\,\% and
-60\,\% only; 50\,\% needs the w600c50 regime (knee x0.434 from the grid). Still needed
-per model: isolated-latency SLO model, calibration, knees of each regime, G and N jobs.
+LMETRIC knee. Best per column and strict share in bold. The search trains on 25 and
+75\,\% only (on the Llama-3.1-8B simulator); 50\,\% and the other four models are unseen.
+\status{TODO. The 75\,\% knee is not measured yet (simulator grid, resume job 10666 with
+share 0.75; then \texttt{make\_paper\_workloads.py}), so the paper search and the GPU jobs
+(G25, G75, N25, N75; plus w600c50, knee x0.434) wait for it. Still needed per model:
+isolated-latency SLO model, knees of each regime, G and N jobs (no calibration: the
+simulator is only used for the search).
 Every model must fit one A40 (48\,GB) with room for KV cache. Qwen3-30B-A3B (the model
 that recorded the SWE-bench sessions) only in FP8 ($\approx$31\,GB); check that vLLM
 runs its FP8 MoE on Ampere. Goodput and TTFT/TPOT for the same runs:
@@ -409,10 +417,10 @@ LMETRIC     & 50\,\% & & & & & \\
 PolyServe   & 50\,\% & & & & & \\
 \method{}   & 50\,\% & & & & & \\
 \midrule
-vLLM-LOAD   & 60\,\% & & & & & \\
-LMETRIC     & 60\,\% & & & & & \\
-PolyServe   & 60\,\% & & & & & \\
-\method{}   & 60\,\% & & & & & \\
+vLLM-LOAD   & 75\,\% & & & & & \\
+LMETRIC     & 75\,\% & & & & & \\
+PolyServe   & 75\,\% & & & & & \\
+\method{}   & 75\,\% & & & & & \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -424,15 +432,15 @@ mean, +12.4 pp at x1--x1.25, goodput +42--44\,\%.}
 \centering
 \includegraphics[width=\textwidth]{figures/fig_main_curves.pdf}
 \caption{End-to-end SLO attainment of the tight tier (chat, top) and the loose tier
-(agents, bottom) against request rate per GPU, for five models (columns), at 60\,\%
-strict share on held-out workloads. All-request attainment and goodput:
+(agents, bottom) against request rate per GPU, for five models (columns), at 50\,\%
+strict share, a share the search never saw, on held-out workloads. All-request attainment and goodput:
 \cref{tab:main} and \cref{fig:goodput}.
 \status{DRAFT, layout after SOLA Fig.~7. Only the Llama-3.1-8B column has data, from the
-simulator regime grid (w600c60, jobs 10665/10666, seeds 3--4; chat tier only from the
+simulator regime grid (w600c50, jobs 10665/10666, seeds 3--4; chat tier only from the
 knee up), \method{} = sr\#351 stand-in. NEEDS per model: real-cluster load sweep
 (x0.75--x1.5 of the knee; both seeds at x1 / x1.25, one seed elsewhere) with per-tier
-attainment, the paper winner, PolyServe. 25\,\% strict share: same figure in the
-appendix.}}
+attainment, the paper winner, PolyServe. 25\,\% and 75\,\% strict share: same
+figure in the appendix.}}
 \label{fig:main-curves}
 \end{figure*}
 
@@ -440,9 +448,9 @@ appendix.}}
 \centering
 \includegraphics[width=\columnwidth]{figures/fig_goodput.pdf}
 \caption{Goodput relative to LMETRIC: the highest request rate at which $\geq$90\,\%
-(top) or $\geq$99\,\% (bottom) of requests meet their SLO, at 60\,\% strict share,
+(top) or $\geq$99\,\% (bottom) of requests meet their SLO, at 50\,\% strict share,
 held-out workloads.
-\status{DRAFT after SOLA Fig.~8; only Llama-3.1-8B @90\,\% (simulator grid w600c60,
+\status{DRAFT after SOLA Fig.~8; only Llama-3.1-8B @90\,\% (simulator grid w600c50,
 \method{} = sr\#351 stand-in). NEEDS: load sweep per model on the real cluster; 99\,\%
 needs low loads too. Absolute goodput (req/s/GPU) and P99 TTFT / TPOT per tier:
 \cref{app:results}.}}
@@ -454,7 +462,7 @@ needs low loads too. Absolute goodput (req/s/GPU) and P99 TTFT / TPOT per tier:
 \status{DONE (simulator): regime grid, chat share 25/50/60\,\% $\times$ window
 120/300/600\,s, each at its own knee (jobs 10665/10666, bisected knees): best rule
 $\geq$+10 pp in 7 of 9 regimes. Figure: gain vs chat share per window. TODO: the
-discovered policy on all 9 regimes.}
+discovered policy on all regimes, with 75\,\% added to the grid.}
 
 \subsection{Ablation Study}
 \label{sec:ablation}
@@ -469,7 +477,7 @@ tier): appendix~\ref{app:slo} / \ref{app:results}.}
 
 \begin{table}[t]
 \caption{Ablation of the search. Held-out SLO attainment (\%, simulator, mean over x1 and
-x1.25) of the expression each variant selects, at 25\,\% and 60\,\% strict share;
+x1.25) of the expression each variant selects, at 50\,\% (unseen) and 75\,\% strict share;
 $\Delta$: mean gain over LMETRIC. All variants get the same simulation budget.
 \status{TODO, CPU jobs (one search each, same budget and seeds as the main search). The
 uncalibrated row: search on the uncalibrated simulator, winner evaluated on the real
@@ -479,7 +487,7 @@ cluster (Llama-3.1-8B), next to the calibrated winner.}}
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{lccc}
 \toprule
-Variant & 25\,\% & 60\,\% & $\Delta$ (pp) \\
+Variant & 50\,\% & 75\,\% & $\Delta$ (pp) \\
 \midrule
 \method{} (full)                         & & & \\
 \midrule

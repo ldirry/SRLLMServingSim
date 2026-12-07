@@ -1,7 +1,8 @@
 #!/bin/bash
 # The paper runs on two regimes of the ShareGPT + SWE-bench mix (scripts/make_paper_workloads.py):
 #   w600c25  600 s window, 25 % chat: the tier-unaware P+BS carries most of the gain
-#   w600c60  600 s window, 60 % chat: the tier features are needed
+#   w600c75  600 s window, 75 % chat: few agents left to route chat around
+# (w600c50 is never trained on: the held-out share, evaluated on the GPUs only)
 # each at x1 / x1.25 of its LMETRIC 90 % knee (regime grid, jobs 10665 / 10666).
 # Content split: seeds 0-2 = train conversations / sessions, seeds 3-4 = held-out test ones.
 #
@@ -12,21 +13,21 @@
 #                  both regimes; LMETRIC warm start + random trees, generic operators only
 #                  (no hand-written tier terms). Held out in the simulator: seeds 3-4, next to
 #                  LMETRIC, LOAD, P+BS, avoid, mixsym, srtier, sr351. ~6 h.
-#   G25 G60  GPU   one per regime: LMETRIC, P+BS, srtier, sr351 at x1 / x1.25, seeds 3-4
+#   G25 G75  GPU   one per regime: LMETRIC, P+BS, srtier, sr351 at x1 / x1.25, seeds 3-4
 #                  (16 runs of 10 min + drain, ~5 h each); --exclusive, so no simulation
 #                  shares the node with a real run.
-#   N25 N60  GPU   the SR winner (label srnew) on the same workloads, after S and its G job;
+#   N25 N75  GPU   the SR winner (label srnew) on the same workloads, after S and its G job;
 #                  the report merges G's baselines (~1.5 h each).
 #
 # Overrides: SR_SEED_SET (lmetric | none = random trees only), SR_BUDGET_MIN (240),
-#   GPU_POLICIES ("lmetric pbs srtier sr351"), REGIMES ("w600c25 w600c60"), GPU_TIME (08:00:00),
+#   GPU_POLICIES ("lmetric pbs srtier sr351"), REGIMES ("w600c25 w600c75"), GPU_TIME (08:00:00),
 #   SKIP_GPU=1 (only S), SKIP_SR=1 (only the G jobs).
 set -euo pipefail
 REPO=${REPO:-$HOME/SRLLMServingSim}
 cd "$REPO"
 CAL=${CALIBRATION:-configs/calibration/real_10619.json}
 POOL=${PAPER_CHAT_POOL:-sharegpt-llama-3.1-8b-4000.jsonl}
-REGIMES=${REGIMES:-"w600c25 w600c60"}
+REGIMES=${REGIMES:-"w600c25 w600c75"}
 GPU_POLICIES=${GPU_POLICIES:-"lmetric pbs srtier sr351"}
 GPU_TIME=${GPU_TIME:-08:00:00}
 [ -s "$CAL" ] || { echo "calibration $CAL not found" >&2; exit 1; }

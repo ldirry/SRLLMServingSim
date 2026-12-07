@@ -66,7 +66,7 @@ WL_SET=${WL_SET:-mix}
 #         use the held-out test conversations / sessions. Same files as the simulator's.
 case $WL_SET in mix|trace|trace2|paper) ;; *) echo "WL_SET must be mix, trace, trace2 or paper" >&2; exit 1 ;; esac
 WLP=$WL_SET                                   # workload names: <WLP>-L<load>-s<seed>
-PAPER_REGIME=${PAPER_REGIME:-w600c60}         # WL_SET=paper: w600c25 | w600c50 | w600c60
+PAPER_REGIME=${PAPER_REGIME:-w600c75}         # WL_SET=paper: w600c25 | w600c50 | w600c60 | w600c75
 PAPER_CHAT_POOL=${PAPER_CHAT_POOL:-$HOME/sr_sim/src/sharegpt-llama-3.1-8b-4000.jsonl}
 if [ "$WL_SET" = paper ]; then
   WLP=$PAPER_REGIME

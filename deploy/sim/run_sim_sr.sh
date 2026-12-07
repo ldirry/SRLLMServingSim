@@ -73,7 +73,7 @@ WL_SET=${WL_SET:-mix}
 #         600 s, PAPER_REGIMES at their LMETRIC knee; seeds 0-2 train content, 3-4 test content
 case $WL_SET in mix|trace|trace2|paper) ;; *) echo "WL_SET must be mix, trace, trace2 or paper" >&2; exit 1 ;; esac
 WLP=$WL_SET                                       # workload names: <WLP>-L<load>-s<seed>
-PAPER_REGIMES=${PAPER_REGIMES:-"w600c25 w600c60"} # WL_SET=paper: workload names <regime>-L<rel>-s<seed>
+PAPER_REGIMES=${PAPER_REGIMES:-"w600c25 w600c75"} # WL_SET=paper: workload names <regime>-L<rel>-s<seed>
 PAPER_CHAT_POOL=${PAPER_CHAT_POOL:-sharegpt-llama-3.1-8b-4000.jsonl}   # in $SIMWORK/src
 [ "$WL_SET" = paper ] && WLP=${PAPER_REGIMES%% *}
 STAGE_LIST=" $STAGES "
