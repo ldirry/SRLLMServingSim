@@ -40,11 +40,9 @@ REGIMES = {
     "w600c25": {"window": 600, "share": 0.25, "knee": 0.484},   # 3.87 req/s
     "w600c50": {"window": 600, "share": 0.50, "knee": 0.434},   # 3.47 req/s
     "w600c60": {"window": 600, "share": 0.60, "knee": 0.411},   # 3.29 req/s
-    # paper: trains on 25 % + 75 %, 50 % is the held-out share. Knee not measured yet:
-    #   SKIP_A=1 RESUME_B=10666 CHAT_POOL=sharegpt-llama-3.1-8b-4000.jsonl \\
-    #     SHARES="0.25 0.5 0.6 0.75" bash deploy/sim/submit_mix_grid.sh
-    # then put knees.json["w600c75"] here (x BASE_RATE).
-    "w600c75": {"window": 600, "share": 0.75, "knee": None},
+    # paper: trains on 25 % + 75 %, 50 % is the held-out share. 75 % knee: job 10669
+    # (10666 resumed with share 0.75, bisected); actual chat share of the requests 77 %.
+    "w600c75": {"window": 600, "share": 0.75, "knee": 0.381},   # 3.05 req/s
 }
 
 
