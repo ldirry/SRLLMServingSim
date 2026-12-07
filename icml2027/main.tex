@@ -208,10 +208,14 @@ style. Rung sizes and operator set: take from the paper search.}}
 \label{sec:space}
 \status{Replica features as inputs, defined in the text (exact definitions in
 appendix~\ref{app:space}): $\Pfeat$ (predicted uncached prefill tokens of $r$ on replica
-$i$, i.e.\ cache-aware cost), $\BS$ (running batch), $\Nstr$, $\Nsame$, $\Nloose$
-(requests on $i$ with a stricter / same / looser SLO tier than $r$). Operators: add, sub,
-mul, protected div, sqrt, log, square (vocabulary in appendix~\ref{app:vocab}).
-Expression trees, max size 19, depth 7. LOAD and LMETRIC are points of this space.}
+$i$, i.e.\ cache-aware cost), $\BS$ (requests on $i$, waiting + running, plus $r$
+itself), $\Nstr$, $\Nsame$, $\Nloose$ (requests on $i$ with a stricter / same / looser
+SLO tier than $r$; $\Nstr+\Nsame+\Nloose+1=\BS$, as in \texttt{serving/core/router.py}).
+Operators: add, sub, mul, protected div, sqrt, log, square (vocabulary in
+appendix~\ref{app:vocab}). Expression trees, max size 19, depth 7. LMETRIC
+($\Pfeat\times\BS$) is a point of this space; LOAD ($4\,N_{\text{wait}}+N_{\text{run}}$) is
+not, since no feature separates waiting from running requests. CHECK: the real router
+(blitz-router patch) uses the same $\BS$ definition.}
 
 \subsection{Genetic Programming Framework}
 \label{sec:gp}
@@ -277,7 +281,31 @@ evaluation, budget, parallelism.}
 \label{sec:discovered}
 \status{TODO (paper SR job): the winner, simplified; interpretation term by term
 (cache-aware prefill cost $\times$ load, plus a penalty for looser-tier requests on the
-replica, \dots). Search progress in \cref{fig:convergence}.}
+replica, \dots). Search progress in \cref{fig:convergence}; top expressions in
+\cref{tab:expressions}.}
+
+\begin{table}[t]
+\caption{Discovered expressions (lower score wins), next to LMETRIC in the same grammar.
+Fitness: mean SLO attainment over the training workloads (simulator); held-out: test
+seeds and content, simulator; $\Delta$: vs.\ LMETRIC on the same workloads.
+\status{TODO: top 3--5 distinct expressions of the paper search (\texttt{final.txt},
+\texttt{leaderboard.txt}), simplified by hand; size = tree nodes. vLLM-LOAD is not in the
+grammar (\cref{sec:space}) and appears only as a held-out reference.}}
+\label{tab:expressions}
+\centering\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+Expression & Size & Fitness & Held-out & $\Delta$ (pp) \\
+\midrule
+LMETRIC: $\Pfeat\times\BS$ & 3 & & & -- \\
+\midrule
+\method{} \#1 (winner) & & & & \\
+\method{} \#2 & & & & \\
+\method{} \#3 & & & & \\
+\bottomrule
+\end{tabular}}
+\end{table}
 
 \begin{figure}[t]
 \centering
@@ -398,7 +426,7 @@ mean, +12.4 pp at x1--x1.25, goodput +42--44\,\%.}
 \caption{End-to-end SLO attainment of the tight tier (chat, top) and the loose tier
 (agents, bottom) against request rate per GPU, for five models (columns), at 60\,\%
 strict share on held-out workloads. All-request attainment and goodput:
-\cref{tab:main,tab:goodput}.
+\cref{tab:main} and \cref{fig:goodput}.
 \status{DRAFT, layout after SOLA Fig.~7. Only the Llama-3.1-8B column has data, from the
 simulator regime grid (w600c60, jobs 10665/10666, seeds 3--4; chat tier only from the
 knee up), \method{} = sr\#351 stand-in. NEEDS per model: real-cluster load sweep
@@ -408,28 +436,18 @@ appendix.}}
 \label{fig:main-curves}
 \end{figure*}
 
-\begin{table}[t]
-\caption{Goodput (DistServe definition: highest rate with $\geq$90\,\% SLO attainment, per
-GPU) and P99 latency per tier at x1.25. Llama-3.1-8B, 60\,\% strict share, held-out
-workloads.
-\status{TODO: from the x0.5--x1.5 sweep of the paper GPU runs. Per-GPU goodput =
-(L@90 $\times$ knee rate) / 4. All models and shares: \cref{app:results}.}}
-\label{tab:goodput}
-\centering\small
-\resizebox{\columnwidth}{!}{%
-\begin{tabular}{lcccccc}
-\toprule
- & \multicolumn{2}{c}{Goodput} & \multicolumn{2}{c}{Chat P99 (ms)} & \multicolumn{2}{c}{Agent P99 (ms)} \\
-\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
-Method & req/s/GPU & vs.\ LMETRIC & TTFT & TPOT & TTFT & TPOT \\
-\midrule
-vLLM-LOAD & & & & & & \\
-LMETRIC   & & -- & & & & \\
-PolyServe & & & & & & \\
-\method{} & & & & & & \\
-\bottomrule
-\end{tabular}}
-\end{table}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_goodput.pdf}
+\caption{Goodput relative to LMETRIC: the highest request rate at which $\geq$90\,\%
+(top) or $\geq$99\,\% (bottom) of requests meet their SLO, at 60\,\% strict share,
+held-out workloads.
+\status{DRAFT after SOLA Fig.~8; only Llama-3.1-8B @90\,\% (simulator grid w600c60,
+\method{} = sr\#351 stand-in). NEEDS: load sweep per model on the real cluster; 99\,\%
+needs low loads too. Absolute goodput (req/s/GPU) and P99 TTFT / TPOT per tier:
+\cref{app:results}.}}
+\label{fig:goodput}
+\end{figure}
 
 \subsection{Generalization Across Workload Regimes}
 \label{sec:regimes}
@@ -440,17 +458,65 @@ discovered policy on all 9 regimes.}
 
 \subsection{Ablation Study}
 \label{sec:ablation}
-\status{Short paragraphs, details in the appendix:
-\textbf{Evolution vs.\ random search} (curve in \cref{fig:convergence}; TODO).
-\textbf{Initialization}: random only vs.\ LMETRIC in the initial population (TODO).
-\textbf{Tier features}: search over $\{\Pfeat,\BS\}$ only vs.\ all features (TODO).
-\textbf{Calibration}: search on the uncalibrated simulator (srnocal) vs calibrated (TODO
-for the paper regimes; old mix: job 10622 validation table).
-\textbf{SLO tightness $k$}: rescoring, knee recomputed per $k$ (TODO).
-\textbf{Chat length distribution}: ShareGPT without the long-answer filter (TODO).
-\textbf{Arrival burstiness}: Gamma arrivals (TODO, simulator).
-\textbf{Third application / replicas per tier}: 3 tiers on 4 vs 8 replicas (TODO,
-simulator).}
+\status{Text per row of \cref{tab:ablation}: what each component buys (quality) and
+\cref{tab:cost} (what it costs). Expected story: random search with the same budget stays
+near LMETRIC; without dedup / successive halving the budget buys far fewer distinct
+candidates; $\{\Pfeat,\BS\}$ only finds P+BS-like rules and misses the chat gain;
+$\{\Pfeat,\BS,\Nloose\}$ $\approx$ full (redundancy, \cref{sec:space}); the uncalibrated
+simulator picks a worse winner (evaluated on the real cluster).
+SLO tightness $k$ (rescoring) and robustness (unfiltered ShareGPT, Gamma arrivals, third
+tier): appendix~\ref{app:slo} / \ref{app:results}.}
+
+\begin{table}[t]
+\caption{Ablation of the search. Held-out SLO attainment (\%, simulator, mean over x1 and
+x1.25) of the expression each variant selects, at 25\,\% and 60\,\% strict share;
+$\Delta$: mean gain over LMETRIC. All variants get the same simulation budget.
+\status{TODO, CPU jobs (one search each, same budget and seeds as the main search). The
+uncalibrated row: search on the uncalibrated simulator, winner evaluated on the real
+cluster (Llama-3.1-8B), next to the calibrated winner.}}
+\label{tab:ablation}
+\centering\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+Variant & 25\,\% & 60\,\% & $\Delta$ (pp) \\
+\midrule
+\method{} (full)                         & & & \\
+\midrule
+random search, same budget               & & & \\
+w/o semantic deduplication               & & & \\
+w/o successive halving                   & & & \\
+features $\{\Pfeat,\BS\}$ only           & & & \\
+features $\{\Pfeat,\BS,\Nloose\}$         & & & \\
+random init (no LMETRIC in population)   & & & \\
+uncalibrated simulator                   & & & \\
+\midrule
+LMETRIC (reference)                      & & & -- \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[t]
+\caption{Search cost. Candidates: variations proposed; skipped: rejected before simulation
+as duplicates (same routing decisions on the situation bank) or invalid; simulated:
+distinct policies run on the simulator.
+\status{TODO: from \texttt{search\_stats.json} (counters added to
+\texttt{sr\_search.py}) and \texttt{progress.log}; CPU-h = simulations $\times$ mean
+simulation time. Random search: no dedup, no halving.}}
+\label{tab:cost}
+\centering\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+ & Candidates & Skipped & Simulated & Simulations & CPU-h \\
+\midrule
+\method{} (full)            & & & & & \\
+w/o semantic dedup          & & & & & \\
+w/o successive halving      & & & & & \\
+random search               & & & & & \\
+\bottomrule
+\end{tabular}}
+\end{table}
 
 \subsection{Analysis}
 \label{sec:analysis}
@@ -458,8 +524,23 @@ simulator).}
 chat share, warm-up vs steady state (knee drops 31--45\,\% from 120 to 600\,s).
 (2) Operator/feature frequency among good expressions vs fitness (like Pruner-Zero
 Fig.~4): how often $\Nloose$ appears, multiplicative vs additive penalties.
-(3) Sim-to-real fidelity: simulated vs real attainment per policy; the simulator
-overrates P-heavy expressions (sr\#351 by 4--6.5 pp).}
+(3) Sim-to-real fidelity (\cref{fig:fidelity}): calibration cuts the mean
+$|\text{sim}-\text{real}|$ from 3.5--4.3 to 1.1--1.5 pp, also on a held-out seed and a
+policy it was not fitted on (job 10619/10622); the ranking of policies is the same in sim
+and real; the simulator overrates P-heavy expressions (sr\#351 by 4--6.5 pp at
+x1--x1.25).}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{figures/fig_fidelity.pdf}
+\caption{Simulated vs.\ real SLO attainment of the same policies and workloads (held-out
+seeds), with the calibrated simulator. Points near the diagonal mean the search's fitness
+predicts the real cluster.
+\status{DRAFT: old 120\,s mix, LMETRIC and sr\#351 (jobs 10622/10632). NEEDS: paper
+workloads and the paper winner; uncalibrated simulator as a second marker set (same
+runs, \texttt{SIM\_CALIBRATION} unset).}}
+\label{fig:fidelity}
+\end{figure}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Conclusion}

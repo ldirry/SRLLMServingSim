@@ -242,6 +242,81 @@ def save(fig, prefix: Path):
     print("wrote", f"{prefix}.pdf/.png")
 
 
+# Goodput (highest load with >= X % attainment) relative to LMETRIC, per model.
+# Llama-3.1-8B: simulator regime grid, w600c60, L@90 = LOAD x0.79, LMETRIC x1.01,
+# sr#351 x1.22 (jobs 10665/10666). Nothing yet at 99 %.
+GOODPUT = {90: {"Llama-3.1-8B": {"load": 0.79, "lmetric": 1.01, "sr351": 1.22}}, 99: {}}
+
+
+def fig_goodput(out: Path):
+    """SOLA Fig. 8 style: goodput normalized to LMETRIC, per model, at 90 / 99 %."""
+    fig, axes = plt.subplots(2, 1, figsize=(3.25, 2.9), sharex=True)
+    n = len(METHODS)
+    w = 0.8 / n
+    for a, (thr, data) in zip(axes, GOODPUT.items()):
+        a.grid(axis="y", color=GRID, lw=0.6, zorder=0)
+        a.axhline(1.0, color=INK2, lw=0.8, ls=(0, (2, 2)), zorder=1)
+        for k, (lab, name, col, mk) in enumerate(METHODS):
+            xs, ys = [], []
+            for g, model in enumerate(MODELS):
+                v = data.get(model, {})
+                if lab in v and "lmetric" in v:
+                    xs.append(g + (k - (n - 1) / 2) * w)
+                    ys.append(v[lab] / v["lmetric"])
+            a.bar(xs, ys, width=w * 0.88, color=col, label=name, zorder=3)
+        for g, model in enumerate(MODELS):
+            if model not in data:
+                a.text(g, 0.25, "not run", ha="center", va="center", color=INK2, fontsize=5.5)
+        a.set_xlim(-0.6, len(MODELS) - 0.4)
+        a.set_ylim(0, 1.45)
+        a.set_yticks([0, 0.5, 1.0])
+        a.set_ylabel(f"goodput @{thr} %\n(x LMETRIC)", fontsize=7)
+        a.tick_params(labelsize=6.5)
+    axes[-1].set_xticks(range(len(MODELS)), [m.replace("-", "-\n", 1) for m in MODELS],
+                        fontsize=6.3)
+    axes[-1].tick_params(axis="x", length=0)
+    from matplotlib.patches import Patch
+    fig.legend([Patch(color=col) for _, _, col, _ in METHODS], [m[1] for m in METHODS],
+               loc="upper center", ncol=2, fontsize=6.3, handlelength=1.0, columnspacing=0.8,
+               bbox_to_anchor=(0.55, 1.0))
+    fig.text(0.01, 0.0, "DRAFT: only Llama-3.1-8B @90 %, simulator grid w600c60, SymRoute = "
+             "sr#351 stand-in.", fontsize=4.8, color=INK2)
+    fig.tight_layout(rect=(0, 0.03, 1, 0.86), h_pad=0.4)
+    save(fig, out / "fig_goodput")
+
+
+# Held-out simulated vs real SLO attainment (%), calibrated simulator (real_10619),
+# loads x0.5 / x0.75 / x1 / x1.25, old 120 s mix (results/slo_routing_results.md,
+# "The simulator now predicts the real router", jobs 10622 / 10632).
+FIDELITY = {
+    "lmetric": ([99.2, 97.1, 82.1, 78.7], [99.7, 96.0, 84.4, 80.0]),
+    "sr351": ([99.8, 99.3, 97.5, 85.9], [99.7, 97.9, 93.4, 79.4]),
+}
+
+
+def fig_fidelity(out: Path):
+    fig, ax = plt.subplots(figsize=(3.0, 2.6))
+    ax.plot([70, 100], [70, 100], color=INK2, lw=0.8, ls=(0, (2, 2)), zorder=1)
+    ax.fill_between([70, 100], [67, 97], [73, 103], color=GRID, zorder=0, lw=0)
+    for lab, name, col, mk in METHODS:
+        if lab not in FIDELITY:
+            continue
+        sim, real = FIDELITY[lab]
+        ax.scatter(sim, real, s=26, color=col, marker=mk, edgecolors="white",
+                   linewidths=0.6, label=name, zorder=3)
+    ax.set_xlim(70, 101)
+    ax.set_ylim(70, 101)
+    ax.set_xlabel("simulated SLO attainment (%)", fontsize=7)
+    ax.set_ylabel("real SLO attainment (%)", fontsize=7)
+    ax.text(71, 98.5, "shaded: within 3 pp", fontsize=6, color=INK2)
+    ax.tick_params(labelsize=6.5)
+    ax.legend(loc="lower right", fontsize=6.3)
+    fig.text(0.01, 0.0, "DRAFT: calibrated simulator, old 120 s mix (jobs 10622/10632);\n"
+             "uncalibrated points and the paper workloads not yet.", fontsize=4.8, color=INK2)
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
+    save(fig, out / "fig_fidelity")
+
+
 def load_tiers(path: Path):
     """Per request of a mixed workload: (app, prompt toks, output toks, TTFT SLO, TPOT SLO)."""
     rows = []
@@ -301,6 +376,8 @@ def main():
     style()
     grid = parse_grid(Path(a.grid).read_text())
     fig_main(grid, Path(a.out))
+    fig_goodput(Path(a.out))
+    fig_fidelity(Path(a.out))
     fig_conv(Path(a.runs), Path(a.out))
     fig_teaser(Path(a.tier_workload), Path(a.out))
 

@@ -357,6 +357,8 @@ class Search:
             self.random_init = 0
             self.ops = list(self.OPS)
         self.n_sims = self.n_failed = self.n_rejected = 0
+        # variations dropped before simulation (search-cost table of the paper)
+        self.n_dup = self.n_oversize = 0
         self.t0 = time.time()
         self.progress = (self.run_dir / "progress.log").open("a", buffering=1)
         # one line per finished simulation, for the convergence plot
@@ -391,12 +393,14 @@ class Search:
 
     def add_cand(self, tree, origin) -> Cand | None:
         if size(tree) > MAX_SIZE or depth(tree) > MAX_DEPTH:
+            self.n_oversize += 1
             return None
         sig = signature(tree)
         if sig is None:
             self.n_rejected += 1
             return None
         if sig in self.by_sig:
+            self.n_dup += 1      # same routing decisions as an earlier candidate
             return None
         c = Cand(len(self.cands), tree, origin, sig)
         self.cands.append(c)
@@ -650,7 +654,13 @@ class Search:
                     tag = res.get("failed") or f"{res['slo_pct']:.1f}%"
                     self.status(f"#{c.id} {wl} {tag} ({wall:.0f}s, {gb:.2f} GB) {c.expr}")
         self.log(f"SEARCH done: {self.n_sims} sims, {len(self.cands)} candidates, "
-                 f"{self.n_failed} failed sims, {self.n_rejected} invalid expressions rejected")
+                 f"{self.n_failed} failed sims, {self.n_rejected} invalid expressions rejected, "
+                 f"{self.n_dup} duplicates skipped, {self.n_oversize} over the size limit")
+        (self.run_dir / "search_stats.json").write_text(json.dumps(
+            {"sims": self.n_sims, "candidates": len(self.cands), "failed_sims": self.n_failed,
+             "invalid": self.n_rejected, "duplicates_skipped": self.n_dup,
+             "oversize": self.n_oversize, "wall_min": round((time.time() - self.t0) / 60, 1),
+             "jobs": self.args.jobs}, indent=1))
 
     def write_winner(self):
         """winner.txt = best searched expression other than srtier (the one
