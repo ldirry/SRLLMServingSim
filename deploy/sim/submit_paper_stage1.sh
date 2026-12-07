@@ -70,6 +70,10 @@ for p in $POLICIES; do
     || { echo "no ~/sr_real/bin/router-$p: bash deploy/real/run_real_eval.sh setup" >&2; exit 1; }
 done
 [ -s "$HOME/sr_sim/src/$POOL" ] || { echo "no ~/sr_sim/src/$POOL (bash deploy/sim/make_sharegpt_pool.sh)" >&2; exit 1; }
+# the model the GPU jobs will load (same resolution as deploy/real/run_real_eval.sh)
+MD=$(bash -c 'source <(sed -n "/^WORK=/,/^SERVED_NAME=/p" deploy/real/run_real_eval.sh); echo "$MODEL_DIR"')
+[ -s "$MD/config.json" ] || { echo "no model in $MD (no config.json): bash deploy/real/run_real_eval.sh setup" >&2; exit 1; }
+echo "model: $MD"
 [ -s "outputs/cluster/$GRID_JOB/regime/knees.json" ] \
   || { echo "no outputs/cluster/$GRID_JOB/regime/knees.json (GRID_JOB=<600 s grid job>)" >&2; exit 1; }
 mkdir -p "$STATE"

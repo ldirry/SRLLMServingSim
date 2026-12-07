@@ -54,7 +54,16 @@ set -euo pipefail
 REPO=${REPO:-$HOME/SRLLMServingSim}           # this repository, branch `claude`
 WORK=${WORK:-$HOME/sr_real}                   # clones, venv, binaries, model, workloads, runs
 MODEL_ID=${MODEL_ID:-meta-llama/Llama-3.1-8B}
-MODEL_DIR=${MODEL_DIR:-$WORK/models/${MODEL_ID##*/}}   # one folder per model id
+if [ -z "${MODEL_DIR:-}" ]; then
+  MODEL_DIR=$WORK/models/${MODEL_ID##*/}                # one folder per model id
+  # Same weights from the ungated mirror (unsloth/Meta-Llama-3.1-8B, README): use it when
+  # the gated default has no model, so jobs do not depend on an exported MODEL_ID.
+  if [ "$MODEL_ID" = meta-llama/Llama-3.1-8B ] && [ ! -s "$MODEL_DIR/config.json" ] \
+     && [ -s "$WORK/models/Meta-Llama-3.1-8B/config.json" ]; then
+    MODEL_ID=unsloth/Meta-Llama-3.1-8B
+    MODEL_DIR=$WORK/models/Meta-Llama-3.1-8B
+  fi
+fi
 SERVED_NAME=${SERVED_NAME:-llama-3.1-8b}
 POLICIES=${POLICIES:-"load lmetric srtier"}
 # Workload set: mix = ShareGPT + SWE-bench (2 min) | trace = Qwen-Bailian traces (10 min;
