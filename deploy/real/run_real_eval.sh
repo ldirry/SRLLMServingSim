@@ -438,6 +438,19 @@ experiment() {
     [ -s "$run/iso_real.json" ] && CALIBRATE=0   # reuse the real-GPU latency fit
   fi
   if [[ " $POLICIES " == *" polyserve "* ]]; then
+    # POLYSERVE_REUSE=1: latency model and SLO scale of a BASE_RUN's PolyServe (same
+    # engines and regime), so a load-sweep job neither profiles nor tunes again
+    if [ "${POLYSERVE_REUSE:-0}" = 1 ]; then
+      for b in $BASE_RUN; do
+        if [ -z "$POLYSERVE_MODEL_ENV" ] && [ -s "$b/polyserve/polyserve_model.env" ]; then
+          POLYSERVE_MODEL_ENV=$b/polyserve/polyserve_model.env
+        fi
+        if [ -z "$POLYSERVE_SLO_SCALE" ] && [ -s "$b/polyserve/summary.txt" ]; then
+          POLYSERVE_SLO_SCALE=$(sed -n 's/^SLO scale: \([0-9.]*\).*/\1/p' "$b/polyserve/summary.txt" | head -1)
+        fi
+      done
+      log "polyserve: reusing model ${POLYSERVE_MODEL_ENV:-none} and SLO scale ${POLYSERVE_SLO_SCALE:-none} from BASE_RUN"
+    fi
     polyserve_prepare "$run"
   fi
 
