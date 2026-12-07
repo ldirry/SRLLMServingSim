@@ -12,7 +12,9 @@ knees). Loads are relative to that knee (x1 = LMETRIC at ~90 % SLO), so
 Content split: seeds < --first-test-seed (default 3) use the train conversations and
 sessions only, the other seeds the held-out test ones (make_mixed_workload.py --split).
 The search trains on seeds 0-2; seeds 3-4 (test content and test arrival times) are
-held out, in the simulator and on the GPUs.
+held out, in the simulator and on the GPUs. --val-seeds (seed 5 in submit_paper.sh) are
+the GPU validation set that picks SymRoute among the search's top 3: new arrival times,
+but train content, so the test conversations stay unseen until the final evaluation.
 
 Used by deploy/sim/run_sim_sr.sh (WL_SET=paper) and deploy/real/run_real_eval.sh
 (WL_SET=paper): same script, pools and SLO model -> byte-identical files.
@@ -60,6 +62,8 @@ def main():
     p.add_argument("--rel", nargs="+", type=float, default=[1.0, 1.25], help="loads relative to the knee")
     p.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2, 3, 4])
     p.add_argument("--first-test-seed", type=int, default=3)
+    p.add_argument("--val-seeds", nargs="*", type=int, default=[],
+                   help="validation seeds: train content even if >= --first-test-seed")
     p.add_argument("--test-frac", type=float, default=0.3)
     p.add_argument("--force", action="store_true", help="rewrite existing files")
     a = p.parse_args()
@@ -74,7 +78,7 @@ def main():
                 out = a.out_dir / f"{name}-L{rel:g}-s{seed}.jsonl"
                 if out.exists() and out.stat().st_size > 0 and not a.force:
                     continue      # deterministic; never rewrite under a running job
-                split = "train" if seed < a.first_test_seed else "test"
+                split = "train" if seed < a.first_test_seed or seed in a.val_seeds else "test"
                 cmd = [sys.executable, str(HERE / "make_mixed_workload.py"),
                        "--chat", str(a.chat), "--agent", str(a.agent), "--iso-model", str(a.iso_model),
                        "--duration", str(rg["window"]),

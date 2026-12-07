@@ -197,8 +197,8 @@ a one-line router expression, no learned model at serving time.}
 \resizebox{\textwidth}{!}{\input{figures/fig_overview}}
 \caption{Overview of \method{}. Expression trees over replica and tier features are varied,
 deduplicated by their routing decisions, and scored by SLO attainment on a calibrated
-simulator with successive halving; the winner is checked on held-out workloads and runs
-as a one-line expression in the real router.
+simulator with successive halving. The top 3 run once on the real cluster on validation
+workloads; the best one is \method{}, a one-line expression in the real router.
 \status{DRAFT (TikZ, figures/fig\_overview.tex); compare with the SymRoute slides for
 style. Rung sizes and operator set: take from the paper search.}}
 \label{fig:overview}
@@ -227,7 +227,7 @@ not, since no feature separates waiting from running requests. CHECK: the real r
 \REQUIRE features $\mathcal{V}=\{\Pfeat,\BS,\Nstr,\Nsame,\Nloose\}$, operators $\mathcal{O}$,
   constants $\mathcal{C}$; training workload rungs $W_0,\dots,W_{R-1}$; promotion rate $\eta$;
   $J$ parallel workers; time budget $T$; bank $\Sigma$ of synthetic routing situations;
-  parsimony weight $\lambda$
+  parsimony weight $\lambda$; validation workloads $W_{\text{val}}$ on the real cluster
 \ENSURE routing expression $e^\star$ (lower score wins)
 \STATE $\mathcal{P}\gets\emptyset$; \quad $\mathcal{S}\gets\emptyset$ \COMMENT{candidates, seen signatures}
 \STATE $Q_{\text{init}}\gets n$ random trees of depth 3--5 (optionally plus LMETRIC $\Pfeat\times\BS$)
@@ -251,7 +251,9 @@ not, since no feature separates waiting from running requests. CHECK: the real r
   \ENDIF
   \STATE on each finished simulation: $F_r(c)\gets$ mean SLO attainment of $c$ over $W_0\cup\dots\cup W_r$
 \ENDWHILE
-\STATE $e^\star\gets$ among candidates at the deepest rung reached, $\arg\max_c F_r(c)-\lambda\,|c|$
+\STATE $E\gets$ top 3 candidates at the deepest rung reached, by $F_r(c)-\lambda\,|c|$
+\STATE $e^\star\gets\arg\max_{e\in E}$ SLO attainment of $e$ on $W_{\text{val}}$ (real cluster)
+\COMMENT{selection}
 \STATE \textbf{return} $e^\star$
 \end{algorithmic}
 \end{algorithm}
@@ -266,7 +268,13 @@ every rung as references; they are never bred or ranked.
 that choose the same replica on every situation of a fixed bank of synthetic routing
 situations are the same policy and are simulated once.
 \textbf{Asynchronous successive halving}: a candidate first runs one rung of workloads;
-only the top $1/\eta$ advance. Workers never wait for a generation barrier.}
+only the top $1/\eta$ advance. Workers never wait for a generation barrier.
+\textbf{Selection on the real cluster}: the simulator ranks candidates, but it can
+overrate some (sr\#351 by 4--6.5 pp), so the top 3 by training fitness run once on the
+GPUs on a validation set (new arrival seed, training conversations, x1 / x1.25 of both
+training shares; Llama-3.1-8B; 16 runs, $\approx$4 GPU-h), and the best becomes
+\method{}. Test workloads are never used for any choice
+(\texttt{scripts/select\_validated.py} refuses them).}
 
 \subsection{Fitness on a Calibrated Simulator}
 \label{sec:fitness}
@@ -285,24 +293,25 @@ replica, \dots). Search progress in \cref{fig:convergence}; top expressions in
 \cref{tab:expressions}.}
 
 \begin{table}[t]
-\caption{Discovered expressions (lower score wins), next to LMETRIC in the same grammar.
-Fitness: mean SLO attainment over the training workloads (simulator); held-out: test
-seeds and content, simulator; $\Delta$: vs.\ LMETRIC on the same workloads.
-\status{TODO: top 3--5 distinct expressions of the paper search (\texttt{final.txt},
-\texttt{leaderboard.txt}), simplified by hand; size = tree nodes. vLLM-LOAD is not in the
-grammar (\cref{sec:space}) and appears only as a held-out reference.}}
+\caption{The search's top 3 expressions (lower score wins), next to LMETRIC in the same
+grammar. Fitness: mean SLO attainment over the training workloads (simulator). Val.:
+on the real cluster, validation workloads; the best becomes \method{}. $\Delta$: vs.\
+LMETRIC on the validation workloads.
+\status{TODO: \texttt{sr/top.json} (fitness), \texttt{sr/selection.md} (validation),
+expressions simplified by hand; size = tree nodes. Held-out simulator numbers
+(\texttt{final.txt}) go to the appendix: test results belong to \cref{tab:main} only.}}
 \label{tab:expressions}
 \centering\small
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{lcccc}
 \toprule
-Expression & Size & Fitness & Held-out & $\Delta$ (pp) \\
+Expression & Size & Fitness & Val. & $\Delta$ (pp) \\
 \midrule
 LMETRIC: $\Pfeat\times\BS$ & 3 & & & -- \\
 \midrule
-\method{} \#1 (winner) & & & & \\
-\method{} \#2 & & & & \\
-\method{} \#3 & & & & \\
+Rank 1 & & & & \\
+Rank 2 & & & & \\
+Rank 3 & & & & \\
 \bottomrule
 \end{tabular}}
 \end{table}
@@ -337,7 +346,10 @@ Llama-3.1-8B; the search runs once, on 25\,\% and 75\,\% (training seeds); its w
 is deployed unchanged on all five models and all three shares. 50\,\% is never seen
 during the search, and four of the five models never run in the simulator. Per model we
 only fit the isolated-latency model (for the SLOs) and measure the knees.
-Train/test split by conversation and session (30\,\% held out).
+Train/test split by conversation and session (30\,\% held out). Three disjoint uses:
+search (seeds 0--2, train content, simulator), selection (seed 5, train content, real
+cluster, Llama-3.1-8B, 25 and 75\,\%), test (seeds 3--4, held-out content, real cluster,
+all models and shares).
 \textbf{SLOs}: chat TTFT $3\times$ / TPOT $1.75\times$ isolated latency (floor 250\,ms),
 agents $6\times$ / $4\times$ (floor 500\,ms).
 \textbf{Metrics}: SLO attainment (share of requests meeting both TTFT and TPOT SLO);

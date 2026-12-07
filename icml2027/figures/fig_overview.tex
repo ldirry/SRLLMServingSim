@@ -31,9 +31,9 @@
 \draw[->, black!60] (wl.south) -- ++(0,-0.3) -| ([xshift=7mm]fit.north);
 
 % after the search
-\node[res] (win) at (17.6,0.85) {\textbf{Winner}\\one-line expression};
-\node[res] (hold) at (17.6,-0.55) {\textbf{Held-out check}\\test seeds and content};
-\node[res] (real) at (17.6,-1.95) {\textbf{Real router}\\4$\times$A40, vLLM engines};
+\node[res] (win) at (17.6,0.85) {\textbf{Top 3}\\by training fitness};
+\node[res] (hold) at (17.6,-0.55) {\textbf{GPU validation}\\best one = SymRoute};
+\node[res] (real) at (17.6,-1.95) {\textbf{Real router}\\one-line expression};
 \draw[->] (fit.east) -- ++(0.35,0) |- (win.west);
 \draw[->] (win) -- (hold);
 \draw[->] (hold) -- (real);

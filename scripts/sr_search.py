@@ -683,6 +683,16 @@ class Search:
                 "cluster_config": self.args.cluster_config}
         (self.run_dir / "winner.txt").write_text(w.expr + "\n")
         (self.run_dir / "winner.json").write_text(json.dumps(info, indent=1))
+        # GPU validation (deploy/sim/submit_paper.sh): the top --finalists by TRAINING fitness
+        # go to the real cluster on a validation seed; scripts/select_validated.py picks
+        # SymRoute among them. Ranked on training workloads only, never on held-out ones.
+        top = new[: self.args.finalists]
+        for k, c in enumerate(top, 1):
+            (self.run_dir / f"top{k}.txt").write_text(c.expr + "\n")
+        (self.run_dir / "top.json").write_text(json.dumps(
+            [{"rank": k, "id": c.id, "expr": c.expr, "size": c.size, "rung": c.rung_done(),
+              "fitness": c.fitness(c.rung_done()), "lmetric_fitness": self.lm(c.rung_done())}
+             for k, c in enumerate(top, 1)], indent=1))
         self.log(f"WINNER #{w.id} {w.expr}: rung {r} fitness {w.fitness(r):.1f} "
                  f"(LMETRIC {self.lm(r):.1f}); srtier rank {rank_srtier}")
         return rows
