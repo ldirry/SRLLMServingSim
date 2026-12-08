@@ -24,6 +24,8 @@
 #
 #   cd ~/SRLLMServingSim && git pull && bash deploy/sim/submit_paper_stage2.sh
 #   bash deploy/sim/submit_paper_stage2.sh collect     # any time; paste the output to Claude
+#   bash deploy/sim/submit_paper_stage2.sh resubmit-sr # S and its chain again; keeps base-c75 /
+#                                                      # sweep-c75 (job 10680 died on a search bug)
 #
 # Overrides: SR_SEED_SET (none | lmetric), SR_BUDGET_MIN (330), SR_JOBS (28),
 #   TEST_POLICIES ("srnew"; e.g. "srnew srtier" adds the hand-written rule as a reference),
@@ -79,9 +81,16 @@ collect() {
   done < "$STATE/jobs.txt"
 }
 
-if [ "${1:-submit}" = collect ]; then collect; exit 0; fi
-[ "${1:-submit}" = submit ] || { echo "usage: $0 [submit|collect]" >&2; exit 1; }
-if [ -s "$STATE/jobs.txt" ] && [ "${FORCE:-0}" != 1 ]; then
+MODE=${1:-submit}
+if [ "$MODE" = collect ]; then collect; exit 0; fi
+case $MODE in submit|resubmit-sr) ;; *) echo "usage: $0 [submit|collect|resubmit-sr]" >&2; exit 1 ;; esac
+# resubmit-sr: the search and everything after it again; the 75 % baselines (base-c75,
+# sweep-c75) of the existing jobs.txt are kept (still running or done), the rest is cancelled
+if [ "$MODE" = resubmit-sr ]; then
+  [ -s "$STATE/jobs.txt" ] || { echo "no $STATE/jobs.txt to resubmit from" >&2; exit 1; }
+  B75=$(job_of base-c75 "$STATE/jobs.txt"); W75=$(job_of sweep-c75 "$STATE/jobs.txt")
+  [ -n "$B75" ] && [ -n "$W75" ] || { echo "no base-c75 / sweep-c75 in $STATE/jobs.txt" >&2; exit 1; }
+elif [ -s "$STATE/jobs.txt" ] && [ "${FORCE:-0}" != 1 ]; then
   echo "$STATE/jobs.txt exists (already submitted): '$0 collect', or FORCE=1 to submit again" >&2
   exit 1
 fi
@@ -125,8 +134,16 @@ for rg in $EVAL_REGIMES; do for f in workloads/slo/"$rg"-L*-s[0345].jsonl; do   
 done; done
 
 mkdir -p "$STATE"
-: > "$STATE/jobs.txt"
 rec() { echo "$1 $2" >> "$STATE/jobs.txt"; }
+if [ "$MODE" = resubmit-sr ]; then
+  old=$(awk '$1 != "base-c75" && $1 != "sweep-c75" {print $2}' "$STATE/jobs.txt" | paste -sd' ' -)
+  # shellcheck disable=SC2086
+  [ -n "$old" ] && { scancel $old 2>/dev/null || true; echo "cancelled the old chain: $old"; }
+  cp "$STATE/jobs.txt" "$STATE/jobs.$(date +%Y%m%d-%H%M%S).txt"
+  : > "$STATE/jobs.txt"
+else
+  : > "$STATE/jobs.txt"
+fi
 gpu() {  # name time dependency(or "") env... -- submits deploy/real/run_real_eval.sh
   # SHARE=1: not --exclusive, so the job can run next to the search on the one A40 node
   # (32 + 64 of its CPUs); every other GPU job has the node to itself.
@@ -146,13 +163,17 @@ rec S "$S"
 echo "CPU job $S: SR ($SR_SEED_SET start, $SR_BUDGET_MIN min, $TRAIN_REGIMES, seeds 0-2, x1 / x1.25)"
 
 # ---- 75 % baselines, during the search (one A40 node: they share it with S) ----------
-B75=$(SHARE=1 gpu base-c75 08:00:00 "" PAPER_REGIME=w600c75 POLICIES="$BASELINES" LOADS="1 1.25" SEEDS="3 4")
+if [ "$MODE" = resubmit-sr ]; then
+  echo "75 % baselines kept: base-c75 $B75, sweep-c75 $W75"
+else
+  B75=$(SHARE=1 gpu base-c75 08:00:00 "" PAPER_REGIME=w600c75 POLICIES="$BASELINES" LOADS="1 1.25" SEEDS="3 4")
+  echo "GPU job $B75: 75 %, $BASELINES, x1 / x1.25, seeds 3-4 (shares the node with $S)"
+  W75=$(SHARE=1 gpu sweep-c75 04:00:00 "afterok:$B75" PAPER_REGIME=w600c75 POLICIES="$BASELINES" \
+        LOADS="0.75 1.5" SEEDS="3" BASE_RUN_JOBS="$B75" POLYSERVE_REUSE=1)
+  echo "GPU job $W75: 75 %, $BASELINES, x0.75 / x1.5, seed 3 (PolyServe from $B75)"
+fi
 rec base-c75 "$B75"; BASE[w600c75]=$B75
-echo "GPU job $B75: 75 %, $BASELINES, x1 / x1.25, seeds 3-4 (shares the node with $S)"
-W75=$(SHARE=1 gpu sweep-c75 04:00:00 "afterok:$B75" PAPER_REGIME=w600c75 POLICIES="$BASELINES" \
-      LOADS="0.75 1.5" SEEDS="3" BASE_RUN_JOBS="$B75" POLYSERVE_REUSE=1)
 rec sweep-c75 "$W75"; SWEEP[w600c75]=$W75
-echo "GPU job $W75: 75 %, $BASELINES, x0.75 / x1.5, seed 3 (PolyServe from $B75)"
 
 # ---- validation of the top 3 on seed 5, then the selection ---------------------------
 SR=$REPO/outputs/cluster/$S/sr

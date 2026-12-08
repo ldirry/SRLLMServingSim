@@ -498,7 +498,13 @@ class Search:
                     break
         if c is None:
             c = self.offspring()
-        return (c, RUNGS[0][0]) if c else None
+        if c is None:
+            return None
+        # every rung-0 workload, not just the first: with several (one per regime, e.g.
+        # w600c25 + w600c75) a candidate otherwise never completes rung 0, is never ranked
+        # or bred, and the search stops once the initial population is simulated (job 10680)
+        self.queue += [(c, wl) for wl in RUNGS[0][1:]]
+        return c, RUNGS[0][0]
 
     # ------------------------------------------------------------ variation
     def parent_pool(self):

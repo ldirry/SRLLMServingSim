@@ -413,7 +413,8 @@ stage_sr() {
   cexec python3 scripts/plot_sr_convergence.py "$OUT_REL/sr" || log "   convergence plot failed"
   echo; echo "== leaderboard (top 15)"; head -16 "$OUT/sr/leaderboard.txt" || true
   echo; echo "== held-out (simulated) "; cat "$OUT/sr/final.txt" || true
-  [ -s "$OUT/sr/winner.txt" ] && log "winner: $(cat "$OUT/sr/winner.txt")"
+  [ -s "$OUT/sr/winner.txt" ] || die "SR search wrote no winner (no searched candidate finished rung 0; see sr/progress.log)"
+  log "winner: $(cat "$OUT/sr/winner.txt")"
 }
 
 stage_sweep() {
