@@ -1290,6 +1290,47 @@ columns give best − LMETRIC for both pools:
 | SLOs | k x isolated latency, chat TPOT 1.75x (~50 ms), chosen by us | the gap depends on k (k = 2.0: LMETRIC already 97 % at x1) | k sweep by rescoring the CSVs |
 | strict share | 25-27 % chat was a choice | gains may depend on it | this grid |
 
+## Paper stage 1: real baselines at 25 / 50 % strict share (jobs 10675-10678, 2026-12-07/08)
+
+Setup:
+- 4x A40, Llama-3.1-8B (unsloth mirror, same weights), blitz-router.
+- Paper workloads w600c25 / w600c50 (600 s window, held-out content).
+- Loads relative to the simulator knee: 25 % x0.484 = 3.87 req/s, 50 % x0.434 = 3.47 req/s.
+- Seeds 3 + 4 at x1 / x1.25 (base jobs), seed 3 at x0.75 / x1.5 (sweep jobs).
+- PolyServe:
+  - latency model profiled on the A40s: TTFT R^2 0.85 (MAE 520 ms), TPOT R^2 0.99;
+  - SLO scale tuned on training seed 0: 0.6 at 25 %, 0.8 at 50 %.
+- 0 failed requests.
+
+SLO attainment, mean over x1 / x1.25 and seeds 3-4 (the paper's Table 4 metric):
+
+| share | LOAD | LMETRIC | PolyServe |
+|---|---|---|---|
+| 25 % | 58.2 | **85.5** | 77.2 |
+| 50 % | 52.1 | 73.4 | **83.7** |
+
+By load. x0.75 / x1.5 are seed 3 only; x1 / x1.25 are the mean of seeds 3 and 4. L@90 / L@95 are interpolated over all four loads:
+
+| share | policy | x0.75 | x1 | x1.25 | x1.5 | L@90 | L@95 | chat tier L@90 |
+|---|---|---|---|---|---|---|---|---|
+| 25 % | LOAD | 81.3 | 68.0 | 48.4 | 29.5 | <x0.75 | <x0.75 | <x0.75 |
+| 25 % | LMETRIC | 99.2 | 90.2 | 80.8 | 76.1 | x1.00 | x0.87 | x0.81 |
+| 25 % | PolyServe | 94.6 | 82.7 | 71.8 | 53.7 | x0.85 | <x0.75 | x0.78 |
+| 50 % | LOAD | 89.0 | 58.2 | 46.0 | 31.9 | <x0.75 | <x0.75 | x0.76 |
+| 50 % | LMETRIC | 99.5 | 86.6 | 60.2 | 55.2 | x0.93 | x0.84 | x0.85 |
+| 50 % | PolyServe | 97.0 | 96.0 | 71.3 | 49.0 | x1.06 | x1.01 | x1.03 |
+
+Findings:
+- **The simulator knee holds on the GPUs.** LMETRIC at x1 is 90.1 % at 25 % (target 90) and 86.6 % at 50 %.
+  - Seed variance at 50 % x1 is large: 90.5 (s3) vs 82.7 (s4).
+- **The chat tier is always the binding tier.** LMETRIC keeps agents at 99 % at every load, while chat falls to 63-74 % at x1 and 18-31 % at x1.25.
+  - This is the gap a tier-aware score can close.
+- **PolyServe (tier-aware) beats LMETRIC by +10.3 pp at 50 %** (chat 96 % vs 74 % at x1). It **loses by 8.3 pp at 25 %**, and loses at x0.75 and x1.5 at both shares.
+  - Tier awareness pays on real hardware, but PolyServe's gain depends on the share and the load.
+- **Consequence for the paper:** at 50 % the bar for SymRoute is PolyServe (83.7 %, goodput x1.06), not LMETRIC (73.4 %, x0.93).
+  - In the simulator, sr#351 gained goodput x0.98 → x1.17 over LMETRIC at 50 %. A real gain of that size would clear PolyServe, but only just.
+- PolyServe pays in tail latency: TTFT p99 1.0-2.4 s vs LMETRIC 0.65-0.81 s, and agent-tier attainment drops to 86-97 %.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):

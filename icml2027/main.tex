@@ -80,25 +80,39 @@ vs.\ agentic sessions) on shared replicas; the router decides which replica serv
 (2) State-of-the-art routers (LMETRIC) score replicas with a hand-designed expression of
 replica load and prefix-cache reuse; designing such scores takes expert trial and error and
 the scores are sensitive to their exact form.
-(3) We cast routing-policy design as symbolic regression: genetic programming over
-expressions in $\Pfeat$, $\BS$ and per-replica SLO-tier counts, with fitness = SLO
-attainment on a simulator calibrated to the real cluster.
+(3) Rather than one formula for all clusters, we search a policy per deployment
+(hardware, replicas, applications, arrival process, SLO rule): symbolic regression by
+genetic programming over expressions in $\Pfeat$, $\BS$ and per-replica SLO-tier counts,
+fitness = SLO attainment on a simulator calibrated to the real cluster, final choice among
+the top candidates on the real cluster.
 (4) The discovered policy keeps strict requests away from replicas busy with loose,
-prefill-heavy agent sessions; on 4$\times$A40 with Llama-3.1-8B it raises SLO attainment by
-X pp over LMETRIC and the load sustainable at 90\,\% attainment by Y\,\%, on held-out
-conversations and sessions.
-(5) Ablations on calibration, search initialization, tier features, SLO tightness and
-workload regime show when tier-aware routing pays off.}
+prefill-heavy agent sessions; on 4$\times$A40 it raises SLO attainment by X pp over LMETRIC
+and goodput by Y\,\%, on held-out conversations and sessions.
+(5) Searched once, on Llama-3.1-8B, it transfers within the deployment to four other models
+and an unseen tier mix; a new deployment needs a new search, which costs Z CPU-h and
+W GPU-h. Do NOT claim a universal routing formula.}
 \end{abstract}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Introduction}
 \label{sec:intro}
 
-\status{Para 1: LLM serving clusters, data-parallel replicas behind a router; mixed
-applications with different SLOs (chat: tight TTFT + TPOT; agents: loose, long prompts,
-many calls, high prefix reuse). Routing decides both cache reuse and interference.
-Points to \cref{fig:teaser}.}
+Large language models (LLMs) are served by clusters of model replicas behind a request
+router~\citep{kwon2023vllm,sun2024llumnix}. Each replica runs continuous
+batching~\citep{yu2022orca} with chunked prefill~\citep{agrawal2024sarathi} and keeps a
+prefix cache of the key-value (KV) states of recent prompts~\citep{zheng2024sglang}; the
+router decides, for every incoming request, which replica serves it. The same replicas
+increasingly serve applications with very different needs. An interactive chat request
+has a short prompt, a long answer and a user waiting for both the first token and a steady
+stream after it, so it carries tight time-to-first-token (TTFT) and time-per-output-token
+(TPOT) objectives. A coding agent issues a session of calls with long, mostly cached
+prompts and short outputs~\citep{jimenez2024swebench,luo2025autellix,wang2026smetric}; a
+slow call delays the agent, but its latency budget is several times looser. Providers
+express this as service-level objectives (SLOs) per request and measure the share of
+requests that meet them, SLO attainment, or the highest load at which most do,
+goodput~\citep{zhong2024distserve,hong2025sola,zhu2025polyserve}. Where a request goes
+decides both how much of its prompt is already cached and which other requests it
+competes with for the replica's batch (\cref{fig:teaser}).
 
 \begin{figure*}[t]
 \centering
@@ -124,20 +138,65 @@ isolated latency, so it varies within a tier.}
 \label{fig:teaser}
 \end{figure*}
 
-\status{Para 2: existing routing scores are symbolic expressions over a few replica
-statistics (\cref{tab:existing}): LOAD, LMETRIC ($\Pfeat\times\BS$), PolyServe. Two
-challenges, mirroring Pruner-Zero: (1) \emph{human dependence}: designed by experts by
-trial and error; (2) \emph{format sensitivity}: small changes of the form change SLO
-attainment a lot. Evidence: appendix~\ref{app:motivation} (hand-written variants avoid /
-mixsym / protect / P+BS differ by up to N pp; sr\#180 vs sr\#351).}
+Most routers decide by a score: a short expression over a few statistics of each
+replica, with the request sent to the replica of lowest score (\cref{tab:existing}). Load balancers pick the replica with the
+fewest queued and running requests~\citep{sun2024llumnix}; cache-aware routers trade prefix hits
+against load~\citep{zheng2024sglang,srivatsa2025preble,qin2025mooncake}; LMETRIC multiplies
+the predicted uncached prefill cost $\Pfeat$ of the request on a replica by the replica's
+batch size $\BS$, and shows that this product beats more elaborate
+schedulers~\citep{zhang2026lmetric}. PolyServe routes by SLO tier using a profiled latency
+model~\citep{zhu2025polyserve}. Such scores share two weaknesses, the same ones
+\citet{dong2024prunerzero} identify for pruning metrics. First, they are designed by experts
+through trial and error, and none of the scores above uses both cache reuse and the SLO
+tiers of the requests already on a replica. Second, attainment is sensitive to the exact
+form of the score: replacing LMETRIC's product $\Pfeat\times\BS$ by the sum $\Pfeat+\BS$
+changes SLO attainment by 6.7\,pp on the same workload (\cref{app:motivation}).
+\status{6.7\,pp: simulator, w600c75, mean over x1 / x1.25 (78.4 vs.\ 85.1); replace by the
+real-cluster table of appendix~\ref{app:motivation} when available.}
 
-\status{Para 3: two questions. (1) How to formulate a search space that contains the
-existing scores and SLO-aware extensions? (2) How to find a good score when each fitness
-evaluation is a serving run?}
+Instead of designing one more score, we search for one. This raises two questions.
+(1) \emph{What should the search space be?} It has to contain the existing scores, so that
+the search can recover them, and extend them with information about SLO tiers.
+(2) \emph{How can the search afford its fitness function?} A candidate's quality is its SLO
+attainment under realistic traffic, which takes a serving run of many minutes on a GPU
+cluster, and a search needs thousands of candidates.
 
-\status{Para 4: answers: search space over replica + tier features (\cref{sec:space});
-GP with semantic deduplication and successive halving on a calibrated simulator
-(\cref{sec:gp}); deployment of the discovered expression in a real router.}
+We present \method{}, which casts routing-policy design as symbolic
+regression~\citep{koza1992gp,schmidt2009distilling} over replica and SLO-tier features. Its
+search space consists of expression trees over $\Pfeat$, $\BS$ and three counts of the
+requests on a replica, those with a stricter, the same or a looser SLO tier than the
+arriving request (\cref{sec:space}). LMETRIC is one point of this space. \method{} evolves
+expressions by genetic programming, in the spirit of program-discovery methods for
+machine learning~\citep{real2020automlzero,dong2024prunerzero}, and makes the fitness
+affordable in three ways (\cref{sec:gp}): it scores candidates on
+LLMServingSim~\citep{cho2024llmservingsim,cho2026llmservingsim2} calibrated to the real
+cluster; it simulates two expressions only once when they make the same routing decisions
+on a bank of routing situations (semantic deduplication); and it spends most simulations on
+promising candidates through asynchronous successive halving~\citep{li2020asha}. The
+simulator proposes and the real cluster decides: the top candidates run once on the GPUs
+on validation workloads, and the best becomes \method{}, a one-line expression in the
+cluster's router. Every result we report is measured on the real cluster, on held-out
+conversations and agent sessions.
+
+We do not search for a universal routing formula. A score encodes trade-offs, e.g.\ between
+prefill tokens and queued requests, that depend on the deployment: the GPUs, the number of
+replicas, the applications, the arrival process and the SLO rule (\cref{def:deployment}).
+LMETRIC ships one formula for every deployment; \method{} ships a search that is cheap
+enough to rerun for each one. Within its deployment, we test how far a single result
+carries: we search once, on one model and two tier mixes, and deploy the winner unchanged
+on five models, a tier mix it never saw and a range of loads (\cref{sec:transfer}). Other
+recent work evolves systems policies with LLM-guided program
+search~\citep{romeraparedes2024funsearch,novikov2025alphaevolve,cheng2025barbarians};
+\method{} instead searches a small typed grammar without a language model in the loop,
+which keeps every candidate interpretable and a full search within hours on one CPU node,
+and it closes the gap between simulator and hardware with an explicit validation step.
+
+On a cluster of four NVIDIA A40 GPUs serving chat~\citep{sharegptgpt4} and agentic
+SWE-bench traffic, \method{} raises SLO attainment by \status{X}\,pp and goodput by
+\status{Y}\,\% over LMETRIC, and the expression it finds explains why: it keeps strict
+requests away from replicas busy with loose, prefill-heavy agent calls
+(\cref{sec:discovered}).
+\status{CHECK the last clause against the paper winner; CPU cost from \cref{tab:cost}.}
 
 \begin{table}[t]
 \caption{Existing routing scores written as symbolic expressions (lower score wins).
@@ -157,36 +216,88 @@ PolyServe & \checkmark & -- & \status{latency model} \\
 \end{tabular}}
 \end{table}
 
-\status{Contributions (numbered, with section refs):
-(1) routing-policy discovery formulated as symbolic regression over replica and SLO-tier
-features; search space containing LOAD/LMETRIC (\cref{sec:space});
-(2) a GP framework that makes simulator-in-the-loop fitness affordable: semantic dedup on
-a bank of synthetic routing situations, asynchronous successive halving, a simulator
-calibrated to the real cluster (\cref{sec:gp,sec:fitness});
-(3) real-cluster results on held-out content: +X pp SLO attainment, +Y\,\% goodput over
-LMETRIC (\cref{sec:main});
-(4) analysis of when tier-aware routing helps (chat share, arrival window, SLO tightness)
-and which terms the search keeps (\cref{sec:analysis}).}
+\paragraph{Contributions.}
+\begin{itemize}
+\item \textbf{Formulation.} We cast routing-policy design for a given deployment as symbolic
+  regression over replica and SLO-tier features, in a search space that contains LMETRIC.
+  We split the shortfall of a simulator-found policy into a sim-to-real, a sampling and a
+  transfer gap, and address each separately (\cref{sec:problem,sec:space}).
+\item \textbf{Search.} A genetic-programming framework makes simulator-in-the-loop fitness
+  affordable: semantic deduplication on a bank of routing situations, asynchronous
+  successive halving, and a simulator calibrated to the real cluster. A short validation on
+  the real cluster makes the final choice (\cref{sec:gp,sec:fitness}). One search costs
+  \status{X} CPU-h and \status{Y} GPU-h.
+\item \textbf{Results.} On a 4$\times$A40 cluster serving chat and agentic SWE-bench
+  traffic, the discovered policy raises SLO attainment by \status{X}\,pp and goodput by
+  \status{Y}\,\% over LMETRIC on held-out workloads (\cref{sec:main}). We analyze which terms
+  the search keeps and when tier-aware routing pays off (\cref{sec:analysis}).
+\item \textbf{Transfer, with a stated scope.} Searched once, on one model, the policy
+  carries over within its deployment to four other models and to a tier mix it never saw
+  (\cref{sec:transfer}). We report where the gain shrinks, and treat a change of deployment
+  as a reason to search again, not as a transfer target (\cref{app:limitations}).
+\end{itemize}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Related Work}
 \label{sec:related}
 
-\subsection{Request Routing and Scheduling for LLM Serving}
-\status{Problem statement (like Pruner-Zero's): replicas $i=1..M$, request $r$ with tier
-$t(r)$; the router sends $r$ to $\arg\min_i S(\mathbf{x}_i(r))$ where $\mathbf{x}_i$ are
-the features of replica $i$ as seen by $r$. Goal: maximize SLO attainment / goodput.
-Works: vLLM, DistServe, Llumnix, LMETRIC, PolyServe, prefix-aware routers
-(SGLang, Preble), agentic serving. Short; long version in appendix~\ref{app:related}.}
+\paragraph{LLM serving and request routing.}
+Serving engines batch requests continuously at iteration
+granularity~\citep{yu2022orca}, page the KV cache~\citep{kwon2023vllm}, reuse cached
+prefixes~\citep{zheng2024sglang} and split long prefills into chunks that share iterations
+with decodes~\citep{agrawal2024sarathi}. Across replicas, Llumnix migrates running requests
+to rebalance load~\citep{sun2024llumnix}, and DistServe and Splitwise place prefill and decode
+on different GPUs~\citep{zhong2024distserve,patel2024splitwise}. The router in front of the
+replicas has to weigh two goals that conflict: sending a request where its prefix is cached
+saves prefill work, but concentrates load on few replicas. Preble~\citep{srivatsa2025preble}
+and Mooncake~\citep{qin2025mooncake} schedule around this trade-off with hand-designed
+cost models; LMETRIC~\citep{zhang2026lmetric} argues that a single product of the predicted
+uncached prefill and the batch size, $\Pfeat\times\BS$, suffices and outperforms more
+elaborate designs. \citet{jain2024intelligentrouter} learn a workload-aware routing policy
+instead, which adapts to the traffic but is not a readable rule. \method{} keeps LMETRIC's form,
+a closed-form score per replica, and searches over it rather than fixing it. All of these
+routers score replicas by load and cache; none sees the SLO tiers of the requests a
+replica already holds, the information \method{} adds (\cref{sec:space}).
 
-\subsection{SLO-Aware and Multi-Tenant Serving}
-\status{Per-request SLOs, tiers, goodput definitions (DistServe: max load at
-$\geq$90\,\% attainment). Our SLO definition: $k\times$ isolated latency.}
+\paragraph{SLO-aware and agentic serving.}
+DistServe made goodput, the highest request rate at which a target share of requests meets
+both its TTFT and TPOT objective, the standard metric for SLO-aware
+serving~\citep{zhong2024distserve}; we report it alongside SLO attainment. SOLA schedules
+within one replica, trading TTFT against TPOT and one request against another to raise
+attainment~\citep{hong2025sola}. PolyServe serves requests with several SLO classes by
+assigning them to groups of replicas according to their SLO, guided by a profiled latency
+model~\citep{zhu2025polyserve}; it is our SLO-aware baseline. Agentic applications change the
+workload: an agent issues a session of calls with long, largely cached prompts. Parrot
+exposes the structure of LLM applications to the serving system~\citep{lin2024parrot},
+Autellix schedules whole agent programs rather than single calls~\citep{luo2025autellix},
+and SMETRIC keeps an agent session on the replica that caches it unless that replica would
+miss the session's SLO~\citep{wang2026smetric}. The agent-serving systems optimize for agent traffic,
+and PolyServe separates SLO classes by placement. \method{} mixes chat and agent traffic on the same replicas
+and lets the search decide how a request's tier and its neighbors' tiers should enter the
+score. We set each request's deadlines to a multiple of its isolated latency, so that
+requests with long prompts or long outputs are not missed by construction (\cref{sec:setup}).
 
-\subsection{Symbolic Regression and Program Discovery}
-\status{GP (Koza), SR; AutoML-Zero, Pruner-Zero, discovered heuristics for systems
-(learned schedulers vs.\ interpretable ones). Position: interpretable, deployable as
-a one-line router expression, no learned model at serving time.}
+\paragraph{Symbolic regression and discovered heuristics.}
+Symbolic regression searches a space of expressions for one that fits an objective, classically
+by genetic programming~\citep{koza1992gp,schmidt2009distilling,cranmer2023pysr}. Genetic
+programming has a long record of evolving dispatching rules for production scheduling,
+priority functions over a few job and machine attributes~\citep{branke2016automated,
+nguyen2017gpsurvey}; a routing score is the same kind of object. In machine learning,
+AutoML-Zero evolves learning algorithms from basic operations~\citep{real2020automlzero} and
+Pruner-Zero evolves a symbolic pruning metric for LLMs~\citep{dong2024prunerzero}; our
+search follows Pruner-Zero's recipe of a small grammar, a table of existing metrics as
+points in it, and ablations over the search components. More recently, LLMs propose
+programs that an evaluator scores, for mathematics and algorithm
+design~\citep{romeraparedes2024funsearch,novikov2025alphaevolve} and for systems policies
+evaluated in simulators~\citep{cheng2025barbarians}. Learned schedulers such as
+Decima~\citep{mao2019decima} instead train neural policies with reinforcement learning.
+\method{} differs from these lines in three ways: its fitness is an end-to-end serving
+metric under realistic traffic, expensive to evaluate; it makes that fitness affordable
+with semantic deduplication and asynchronous successive
+halving~\citep{li2018hyperband,li2020asha}; and since a policy that wins in a simulator can
+lose on hardware~\citep{tobin2017domain}, it calibrates the simulator and makes the final
+choice on the real cluster. The result is a one-line expression with no learned model at
+serving time. A longer comparison is in \cref{app:related}.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{\method{} Framework}
@@ -204,18 +315,147 @@ style. Rung sizes and operator set: take from the paper search.}}
 \label{fig:overview}
 \end{figure*}
 
+\subsection{Problem Formulation}
+\label{sec:problem}
+We separate the setting a routing policy is searched for from the conditions under which
+it is evaluated.
+
+\begin{definition}[Deployment]
+\label{def:deployment}
+A deployment $\mathcal{D}=(H,M,\mathcal{A},\Lambda,\kappa)$ consists of the accelerator
+type $H$; the number $M$ of data-parallel replicas; a set of applications $\mathcal{A}$,
+each with its distribution of prompt and output lengths and its session structure; the
+arrival process $\Lambda$; and the SLO rule $\kappa$, which assigns each application a
+tier $t$ and each tier deadline multipliers $(k^{\text{TTFT}}_t,k^{\text{TPOT}}_t)$ and a
+TTFT floor $f_t$.
+\end{definition}
+
+Within a deployment, an \emph{operating condition} $\theta=(m,\rho,\lambda)$ fixes the
+model $m$ served on every replica, the share $\rho$ of requests in the strict tier and the
+arrival rate $\lambda$. It induces a distribution $\mathcal{W}_{\mathcal{D}}(\rho,\lambda)$
+of workloads (request sequences with arrival times). To compare conditions across models,
+we measure load relative to the knee, $\lambda=x\,\lambda^{\text{knee}}_{m,\rho}$, the rate
+at which LMETRIC attains 90\,\%.
+
+\paragraph{Routing policies as expressions.}
+When request $r$ arrives, the router computes, for each replica $i$, the features of $i$
+as seen by $r$ (\cref{sec:space}),
+\[
+\mathbf{x}_i(r)=\big(\Pfeat,\ \BS,\ \Nstr,\ \Nsame,\ \Nloose\big),
+\]
+and sends $r$ to
+\begin{equation}
+\pi_e(r)=\arg\min_{i\in\{1,\dots,M\}}\ e\big(\mathbf{x}_i(r)\big),
+\label{eq:route}
+\end{equation}
+where $e$ is an expression of the grammar $\mathcal{E}(\mathcal{V},\mathcal{O},\mathcal{C})$
+over features $\mathcal{V}$, operators $\mathcal{O}$ and constants $\mathcal{C}$. LMETRIC is
+the point $e=\Pfeat\times\BS$ of $\mathcal{E}$. A policy is the same scoring function for
+every replica and request. It keeps no state and has no learned parameters beyond its
+constants.
+
+\paragraph{Objective.}
+Serving workload $w$ on model $m$ with $\pi_e$ yields each request's TTFT and TPOT. Request
+$r$ of tier $t=t(r)$ has deadlines
+$d^{\text{TTFT}}_r=\max\big(k^{\text{TTFT}}_t\,\ell^{\text{TTFT}}_m(r),\,f_t\big)$ and
+$d^{\text{TPOT}}_r=k^{\text{TPOT}}_t\,\ell^{\text{TPOT}}_m(r)$, where $\ell_m(r)$ is its
+isolated latency on $m$ (\cref{app:slo}). SLO attainment is
+\begin{equation}
+A_m(e;w)=\frac{1}{|w|}\sum_{r\in w}\mathbf{1}\big[\text{TTFT}_r\!\le\! d^{\text{TTFT}}_r\wedge
+\text{TPOT}_r\!\le\! d^{\text{TPOT}}_r\big]
+\label{eq:attainment}
+\end{equation}
+and goodput at level $\alpha$ is the highest rate the policy sustains:
+\begin{equation}
+G_\alpha(e;m,\rho)=\max\big\{\lambda:\ \mathbb{E}_{w\sim\mathcal{W}_{\mathcal{D}}(\rho,\lambda)}
+A_m(e;w)\ge\alpha\big\},
+\label{eq:goodput}
+\end{equation}
+with $\alpha=0.9$ as in DistServe. The ideal policy for $\mathcal{D}$ maximizes attainment
+over the distribution $\Theta$ of conditions it will face:
+\begin{equation}
+\begin{aligned}
+e^\star_{\mathcal{D}}&\in\arg\max_{e\in\mathcal{E}}\ J_{\mathcal{D}}(e),\\
+J_{\mathcal{D}}(e)&=\mathbb{E}_{(m,\rho,\lambda)\sim\Theta}\,
+\mathbb{E}_{w\sim\mathcal{W}_{\mathcal{D}}(\rho,\lambda)}\,A_m(e;w).
+\end{aligned}
+\label{eq:objective}
+\end{equation}
+
+\paragraph{Surrogate objective.}
+Each evaluation of $A_m$ is a serving run, tens of minutes on the cluster, and the search
+needs thousands of them (\cref{tab:cost}). We therefore optimize a surrogate: attainment
+$\hat A_{m_0}$ on a simulator calibrated to the real cluster for one model $m_0$, over a
+finite training set $\mathcal{T}$:
+\begin{equation}
+\hat J(e)=\frac{1}{|\mathcal{T}|}\sum_{(\rho,x,s)\in\mathcal{T}}
+\hat A_{m_0}\big(e;w_{\rho,x,s}\big),
+\label{eq:surrogate}
+\end{equation}
+where $w_{\rho,x,s}$ is the workload with strict share $\rho$, load $x$ and arrival seed $s$,
+drawn from the training conversations and sessions. For successive halving, $\mathcal{T}$ is
+split into rungs $W_0,\dots,W_{R-1}$ (\cref{alg:search}). The returned policy $e^\star$ can
+fall short of $e^\star_{\mathcal{D}}$ in three ways, each handled separately:
+\begin{enumerate}
+\item \emph{Sim-to-real gap}, $\hat A_{m_0}\neq A_{m_0}$: calibration reduces it
+  (\cref{sec:fitness}), and the final choice among the top candidates is made on the real
+  cluster, on validation workloads $W_{\text{val}}$ disjoint from $\mathcal{T}$ and from the
+  test set.
+\item \emph{Sampling gap}: $\mathcal{T}$ is finite, so all results use held-out arrival seeds
+  and held-out conversations and sessions.
+\item \emph{Transfer gap}: $\Theta$ contains conditions that $\mathcal{T}$ does not, namely
+  other models $m\neq m_0$, unseen strict shares and other loads. We do not assume this gap
+  vanishes; we measure it (\cref{sec:transfer}).
+\end{enumerate}
+
+\paragraph{Scope.}
+$e^\star$ is a policy for one deployment $\mathcal{D}$. \Cref{eq:objective} says nothing
+about other deployments: the trade-off an expression encodes, e.g.\ between prefill tokens
+and queued requests, depends on the hardware, the number of replicas, the applications and
+the SLO rule. When $\mathcal{D}$ changes, the search is run again. Its cost (\cref{tab:cost})
+is therefore part of the method, and keeping it low is a design goal of \cref{sec:gp}.
+
 \subsection{Search Space}
 \label{sec:space}
-\status{Replica features as inputs, defined in the text (exact definitions in
-appendix~\ref{app:space}): $\Pfeat$ (predicted uncached prefill tokens of $r$ on replica
-$i$, i.e.\ cache-aware cost), $\BS$ (requests on $i$, waiting + running, plus $r$
-itself), $\Nstr$, $\Nsame$, $\Nloose$ (requests on $i$ with a stricter / same / looser
-SLO tier than $r$; $\Nstr+\Nsame+\Nloose+1=\BS$, as in \texttt{serving/core/router.py}).
-Operators: add, sub, mul, protected div, sqrt, log, square (vocabulary in
-appendix~\ref{app:vocab}). Expression trees, max size 19, depth 7. LMETRIC
-($\Pfeat\times\BS$) is a point of this space; LOAD ($4\,N_{\text{wait}}+N_{\text{run}}$) is
-not, since no feature separates waiting from running requests. CHECK: the real router
-(blitz-router patch) uses the same $\BS$ definition.}
+\paragraph{Features.}
+For an arriving request $r$ and a replica $i$, the router computes five features, all
+available at routing time without a latency model (exact definitions in \cref{app:space}):
+\begin{itemize}
+\item $\Pfeat$: the prefill tokens replica $i$ must still process before $r$ is served:
+  the uncached prompt tokens of the requests waiting on $i$, plus the prompt tokens of $r$
+  not covered by the longest cached prefix on $i$. $\Pfeat$ is LMETRIC's cache-aware cost;
+  it is small on a replica that holds $r$'s session.
+\item $\BS$: the number of requests on $i$, waiting or running, plus $r$ itself.
+\item $\Nstr$, $\Nsame$, $\Nloose$: the requests on $i$ whose SLO tier is stricter than,
+  equal to, or looser than the tier of $r$.
+\end{itemize}
+The tier counts split the batch, $\Nstr+\Nsame+\Nloose+1=\BS$, so an expression can weigh
+requests of different tiers differently while $\BS$ stays available as their sum. The
+counts are \emph{relative} to the arriving request: the same replica looks different to a
+chat request (agents are looser) and to an agent call (chats are stricter). This lets one
+expression encode an asymmetric rule, such as ``strict requests avoid replicas busy with
+loose ones'', without knowing the number of tiers.
+
+\paragraph{Grammar.}
+Expressions are trees over $\mathcal{V}=\{\Pfeat,\BS,\Nstr,\Nsame,\Nloose\}$, constants
+$\mathcal{C}=\{0.25,0.5,1,2,3,4,6,8,16\}$ and operators
+$\mathcal{O}=\{+,-,\times,\div_p,\sqrt{|\cdot|},\log(1+|\cdot|),(\cdot)^2\}$, where the
+protected division $\div_p$ returns 1 for a zero denominator (vocabulary in
+\cref{app:vocab}). Constants are not restricted to $\mathcal{C}$: a mutation rescales them
+continuously (\cref{sec:gp}). Trees have at most 19 nodes and depth 7, which keeps every
+candidate readable as one line. LMETRIC, $\Pfeat\times\BS$, has 3 nodes. The vLLM-style
+load balancer, $4\,N_{\text{wait}}+N_{\text{run}}$, is not in the space, since no feature
+separates waiting from running requests; we keep it as a baseline. The real router
+evaluates the same grammar, so any candidate deploys without code changes
+(\cref{app:deployment}).
+\status{CHECK: the real router (blitz-router patch) computes $\BS$ and $\Pfeat$ as above.}
+
+\paragraph{Equivalent expressions.}
+By \cref{eq:route}, a policy depends on an expression only through the replica it ranks
+first. Any strictly increasing transformation of $e$, such as $2e$, $e+3$ or
+$\sqrt{|e|}$ for $e\ge 0$, gives the same policy; so do expressions that differ only on
+states that never occur. The search space is therefore far smaller in policies than in
+expressions, which the search exploits with semantic deduplication (\cref{sec:gp}).
 
 \subsection{Genetic Programming Framework}
 \label{sec:gp}
@@ -230,7 +470,7 @@ not, since no feature separates waiting from running requests. CHECK: the real r
   parsimony weight $\lambda$; validation workloads $W_{\text{val}}$ on the real cluster
 \ENSURE routing expression $e^\star$ (lower score wins)
 \STATE $\mathcal{P}\gets\emptyset$; \quad $\mathcal{S}\gets\emptyset$ \COMMENT{candidates, seen signatures}
-\STATE $Q_{\text{init}}\gets n$ random trees of depth 3--5 (optionally plus LMETRIC $\Pfeat\times\BS$)
+\STATE $Q_{\text{init}}\gets$ $n$ random trees of depth 3--5 \COMMENT{from scratch}
 \WHILE{elapsed $<T$}
   \STATE wait until one of the $J$ workers is free
   \IF{some $c\in\mathcal{P}$ finished rung $r<R-1$ and is in the top $\lceil n_r/\eta\rceil$ of the
@@ -258,32 +498,105 @@ not, since no feature separates waiting from running requests. CHECK: the real r
 \end{algorithmic}
 \end{algorithm}
 
-\status{Algorithm~\ref{alg:search}. Values from \texttt{scripts/sr\_search.py}: $\Sigma$ = 600
-situations with 4 replicas, $\eta=3$, $\lambda=0.02$, operator weights crossover 25 / subtree 12 /
-point 12 / constant 20 / hoist 5, $\mathcal{O}$ = add, sub, mul, protected div, $\sqrt{|\cdot|}$,
-$\log|\cdot|$, square; $\mathcal{C}=\{0.25,\dots,16\}$. Initialization: random trees, with or
-without LMETRIC (decide which is the main run). The search also simulates LOAD and LMETRIC on
-every rung as references; they are never bred or ranked.
-\textbf{Semantic deduplication} (our counterpart of Pruner-Zero's OOS): two expressions
-that choose the same replica on every situation of a fixed bank of synthetic routing
-situations are the same policy and are simulated once.
-\textbf{Asynchronous successive halving}: a candidate first runs one rung of workloads;
-only the top $1/\eta$ advance. Workers never wait for a generation barrier.
-\textbf{Selection on the real cluster}: the simulator ranks candidates, but it can
-overrate some (sr\#351 by 4--6.5 pp), so the top 3 by training fitness run once on the
-GPUs on a validation set (new arrival seed, training conversations, x1 / x1.25 of both
-training shares; Llama-3.1-8B; 16 runs, $\approx$4 GPU-h), and the best becomes
-\method{}. Test workloads are never used for any choice
-(\texttt{scripts/select\_validated.py} refuses them).}
+\Cref{alg:search} summarizes the search. It is a steady-state genetic program: there are
+no generations, and each of $J$ workers takes the next task as soon as its simulation ends.
+A task either promotes an existing candidate to the next set of workloads or simulates a
+new one.
+
+\paragraph{Initialization and variation.}
+The search starts from scratch: the initial population holds $n=J$ random trees of depth
+3--5, one per worker. LMETRIC is not in the population; it is simulated on every rung as
+a reference only, so any resemblance of the result to LMETRIC is found, not inherited.
+Starting from LMETRIC instead (warm start) is an ablation (\cref{tab:ablation}). A new candidate comes from two
+parents, each the winner of a size-3 tournament among the ten candidates with the highest
+penalized fitness $F_r(c)-\lambda|c|$ after rung 1, with $\lambda=0.02$\,pp per node. One of five generic
+operators is applied, with weights in parentheses: subtree crossover (25), which replaces a
+random subtree of the first parent by one of the second; subtree mutation (12), which
+replaces a subtree by a random tree of depth $\le 3$; point mutation (12), which swaps one
+feature, constant or operator for another of the same arity; constant mutation (20), which
+multiplies a constant by $\exp(\epsilon)$, $\epsilon\sim\mathcal{N}(0,0.7^2)$; and hoist
+(5), which replaces the tree by one of its subtrees and counters bloat. No operator knows
+about SLO tiers: the search has to discover any tier term itself.
+
+\paragraph{Semantic deduplication.}
+Because many expressions define the same policy (\cref{sec:space}), we compare candidates
+by their decisions, not their syntax. A fixed bank $\Sigma$ holds 600 synthetic routing
+situations, each an arriving request (random tier, log-uniform prompt length between 32 and
+24k tokens) and four replicas with random numbers of chat and agent requests, queued
+prefill and prefix hits. The signature of $e$ is the set of replicas it ranks first in
+every situation,
+\begin{equation}
+\sigma(e)=\Big(\arg\min_{i\in\{1,\dots,4\}} e\big(\mathbf{x}_i(s)\big)\Big)_{s\in\Sigma},
+\label{eq:signature}
+\end{equation}
+with ties kept as sets. A candidate is simulated only if its signature is new. Candidates
+that produce non-finite scores, or that never discriminate between replicas, are rejected
+before simulation. Deduplication is exact for strictly increasing transformations and
+approximate otherwise: two policies that agree on $\Sigma$ may still differ in rare
+states. This plays the role of Pruner-Zero's opposing-operation
+simplification~\citep{dong2024prunerzero}, but works on behavior, so it also catches
+equivalences that no rewrite rule lists.
+
+\paragraph{Asynchronous successive halving.}
+Most candidates are worse than LMETRIC, and one workload is enough to tell. The training
+set $\mathcal{T}$ is split into $R=4$ rungs of increasing cost, $W_0,\dots,W_3$; the fitness
+of a candidate at rung $r$ is its mean attainment over $W_0\cup\dots\cup W_r$. A new
+candidate runs $W_0$ only. A candidate that finished rung $r$ is promoted to $W_{r+1}$ as
+soon as it ranks in the top $\lceil n_r/\eta\rceil$ of the $n_r$ candidates that have
+finished rung $r$, with $\eta=3$~\citep{li2018hyperband,li2020asha}. Promotions take
+priority over new candidates. A simulation that exceeds its time or memory limit counts
+as 0\,\% attainment. LMETRIC and the load balancer are simulated on every rung as
+references; they are never bred or ranked.
+
+\paragraph{Selection on the real cluster.}
+After the time budget $T$, the three candidates that reached the deepest rung with the
+highest penalized fitness are the finalists. The simulator ranks candidates well but not
+perfectly; in earlier searches it overrated a prefill-heavy expression by 4--6.5\,pp
+(\cref{sec:analysis}). Each finalist therefore runs once on the real cluster on
+validation workloads $W_{\text{val}}$: training conversations and sessions with a new
+arrival seed, at both training shares and both loads. The finalists are compared only with
+each other, on identical workloads, so no baseline run is needed. The finalist with the
+highest attainment becomes \method{}; when two finalists are within 0.5\,pp, the
+simulator's ranking decides. Validation costs 12 serving runs, about 3 GPU-hours. Test
+workloads are never used for any choice.
 
 \subsection{Fitness on a Calibrated Simulator}
 \label{sec:fitness}
-\status{LLMServingSim with the cluster config of the real 4$\times$A40 setup; sim-to-real
-calibration knobs fitted to one real run of LOAD + LMETRIC (coordinate search),
-validated on held-out seeds and on policies never fitted (srtier: max error 1.5 pp; old
-mix, job 10632). Fitness = mean SLO attainment over training workloads (seeds 0--2, train
-conversations / sessions) at x1 and x1.25 of each regime's LMETRIC knee. Cost per
-evaluation, budget, parallelism.}
+\paragraph{Simulator.}
+Fitness is measured on LLMServingSim~\citep{cho2024llmservingsim,cho2026llmservingsim2},
+configured as the real cluster: four replicas of the model, one per A40, with the KV-cache
+capacity, prefix caching and chunked prefill of the real engines. The simulator's router
+computes the same features and evaluates the same grammar as the real router, and it
+replays the same workload files as the real client: arrival times, prompts as token
+hashes (so prefix hits are reproduced), output lengths, and closed-loop agent sessions
+whose next call is issued a recorded tool time after the previous one completes.
+
+\paragraph{Calibration.}
+Per-iteration latencies come from kernel profiles, which miss the work around the GPU
+kernels. We add five knobs (\cref{app:calibration}): a front-end delay per request and
+per 1k prompt tokens (HTTP, tokenization, API server), an overhead per engine step and per
+sequence in the step (scheduling, sampling, detokenization), and a switch that makes a
+session's generated tokens uncached for its next call, since a replayed session's prompt
+contains the recorded, not the regenerated, output. The knobs are fitted by coordinate
+search to one real run of the two baselines, LOAD and LMETRIC, at loads x0.5--x1.25.
+The loss sums normalized gaps in SLO attainment (per 5\,pp), median and P90 TTFT (log
+ratio per 0.15) and mean and P90 TPOT, per tier. Calibration never sees a searched
+expression. It reduces the mean gap between simulated and real attainment from
+3.5--4.3\,pp to 1.1--1.5\,pp, including on an arrival seed and a tier-aware policy it was
+not fitted on (\cref{sec:analysis}).
+\status{CHECK, possible leak: the fit (job 10619/10620, \texttt{real\_10619.json}) used
+the old mix with seed 3, whose content is the held-out split. Five global timing
+constants fitted on baselines only, but a reviewer may ask. Cleaner: refit on a real
+LOAD + LMETRIC run of training content (seeds 0--2 or 5) before the paper search, or state
+it in \cref{app:calibration}.}
+
+\paragraph{Training workloads and cost.}
+$\mathcal{T}$ contains the strict shares $\rho\in\{25,75\}\,\%$, the loads x1 and x1.25 of
+each share's LMETRIC knee, and arrival seeds 0--2, all drawn from the training
+conversations and sessions: 12 workloads of 600\,s. Rung $W_0$ is x1.25 of seed 0 at both
+shares, the load where policies differ most; $W_1$ adds x1 of seed 0; $W_2$ and $W_3$ add
+seeds 1 and 2 at both loads. One simulation takes \status{N} CPU-minutes; the search runs
+$J=28$ simulations in parallel on one node for $T=5.5$\,h (\cref{tab:cost}).
 
 \subsection{Discovered Policy}
 \label{sec:discovered}
@@ -294,9 +607,9 @@ replica, \dots). Search progress in \cref{fig:convergence}; top expressions in
 
 \begin{table}[t]
 \caption{The search's top 3 expressions (lower score wins), next to LMETRIC in the same
-grammar. Fitness: mean SLO attainment over the training workloads (simulator). Val.:
-on the real cluster, validation workloads; the best becomes \method{}. $\Delta$: vs.\
-LMETRIC on the validation workloads.
+grammar. Fitness: mean SLO attainment over the training workloads (simulator); $\Delta$:
+fitness gain over LMETRIC, simulated on the same workloads. Val.: mean SLO attainment on
+the real cluster, validation workloads; the best becomes \method{}.
 \status{TODO: \texttt{sr/top.json} (fitness), \texttt{sr/selection.md} (validation),
 expressions simplified by hand; size = tree nodes. Held-out simulator numbers
 (\texttt{final.txt}) go to the appendix: test results belong to \cref{tab:main} only.}}
@@ -305,9 +618,9 @@ expressions simplified by hand; size = tree nodes. Held-out simulator numbers
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{lcccc}
 \toprule
-Expression & Size & Fitness & Val. & $\Delta$ (pp) \\
+Expression & Size & Fitness & $\Delta$ (pp) & Val. \\
 \midrule
-LMETRIC: $\Pfeat\times\BS$ & 3 & & & -- \\
+LMETRIC: $\Pfeat\times\BS$ & 3 & & -- & -- \\
 \midrule
 Rank 1 & & & & \\
 Rank 2 & & & & \\
@@ -339,13 +652,19 @@ same simulation budget (evolution vs.\ random, like Pruner-Zero).}}
 three Qwen3 and two Llama-3 models (one per A40; bf16, Qwen3-30B-A3B in FP8), prefix caching + chunked prefill, blitz-router with the policy patch.
 \textbf{Workloads}: the chat (ShareGPT) and agentic (SWE-bench sessions) workloads
 published with LLMServingSim, mixed into two tiers; Poisson arrivals (chat requests,
-agent session starts), agent calls closed-loop with recorded tool times; 600\,s windows;
+agent session starts), agent calls closed-loop with recorded tool times; output lengths
+forced to the trace (min = max tokens), so every policy faces the same prefill and decode
+work (\cref{app:replay}); length distributions and pool reuse in \cref{app:workloads}; 600\,s windows;
 regimes = strict (chat) share 25 / 50 / 75\,\%; loads relative to each regime's LMETRIC knee.
-\textbf{One search, no per-model tuning}: the simulator is calibrated once, on
-Llama-3.1-8B; the search runs once, on 25\,\% and 75\,\% (training seeds); its winner
-is deployed unchanged on all five models and all three shares. 50\,\% is never seen
-during the search, and four of the five models never run in the simulator. Per model we
-only fit the isolated-latency model (for the SLOs) and measure the knees.
+\textbf{Deployment vs.\ conditions} (\cref{sec:problem}): fixed $\mathcal{D}$ = 4$\times$A40,
+one replica per GPU, chat + SWE-bench agents, Poisson arrivals over 600\,s windows, the SLO
+rule below. Varied conditions $\theta$: five models, strict share 25 / 50 / 75\,\%, load
+x0.75--x1.5 of the knee. \textbf{One search for $\mathcal{D}$}: simulator calibrated once,
+on $m_0$ = Llama-3.1-8B; $\mathcal{T}$ = 25 and 75\,\% (training seeds); the winner is
+deployed unchanged on all conditions. Transfer conditions: 50\,\% (never seen) and four
+models never simulated. Per model we only fit the isolated-latency model (it defines the
+SLOs, part of the condition) and measure the knees (the load axis); neither touches the
+policy.
 Train/test split by conversation and session (30\,\% held out). Three disjoint uses:
 search (seeds 0--2, train content, simulator), selection (seed 5, train content, real
 cluster, Llama-3.1-8B, 25 and 75\,\%), test (seeds 3--4, held-out content, real cluster,
@@ -387,7 +706,7 @@ Qwen3-8B      & bf16 & & & \\
 Qwen3-14B     & bf16 & & & \\
 Qwen3-30B-A3B & FP8  & & & \\
 Llama-3.2-3B  & bf16 & & & \\
-Llama-3.1-8B  & bf16 & 316 / 50 & 500 / 117 & 0.97 / 0.87 / 0.82 \\
+Llama-3.1-8B  & bf16 & 316 / 50 & 500 / 117 & 0.97 / 0.87 / 0.76 \\
 \bottomrule
 \end{tabular}}
 \end{table}
@@ -401,9 +720,11 @@ Strict share: fraction of requests in the strict (chat) tier; the rest are agent
 SWE-bench calls. Held-out seeds and content; mean over x1 and x1.25 of each regime's
 LMETRIC knee. Best per column and strict share in bold. The search trains on 25 and
 75\,\% only (on the Llama-3.1-8B simulator); 50\,\% and the other four models are unseen.
-\status{TODO. The 75\,\% knee is not measured yet (simulator grid, resume job 10666 with
-share 0.75; then \texttt{make\_paper\_workloads.py}), so the paper search and the GPU jobs
-(G25, G75, N25, N75; plus w600c50, knee x0.434) wait for it. Still needed per model:
+\status{TODO. Knees (x 8 req/s): 25\,\% x0.484, 50\,\% x0.434, 75\,\% x0.381 (job 10669;
+simulator at 75\,\%: SymRoute candidate +10 to +11\,pp over LMETRIC). DONE: Llama-3.1-8B
+baselines at 25 / 50\,\% (stage 1, jobs 10675--10678; results/slo\_routing\_results.md).
+Note: at 50\,\% PolyServe beats LMETRIC by +10.3\,pp, so it is the bar for \method{} there.
+Search, validation, \method{} runs and the 75\,\% baselines follow (stage 2). Still needed per model:
 isolated-latency SLO model, knees of each regime, G and N jobs (no calibration: the
 simulator is only used for the search).
 Every model must fit one A40 (48\,GB) with room for KV cache. Qwen3-30B-A3B (the model
@@ -419,14 +740,14 @@ runs its FP8 MoE on Ampere. Goodput and TTFT/TPOT for the same runs:
 \cmidrule(lr){3-5}\cmidrule(lr){6-7}
  & & 8B & 14B & 30B-A3B & 3.2-3B & 3.1-8B \\
 \midrule
-vLLM-LOAD   & 25\,\% & & & & & \\
-LMETRIC     & 25\,\% & & & & & \\
-PolyServe   & 25\,\% & & & & & \\
+vLLM-LOAD   & 25\,\% & & & & & 58.2 \\
+LMETRIC     & 25\,\% & & & & & 85.5 \\
+PolyServe   & 25\,\% & & & & & 77.2 \\
 \method{}   & 25\,\% & & & & & \\
 \midrule
-vLLM-LOAD   & 50\,\% & & & & & \\
-LMETRIC     & 50\,\% & & & & & \\
-PolyServe   & 50\,\% & & & & & \\
+vLLM-LOAD   & 50\,\% & & & & & 52.1 \\
+LMETRIC     & 50\,\% & & & & & 73.4 \\
+PolyServe   & 50\,\% & & & & & 83.7 \\
 \method{}   & 50\,\% & & & & & \\
 \midrule
 vLLM-LOAD   & 75\,\% & & & & & \\
@@ -469,12 +790,23 @@ needs low loads too. Absolute goodput (req/s/GPU) and P99 TTFT / TPOT per tier:
 \label{fig:goodput}
 \end{figure}
 
-\subsection{Generalization Across Workload Regimes}
-\label{sec:regimes}
-\status{DONE (simulator): regime grid, chat share 25/50/60\,\% $\times$ window
-120/300/600\,s, each at its own knee (jobs 10665/10666, bisected knees): best rule
-$\geq$+10 pp in 7 of 9 regimes. Figure: gain vs chat share per window. TODO: the
-discovered policy on all regimes, with 75\,\% added to the grid.}
+\subsection{Transfer Within a Deployment}
+\label{sec:transfer}\label{sec:regimes}
+\status{Measures the transfer gap (\cref{sec:problem}, gap 3), relative to the in-distribution
+condition (Llama-3.1-8B, 25 / 75\,\%, real cluster, test seeds). Three axes, no new runs
+beyond \cref{tab:main} and \cref{fig:main-curves}:
+(a) \emph{unseen tier mix}: 50\,\% on Llama-3.1-8B vs.\ 25 / 75\,\%;
+(b) \emph{other models}: gain over LMETRIC per model; check whether it shrinks with the
+model's speed (the expression trades $\Pfeat$ in tokens against $\BS$ in requests with fixed
+constants). If one model loses, report it; a cheap fix is to redo only the selection step
+(top 3 on that model's GPUs, validation seed), which needs no simulator profile;
+(c) \emph{load}: x0.75--x1.5 (\cref{fig:main-curves}).
+Earlier simulator evidence: regime grid, chat share 25/50/60\,\% $\times$ window
+120/300/600\,s, each at its own knee (jobs 10665/10666): best hand-written rule
+$\geq$+10 pp in 7 of 9 regimes.
+OPTIONAL (simulator only, label it as such): re-search for a changed deployment, e.g.\
+$M=8$ replicas or 120\,s windows; show that a different expression wins and how much the
+4-replica winner loses there. Supports the scope claim: re-search is needed and cheap.}
 
 \subsection{Ablation Study}
 \label{sec:ablation}
@@ -508,7 +840,7 @@ w/o semantic deduplication               & & & \\
 w/o successive halving                   & & & \\
 features $\{\Pfeat,\BS\}$ only           & & & \\
 features $\{\Pfeat,\BS,\Nloose\}$         & & & \\
-random init (no LMETRIC in population)   & & & \\
+warm start (LMETRIC in population)       & & & \\
 uncalibrated simulator                   & & & \\
 \midrule
 LMETRIC (reference)                      & & & -- \\
@@ -565,7 +897,9 @@ runs, \texttt{SIM\_CALIBRATION} unset).}}
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Conclusion}
 \label{sec:conclusion}
-\status{3--4 sentences; last sentence points to limitations and future work
+\status{3--4 sentences: routing scores are deployment-specific; a calibrated simulator plus
+GP finds one per deployment at low cost, validated and tested on real GPUs; within the
+deployment it carries over to other models and mixes. Last sentence: scope and limitations
 (\cref{app:limitations}).}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -636,18 +970,115 @@ seed and policy), the known bias (P-heavy expressions).}
 
 \section{Workloads}
 \label{app:workloads}
+A workload mixes two applications, chat (strict tier) and coding agents (loose tier).
+\Cref{fig:workload-dists} shows the token-length distributions of both pools and
+\cref{tab:workloads} their statistics. The two differ in exactly the way that makes routing
+hard: a chat request brings all of its prompt as new prefill work and decodes a long
+answer, while an agent call carries a long, growing context of which only a small part
+is new, and decodes a short answer.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_workload_dists.pdf}
+\caption{Input, uncached input and output lengths per request of (a) the ShareGPT chat
+pool and (b) the SWE-bench agent calls (log scale). Uncached input is the prompt minus
+the longest prefix it shares with an earlier request of the same conversation or
+session, i.e.\ the prefill work under ideal prefix caching and the quantity the routing
+feature $\Pfeat$ counts.
+\status{Rendered from the 300-request local pool; regenerate on the cluster with the
+4000-request paper pool: \texttt{python scripts/plot\_workload\_dists.py --chat
+\textasciitilde/sr\_sim/src/sharegpt-llama-3.1-8b-4000.jsonl --agent
+workloads/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl}.}}
+\label{fig:workload-dists}
+\end{figure*}
+
+\begin{table}[t]
+\caption{Token statistics per request (mean / P50 / P99) of the two pools. Uncached:
+mean prompt tokens not covered by an earlier request's prefix.
+\status{Chat row from the 300-request pool; update with the 4000-request pool.}}
+\label{tab:workloads}
+\centering\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+Application & Input & Uncached & Output \\
+\midrule
+Chat (ShareGPT)        & 857 / 732 / 2765   & 833 & 653 / 632 / 784 \\
+Agent call (SWE-bench) & 5651 / 5058 / 16267 & 593 & 161 / 115 / 825 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
 \subsection{Chat: ShareGPT}
-\status{Pool from LLMServingSim's generator (shibing624/sharegpt\_gpt4, Llama-3.1
-tokenizer, $\geq$256 input / $\geq$512 output tokens); 300 requests as published,
-extended to 4000 with the same generator settings (first 300 identical); multi-turn
-context; unfiltered pool as an ablation.}
+Chat requests come from ShareGPT conversations (\texttt{shibing624/sharegpt\_gpt4}),
+tokenized with the Llama-3.1 tokenizer by LLMServingSim's generator: each conversation
+is split into turns, a request's input is the running context plus the current prompt and
+its output the recorded reply, so later turns of a conversation share the earlier ones as
+a prefix. As in the published generator, turns need $\geq$256 input and $\geq$512 output
+tokens. LLMServingSim publishes 300 requests; we extend the pool to 4000 with the same
+generator settings (the first 300 requests are identical), so that no window draws a chat
+request twice from the training content.
+\status{unfiltered pool as an ablation (optional).}
+
 \subsection{Agents: SWE-bench Sessions}
-\status{50 sessions published with LLMServingSim (recorded with Qwen3-30B-A3B), calls
-per session, context lengths, tool times; closed-loop replay.}
+The agent pool consists of the 50 SWE-bench sessions published with LLMServingSim,
+recorded with Qwen3-30B-A3B: 6--20 calls per session (mean 15.3), recorded tool times
+between calls (mean 0.2\,s), and a context that grows from call to call up to 16k tokens
+(P99). Sessions are replayed closed-loop: call $k{+}1$ is sent one tool time after call
+$k$ completes, in the simulator and on the GPUs alike. All sessions share a 35-token
+system prompt; beyond that, a call re-uses only its own session's context.
+
+\subsection{Pool Reuse}
+\label{app:pool-reuse}
+Each workload draws its chat requests and agent sessions from its split of the pool
+(\cref{app:split}) in pool order, starting at a seed-dependent offset, and wraps around
+when the window needs more items than the pool holds. Every reuse of an item gets its
+token ids shifted to a fresh range, so a copy never hits the prefix cache of another copy;
+only the shared agent system prompt stays shared. Chat requests repeat at most once: a test window
+wraps around the $\approx$1{,}200 held-out chat requests only at 50\,\% strict share
+and x1.5, and at 75\,\% from x1 on. Agent sessions repeat more: the
+held-out split has 17 sessions, so a test window at 25\,\% strict share replays each
+about 7$\times$ at x1 and 10$\times$ at x1.5 (\cref{tab:pool-reuse}). Since the router
+sees only token counts and tier counts, never content, a repeat matters only through
+the length distribution, which these 17 sessions define; the distribution of
+\cref{fig:workload-dists} is therefore what a deployment with this agent population
+looks like, and a different agent population is a different deployment
+(\cref{sec:problem}).
+\status{CHECK the held-out chat pool size ($\approx$1200) on the cluster: printed by
+plot\_workload\_dists.py.}
+
+\begin{table}[t]
+\caption{Items per 600\,s test window and how often each held-out item appears
+(chat: $\approx$1{,}200 requests, agents: 17 sessions). Loads relative to the regime's knee.}
+\label{tab:pool-reuse}
+\centering\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llcc}
+\toprule
+Strict share & Load & Chat requests & Agent sessions \\
+\midrule
+25\,\% & x1 / x1.5    & 581 / 871 (0.5 / 0.7$\times$)   & 116 / 174 (6.8 / 10.2$\times$) \\
+50\,\% & x1 / x1.5    & 1042 / 1562 (0.9 / 1.3$\times$) & 69 / 104 (4.1 / 6.1$\times$) \\
+75\,\% & x1 / x1.5    & 1372 / 2057 (1.1 / 1.7$\times$) & 30 / 46 (1.8 / 2.7$\times$) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Replaying Requests on the GPUs}
+\label{app:replay}
+The simulator works on token ids; the real cluster needs text. The replay client maps
+every token id deterministically to a word that the model's tokenizer encodes as exactly
+one token, so a prompt has the recorded length and identical id prefixes give identical
+token prefixes (prefix-cache hits are preserved). \textbf{Output lengths are forced to
+the trace}: every request is sent with its recorded output length as both minimum and
+maximum, so all policies face exactly the same prefill and decode work, independent of
+what the model generates. The generated text differs from the recorded output, so on the
+GPUs an agent call re-uses the cache of its predecessor's input but not of its output.
 \subsection{Mixing, Arrivals and Regimes}
 \status{Tier assignment by application; Poisson rates; chat share; arrival window;
 per-regime LMETRIC knee (bisection); loads x1 / x1.25.}
 \subsection{Train / Test Split}
+\label{app:split}
 \status{Fixed hash of conversation / session id, 30\,\% test; seeds 0--2 train,
 3--4 test.}
 
@@ -669,6 +1100,13 @@ run-to-run noise.}
 \section{Limitations and Future Work}
 \label{app:limitations}
 \subsection{Limitations}
+\textbf{Scope of the claims.} \method{} is a procedure that finds a routing policy for one
+deployment (\cref{def:deployment}). We test the policy it finds for one deployment
+(4$\times$A40, one replica per GPU, chat and agentic SWE-bench traffic, Poisson arrivals,
+our SLO rule) on other models, tier mixes and loads within that deployment. We make no
+claim that this expression suits other hardware, cluster sizes, applications or SLO rules;
+for those the search must be run again. The search is calibrated on one model; the transfer
+results in \cref{sec:transfer} are measurements, not guarantees.
 \status{4 GPUs, one engine per GPU, small models; agent sessions from LLMServingSim (50
 SWE-bench sessions, 2 repos, $\leq$20 calls, short tool times; recorded with Qwen3);
 ShareGPT pool filtered to long answers by its generator; Poisson arrivals; SLO

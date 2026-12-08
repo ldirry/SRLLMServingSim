@@ -1,12 +1,289 @@
-% References for main.tex. Only entries checked against the paper itself are filled in;
-% add LMETRIC, PolyServe, LLMServingSim, DistServe, Llumnix, vLLM, ShareGPT source,
-% SWE-bench, AutoML-Zero, Koza 1994 from their official pages (DBLP / ACL / PMLR).
+% References for main.tex.
+% Checked against the source: LMETRIC, SMETRIC, SOLA (PDFs in the repo), LLMServingSim
+% (citation block in README.md), PolyServe, Barbarians at the Gate, AlphaEvolve, Autellix,
+% Sarathi-Serve (arXiv pages, Dec 2026). The rest are standard venue entries; check page
+% numbers against DBLP before camera-ready.
+
+% ---------------------------------------------------------------- LLM serving systems
+@inproceedings{kwon2023vllm,
+  title     = {Efficient Memory Management for Large Language Model Serving with {PagedAttention}},
+  author    = {Kwon, Woosuk and Li, Zhuohan and Zhuang, Siyuan and Sheng, Ying and Zheng, Lianmin and Yu, Cody Hao and Gonzalez, Joseph E. and Zhang, Hao and Stoica, Ion},
+  booktitle = {Proceedings of the 29th Symposium on Operating Systems Principles (SOSP)},
+  year      = {2023}
+}
+
+@inproceedings{yu2022orca,
+  title     = {Orca: A Distributed Serving System for {Transformer}-Based Generative Models},
+  author    = {Yu, Gyeong-In and Jeong, Joo Seong and Kim, Geon-Woo and Kim, Soojeong and Chun, Byung-Gon},
+  booktitle = {16th USENIX Symposium on Operating Systems Design and Implementation (OSDI)},
+  year      = {2022}
+}
+
+@inproceedings{agrawal2024sarathi,
+  title     = {Taming Throughput-Latency Tradeoff in {LLM} Inference with {Sarathi-Serve}},
+  author    = {Agrawal, Amey and Kedia, Nitin and Panwar, Ashish and Mohan, Jayashree and Kwatra, Nipun and Gulavani, Bhargav S. and Tumanov, Alexey and Ramjee, Ramachandran},
+  booktitle = {18th USENIX Symposium on Operating Systems Design and Implementation (OSDI)},
+  year      = {2024}
+}
+
+@inproceedings{zhong2024distserve,
+  title     = {{DistServe}: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving},
+  author    = {Zhong, Yinmin and Liu, Shengyu and Chen, Junda and Hu, Jianbo and Zhu, Yibo and Liu, Xuanzhe and Jin, Xin and Zhang, Hao},
+  booktitle = {18th USENIX Symposium on Operating Systems Design and Implementation (OSDI)},
+  year      = {2024}
+}
+
+@inproceedings{patel2024splitwise,
+  title     = {Splitwise: Efficient Generative {LLM} Inference Using Phase Splitting},
+  author    = {Patel, Pratyush and Choukse, Esha and Zhang, Chaojie and Shah, Aashaka and Goiri, {\'I}{\~n}igo and Maleki, Saeed and Bianchini, Ricardo},
+  booktitle = {Proceedings of the 51st Annual International Symposium on Computer Architecture (ISCA)},
+  year      = {2024}
+}
+
+@inproceedings{sun2024llumnix,
+  title     = {Llumnix: Dynamic Scheduling for Large Language Model Serving},
+  author    = {Sun, Biao and Huang, Ziming and Zhao, Hanyu and Xiao, Wencong and Zhang, Xinyi and Li, Yong and Lin, Wei},
+  booktitle = {18th USENIX Symposium on Operating Systems Design and Implementation (OSDI)},
+  year      = {2024}
+}
+
+@inproceedings{zheng2024sglang,
+  title     = {{SGLang}: Efficient Execution of Structured Language Model Programs},
+  author    = {Zheng, Lianmin and Yin, Liangsheng and Xie, Zhiqiang and Sun, Chuyue and Huang, Jeff and Yu, Cody Hao and Cao, Shiyi and Kozyrakis, Christos and Stoica, Ion and Gonzalez, Joseph E. and Barrett, Clark and Sheng, Ying},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2024}
+}
+
+@inproceedings{srivatsa2025preble,
+  title     = {Preble: Efficient Distributed Prompt Scheduling for {LLM} Serving},
+  author    = {Srivatsa, Vikranth and He, Zijian and Abhyankar, Reyna and Li, Dongming and Zhang, Yiying},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2025}
+}
+
+@inproceedings{qin2025mooncake,
+  title     = {Mooncake: Trading More Storage for Less Computation --- A {KVCache}-centric Architecture for Serving {LLM} Chatbot},
+  author    = {Qin, Ruoyu and Li, Zheming and He, Weiran and Cui, Jialei and Ren, Feng and Zhang, Mingxing and Wu, Yongwei and Zheng, Weimin and Xu, Xinran},
+  booktitle = {23rd USENIX Conference on File and Storage Technologies (FAST)},
+  year      = {2025}
+}
+
+@inproceedings{zhang2026lmetric,
+  title     = {Simple is Better: Multiplication May Be All You Need for {LLM} Request Scheduling},
+  author    = {Zhang, Dingyan and Han, Jinbo and Zhang, Kaixi and Wei, Xingda and Shen, Sijie and Fang, Chenguang and Yu, Wenyuan and Zhou, Jingren and Chen, Rong},
+  booktitle = {20th USENIX Symposium on Operating Systems Design and Implementation (OSDI)},
+  year      = {2026}
+}
+
+@article{wang2026smetric,
+  title   = {{SMetric}: Rethink {LLM} Scheduling for Serving Agents with Balanced Session-centric Scheduling},
+  author  = {Wang, Jiahao and Lin, Kaizhan and Zhang, Kaixi and Han, Jinbo and Wei, Xingda and Shen, Sijie and Fang, Chenguang and Yu, Wenyuan and Chen, Rong and Chen, Haibo},
+  journal = {arXiv preprint arXiv:2607.08565},
+  year    = {2026}
+}
+
+@article{zhu2025polyserve,
+  title   = {{PolyServe}: Efficient Multi-{SLO} Serving at Scale},
+  author  = {Zhu, Kan and Shi, Haiyang and Xu, Le and Shan, Jiaxin and Krishnamurthy, Arvind and Kasikci, Baris and Xie, Liguang},
+  journal = {arXiv preprint arXiv:2507.17769},
+  year    = {2025}
+}
+
+@inproceedings{hong2025sola,
+  title     = {{SOLA}: Optimizing {SLO} Attainment for Large Language Model Serving with State-Aware Scheduling},
+  author    = {Hong, Ke and Li, Xiuhong and Chen, Lufang and Mao, Qiuli and Ning, Xuefei and Dai, Guohao and Yan, Shengen and Liang, Yun and Wang, Yu},
+  booktitle = {Proceedings of the 8th Conference on Machine Learning and Systems (MLSys)},
+  year      = {2025}
+}
+
+@article{luo2025autellix,
+  title   = {Autellix: An Efficient Serving Engine for {LLM} Agents as General Programs},
+  author  = {Luo, Michael and Shi, Xiaoxiang and Cai, Colin and Zhang, Tianjun and Wong, Justin and Wang, Yichuan and Wang, Chi and Huang, Yanping and Chen, Zhifeng and Gonzalez, Joseph E. and Stoica, Ion},
+  journal = {arXiv preprint arXiv:2502.13965},
+  year    = {2025}
+}
+
+@inproceedings{lin2024parrot,
+  title     = {Parrot: Efficient Serving of {LLM}-based Applications with Semantic Variable},
+  author    = {Lin, Chaofan and Han, Zhenhua and Zhang, Chengruidong and Yang, Yuqing and Yang, Fan and Chen, Chen and Qiu, Lili},
+  booktitle = {18th USENIX Symposium on Operating Systems Design and Implementation (OSDI)},
+  pages     = {929--945},
+  year      = {2024}
+}
+
+@article{jain2024intelligentrouter,
+  title   = {Intelligent Router for {LLM} Workloads: Improving Performance Through Workload-Aware Load Balancing},
+  author  = {Jain, Kunal and Parayil, Anjaly and Mallick, Ankur and Choukse, Esha and Qin, Xiaoting and Zhang, Jue and Goiri, {\'I}{\~n}igo and Wang, Rujia and Bansal, Chetan and R{\"u}hle, Victor and Kulkarni, Anoop and Kofsky, Steve and Rajmohan, Saravan},
+  journal = {arXiv preprint arXiv:2408.13510},
+  year    = {2024}
+}
+
+% ---------------------------------------------------------------- simulator
+@inproceedings{cho2024llmservingsim,
+  title     = {{LLMServingSim}: A {HW/SW} Co-Simulation Infrastructure for {LLM} Inference Serving at Scale},
+  author    = {Cho, Jaehong and Kim, Minsu and Choi, Hyunmin and Heo, Guseul and Park, Jongse},
+  booktitle = {2024 IEEE International Symposium on Workload Characterization (IISWC)},
+  pages     = {15--29},
+  year      = {2024},
+  doi       = {10.1109/IISWC63097.2024.00012}
+}
+
+@inproceedings{cho2026llmservingsim2,
+  title     = {{LLMServingSim 2.0}: A Unified Simulator for Heterogeneous and Disaggregated {LLM} Serving Infrastructure},
+  author    = {Cho, Jaehong and Choi, Hyunmin and Heo, Guseul and Park, Jongse},
+  booktitle = {2026 IEEE International Symposium on Performance Analysis of Systems and Software (ISPASS)},
+  pages     = {1--14},
+  year      = {2026},
+  doi       = {10.1109/ISPASS69572.2026.00012}
+}
+
+% ---------------------------------------------------------------- workloads and models
+@inproceedings{jimenez2024swebench,
+  title     = {{SWE}-bench: Can Language Models Resolve Real-World {GitHub} Issues?},
+  author    = {Jimenez, Carlos E. and Yang, John and Wettig, Alexander and Yao, Shunyu and Pei, Kexin and Press, Ofir and Narasimhan, Karthik},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2024}
+}
+
+@misc{sharegptgpt4,
+  title        = {{ShareGPT-GPT4}: Multi-turn Conversations with {GPT-4}},
+  author       = {{shibing624}},
+  howpublished = {\url{https://huggingface.co/datasets/shibing624/sharegpt_gpt4}},
+  note         = {Hugging Face dataset},
+  year         = {2023}
+}
+
+@article{grattafiori2024llama3,
+  title   = {The {Llama} 3 Herd of Models},
+  author  = {Grattafiori, Aaron and others},
+  journal = {arXiv preprint arXiv:2407.21783},
+  year    = {2024}
+}
+
+@article{yang2025qwen3,
+  title   = {{Qwen3} Technical Report},
+  author  = {Yang, An and others},
+  journal = {arXiv preprint arXiv:2505.09388},
+  year    = {2025}
+}
+
+% ---------------------------------------------------------------- symbolic regression, GP, program discovery
+@book{koza1992gp,
+  title     = {Genetic Programming: On the Programming of Computers by Means of Natural Selection},
+  author    = {Koza, John R.},
+  publisher = {MIT Press},
+  address   = {Cambridge, MA},
+  year      = {1992}
+}
+
+@article{schmidt2009distilling,
+  title   = {Distilling Free-Form Natural Laws from Experimental Data},
+  author  = {Schmidt, Michael and Lipson, Hod},
+  journal = {Science},
+  volume  = {324},
+  number  = {5923},
+  pages   = {81--85},
+  year    = {2009}
+}
+
+@article{cranmer2023pysr,
+  title   = {Interpretable Machine Learning for Science with {PySR} and {SymbolicRegression.jl}},
+  author  = {Cranmer, Miles},
+  journal = {arXiv preprint arXiv:2305.01582},
+  year    = {2023}
+}
+
+% Titles and authors checked (Crossref repository records); journal, volume and pages
+% from memory: check on DBLP.
+@article{branke2016automated,
+  title   = {Automated Design of Production Scheduling Heuristics: A Review},
+  author  = {Branke, J{\"u}rgen and Nguyen, Su and Pickardt, Christoph W. and Zhang, Mengjie},
+  journal = {IEEE Transactions on Evolutionary Computation},
+  volume  = {20},
+  number  = {1},
+  pages   = {110--124},
+  year    = {2016}
+}
+
+@article{nguyen2017gpsurvey,
+  title   = {Genetic Programming for Production Scheduling: A Survey with a Unified Framework},
+  author  = {Nguyen, Su and Mei, Yi and Zhang, Mengjie},
+  journal = {Complex \& Intelligent Systems},
+  volume  = {3},
+  number  = {1},
+  pages   = {41--66},
+  year    = {2017}
+}
+
+@inproceedings{real2020automlzero,
+  title     = {{AutoML-Zero}: Evolving Machine Learning Algorithms From Scratch},
+  author    = {Real, Esteban and Liang, Chen and So, David R. and Le, Quoc V.},
+  booktitle = {Proceedings of the 37th International Conference on Machine Learning (ICML)},
+  series    = {Proceedings of Machine Learning Research},
+  volume    = {119},
+  year      = {2020}
+}
 
 @inproceedings{dong2024prunerzero,
   title     = {Pruner-Zero: Evolving Symbolic Pruning Metric from Scratch for Large Language Models},
   author    = {Dong, Peijie and Li, Lujun and Tang, Zhenheng and Liu, Xiang and Pan, Xinglin and Wang, Qiang and Chu, Xiaowen},
-  booktitle = {Proceedings of the 41st International Conference on Machine Learning},
+  booktitle = {Proceedings of the 41st International Conference on Machine Learning (ICML)},
   series    = {Proceedings of Machine Learning Research},
   volume    = {235},
   year      = {2024}
+}
+
+@article{romeraparedes2024funsearch,
+  title   = {Mathematical Discoveries from Program Search with Large Language Models},
+  author  = {Romera-Paredes, Bernardino and Barekatain, Mohammadamin and Novikov, Alexander and Balog, Matej and Kumar, M. Pawan and Dupont, Emilien and Ruiz, Francisco J. R. and Ellenberg, Jordan S. and Wang, Pengming and Fawzi, Omar and Kohli, Pushmeet and Fawzi, Alhussein},
+  journal = {Nature},
+  volume  = {625},
+  pages   = {468--475},
+  year    = {2024}
+}
+
+@article{novikov2025alphaevolve,
+  title   = {{AlphaEvolve}: A Coding Agent for Scientific and Algorithmic Discovery},
+  author  = {Novikov, Alexander and V{\~u}, Ng{\^a}n and Eisenberger, Marvin and Dupont, Emilien and Huang, Po-Sen and Wagner, Adam Zsolt and Shirobokov, Sergey and Kozlovskii, Borislav and Ruiz, Francisco J. R. and Mehrabian, Abbas and Kumar, M. Pawan and See, Abigail and Chaudhuri, Swarat and Holland, George and Davies, Alex and Nowozin, Sebastian and Kohli, Pushmeet and Balog, Matej},
+  journal = {arXiv preprint arXiv:2506.13131},
+  year    = {2025}
+}
+
+@article{cheng2025barbarians,
+  title   = {Barbarians at the Gate: How {AI} is Upending Systems Research},
+  author  = {Cheng, Audrey and Liu, Shu and Pan, Melissa and Li, Zhifei and Wang, Bowen and Krentsel, Alex and Xia, Tian and Cemri, Mert and Park, Jongseok and Yang, Shuo and Chen, Jeff and Agrawal, Lakshya and Desai, Aditya and Xing, Jiarong and Sen, Koushik and Zaharia, Matei and Stoica, Ion},
+  journal = {arXiv preprint arXiv:2510.06189},
+  year    = {2025}
+}
+
+% ---------------------------------------------------------------- search efficiency, learned systems policies, sim-to-real
+@article{li2018hyperband,
+  title   = {Hyperband: A Novel Bandit-Based Approach to Hyperparameter Optimization},
+  author  = {Li, Lisha and Jamieson, Kevin and DeSalvo, Giulia and Rostamizadeh, Afshin and Talwalkar, Ameet},
+  journal = {Journal of Machine Learning Research},
+  volume  = {18},
+  number  = {185},
+  pages   = {1--52},
+  year    = {2018}
+}
+
+@inproceedings{li2020asha,
+  title     = {A System for Massively Parallel Hyperparameter Tuning},
+  author    = {Li, Liam and Jamieson, Kevin and Rostamizadeh, Afshin and Gonina, Ekaterina and Ben-tzur, Jonathan and Hardt, Moritz and Recht, Benjamin and Talwalkar, Ameet},
+  booktitle = {Proceedings of Machine Learning and Systems (MLSys)},
+  year      = {2020}
+}
+
+@inproceedings{mao2019decima,
+  title     = {Learning Scheduling Algorithms for Data Processing Clusters},
+  author    = {Mao, Hongzi and Schwarzkopf, Malte and Venkatakrishnan, Shaileshh Bojja and Meng, Zili and Alizadeh, Mohammad},
+  booktitle = {Proceedings of the ACM Special Interest Group on Data Communication (SIGCOMM)},
+  year      = {2019}
+}
+
+@inproceedings{tobin2017domain,
+  title     = {Domain Randomization for Transferring Deep Neural Networks from Simulation to the Real World},
+  author    = {Tobin, Josh and Fong, Rachel and Ray, Alex and Schneider, Jonas and Zaremba, Wojciech and Abbeel, Pieter},
+  booktitle = {IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)},
+  year      = {2017}
 }

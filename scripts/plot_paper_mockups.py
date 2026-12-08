@@ -81,7 +81,7 @@ def parse_grid(text: str) -> dict:
 
 
 # Cluster request rate (req/s, 4 GPUs) at each regime's LMETRIC knee (jobs 10665/10666).
-KNEE_RPS = {"w600c25": 3.87, "w600c50": 3.47, "w600c60": 3.29}   # w600c75: not measured yet
+KNEE_RPS = {"w600c25": 3.87, "w600c50": 3.47, "w600c60": 3.29, "w600c75": 3.05}
 N_GPU = 4
 MODELS = ["Qwen3-8B", "Qwen3-14B", "Qwen3-30B-A3B", "Llama-3.2-3B", "Llama-3.1-8B"]
 DATA_MODEL = "Llama-3.1-8B"   # the only model with runs so far (simulator)
