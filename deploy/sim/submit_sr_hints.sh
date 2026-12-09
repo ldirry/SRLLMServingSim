@@ -80,7 +80,10 @@ revalidate() {
   [ -s "$sr/candidates.json" ] || { echo "no $sr/candidates.json: search $S not finished" >&2; exit 1; }
   grep -q 'A given file wins' deploy/real/run_real_eval.sh \
     || { echo "run_real_eval.sh lacks the C<k>_EXPR_FILE fix: git pull" >&2; exit 1; }
-  ${PYTHON:-python3} scripts/distinct_top.py --sr-dir "$sr"
+  # needs numpy (sr_search -> eval_goodput): the login node's python3 has none
+  local py=${PYTHON:-$HOME/sr_real/venv/bin/python}
+  [ -x "$py" ] || py=python3
+  "$py" scripts/distinct_top.py --sr-dir "$sr"
   # the selections of V and of the stage-2 validation scored the trace candidates: keep
   # them for the record, out of the way of the new selection and of 'collect'
   for d in "$sr" "$INCUMBENT"; do
