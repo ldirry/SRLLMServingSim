@@ -99,7 +99,7 @@ if [ "$WL_SET" = paper ]; then
 else
   SR_RUNGS=${SR_RUNGS:-"$WLP-L1-s0|$WLP-L0.75-s0,$WLP-L1.25-s0|$WLP-L0.5-s1,$WLP-L0.75-s1,$WLP-L1-s1,$WLP-L1.25-s1|$WLP-L0.5-s2,$WLP-L0.75-s2,$WLP-L1-s2,$WLP-L1.25-s2"}
 fi
-SR_SEED_SET=${SR_SEED_SET:-none}                  # none = from scratch (random trees) | human | lmetric | tierfree
+SR_SEED_SET=${SR_SEED_SET:-none}                  # none = from scratch (random trees) | human | lmetric | tierfree | hints
 SR_N_RANDOM=${SR_N_RANDOM:-}                      # random initial trees; default: one per parallel sim (none)
 SR_SEED=${SR_SEED:-0}                             # GP random seed (same seed = same initial population)
 # per simulation: 10 min trace workloads take more memory and time than the 2 min mix
@@ -126,6 +126,7 @@ REGIME_OUT=${REGIME_OUT:-}                        # repo-relative; an earlier jo
 REGIME_CHAT_POOL=${REGIME_CHAT_POOL:-sharegpt-llama-3.1-8b-300-sps10.jsonl}   # mix: chat pool in $SIMWORK/src
 SRTIER_EXPR="mul(P, add(BS, add(mul(8, N_looser), N_stricter)))"
 SR351_EXPR="sub(add(P, mul(add(add(N_looser, BS), P), P)), N_looser)"   # from-scratch winner, job 10627
+SYMROUTE_EXPR="add(add(N_looser, add(P, BS)), N_stricter)"   # paper stage 2 (job 10692, #105), GPU-validated
 # Policies the calibration is fitted to (CAL_POLICIES) and only validated on
 # (VAL_POLICIES), by simulator label. SIM_POL = simulator policy; REAL_LABEL =
 # the label of its CSVs in REAL_RUN when that differs (job 10632 ran sr#351 as srnew).
@@ -133,7 +134,7 @@ CAL_POLICIES=${CAL_POLICIES:-"lmetric load"}
 VAL_POLICIES=${VAL_POLICIES:-"srtier"}
 source "$REPO/deploy/trace_candidates.sh"   # SR136_EXPR, C1_EXPR ... C6_EXPR
 declare -A SIM_POL=([lmetric]=LMETRIC [load]=LOAD [srtier]="CUSTOM:$SRTIER_EXPR"
-                    [sr351]="CUSTOM:$SR351_EXPR" [sr136]="CUSTOM:$SR136_EXPR"
+                    [sr351]="CUSTOM:$SR351_EXPR" [sr136]="CUSTOM:$SR136_EXPR" [symroute]="CUSTOM:$SYMROUTE_EXPR"
                     [c1]="CUSTOM:$C1_EXPR" [c2]="CUSTOM:$C2_EXPR" [c3]="CUSTOM:$C3_EXPR"
                     [c4]="CUSTOM:$C4_EXPR" [c5]="CUSTOM:$C5_EXPR" [c6]="CUSTOM:$C6_EXPR"
                     [pbs]="CUSTOM:add(P, BS)" [pbsnl]="CUSTOM:add(add(N_looser, BS), P)"

@@ -85,12 +85,13 @@ the scores are sensitive to their exact form.
 genetic programming over expressions in $\Pfeat$, $\BS$ and per-replica SLO-tier counts,
 fitness = SLO attainment on a simulator calibrated to the real cluster, final choice among
 the top candidates on the real cluster.
-(4) The discovered policy keeps strict requests away from replicas busy with loose,
-prefill-heavy agent sessions; on 4$\times$A40 it raises SLO attainment by X pp over LMETRIC
-and goodput by Y\,\%, on held-out conversations and sessions.
-(5) Searched once, on Llama-3.1-8B, it transfers within the deployment to four other models
-and an unseen tier mix; a new deployment needs a new search, which costs Z CPU-h and
-W GPU-h. Do NOT claim a universal routing formula.}
+(4) The discovered policy, $\Pfeat+\BS+\Nstr+\Nloose$, adds LMETRIC's two terms instead of
+multiplying them and charges every request of another tier twice, so requests gather with
+their own tier; on 4$\times$A40 (Llama-3.1-8B) it raises SLO attainment by 8.0--13.0\,pp
+(mean 11.1) over LMETRIC and goodput by 15--25\,\%, on held-out conversations and sessions.
+(5) Searched once, it transfers to a tier mix it never saw (50\,\%: +12.3\,pp) [and to four
+other models: TODO]; a new deployment needs a new search, which costs $\approx$160 CPU-h
+and 12 GPU-h. Do NOT claim a universal routing formula.}
 \end{abstract}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -192,15 +193,19 @@ which keeps every candidate interpretable and a full search within hours on one 
 and it closes the gap between simulator and hardware with an explicit validation step.
 
 On a cluster of four NVIDIA A40 GPUs serving chat~\citep{sharegptgpt4} and agentic
-SWE-bench traffic, \method{} raises SLO attainment by \status{X}\,pp and goodput by
-\status{Y}\,\% over LMETRIC, and the expression it finds explains why: it keeps strict
-requests away from replicas busy with loose, prefill-heavy agent calls
-(\cref{sec:discovered}).
-\status{CHECK the last clause against the paper winner; CPU cost from \cref{tab:cost}.}
+SWE-bench traffic, \method{} raises SLO attainment by 8.0--13.0\,pp and goodput by
+15--25\,\% over LMETRIC, and the expression it finds explains why: it keeps LMETRIC's
+cache-aware prefill cost and load, but adds them instead of multiplying them, and charges a
+replica for every request of another SLO tier, so chat requests gather on replicas with
+other chats and agent calls with other agent calls (\cref{sec:discovered}). One search
+costs about 160 CPU-hours on one node and 12 GPU-hours of validation (\cref{tab:cost}).
+\status{Numbers: Llama-3.1-8B, real cluster, test seeds, mean over x1 / x1.25 (stage 2,
+jobs 10692--10701). Update with the other four models.}
 
 \begin{table}[t]
 \caption{Existing routing scores written as symbolic expressions (lower score wins).
-\status{fill: method, features used, SLO-aware?, cache-aware?, expression.}}
+PolyServe is not a single expression: it predicts each replica's TTFT and TPOT with a
+profiled latency model and routes by tier.}
 \label{tab:existing}
 \centering\small
 \resizebox{\columnwidth}{!}{%
@@ -210,8 +215,8 @@ Method & SLO-aware & Cache-aware & Score $S$ \\
 \midrule
 LOAD (shortest queue) & -- & -- & $4\,N_{\text{wait}} + \BS$ \\
 LMETRIC & -- & \checkmark & $\Pfeat \times \BS$ \\
-PolyServe & \checkmark & -- & \status{latency model} \\
-\method{} (ours) & \checkmark & \checkmark & \status{discovered} \\
+PolyServe & \checkmark & -- & latency model per tier \\
+\method{} (ours) & \checkmark & \checkmark & $\Pfeat+\BS+\Nstr+\Nloose$ \\
 \bottomrule
 \end{tabular}}
 \end{table}
@@ -226,10 +231,10 @@ PolyServe & \checkmark & -- & \status{latency model} \\
   affordable: semantic deduplication on a bank of routing situations, asynchronous
   successive halving, and a simulator calibrated to the real cluster. A short validation on
   the real cluster makes the final choice (\cref{sec:gp,sec:fitness}). One search costs
-  \status{X} CPU-h and \status{Y} GPU-h.
+  about 160 CPU-h and 12 GPU-h.
 \item \textbf{Results.} On a 4$\times$A40 cluster serving chat and agentic SWE-bench
-  traffic, the discovered policy raises SLO attainment by \status{X}\,pp and goodput by
-  \status{Y}\,\% over LMETRIC on held-out workloads (\cref{sec:main}). We analyze which terms
+  traffic, the discovered policy raises SLO attainment by 8.0--13.0\,pp and goodput by
+  15--25\,\% over LMETRIC on held-out workloads (\cref{sec:main}). We analyze which terms
   the search keeps and when tier-aware routing pays off (\cref{sec:analysis}).
 \item \textbf{Transfer, with a stated scope.} Searched once, on one model, the policy
   carries over within its deployment to four other models and to a tier mix it never saw
@@ -557,7 +562,7 @@ validation workloads $W_{\text{val}}$: training conversations and sessions with 
 arrival seed, at both training shares and both loads. The finalists are compared only with
 each other, on identical workloads, so no baseline run is needed. The finalist with the
 highest attainment becomes \method{}; when two finalists are within 0.5\,pp, the
-simulator's ranking decides. Validation costs 12 serving runs, about 3 GPU-hours. Test
+simulator's ranking decides. Validation costs 12 serving runs, about 3 hours of the four-GPU cluster (12 GPU-hours). Test
 workloads are never used for any choice.
 
 \subsection{Fitness on a Calibrated Simulator}
@@ -595,24 +600,51 @@ $\mathcal{T}$ contains the strict shares $\rho\in\{25,75\}\,\%$, the loads x1 an
 each share's LMETRIC knee, and arrival seeds 0--2, all drawn from the training
 conversations and sessions: 12 workloads of 600\,s. Rung $W_0$ is x1.25 of seed 0 at both
 shares, the load where policies differ most; $W_1$ adds x1 of seed 0; $W_2$ and $W_3$ add
-seeds 1 and 2 at both loads. One simulation takes \status{N} CPU-minutes; the search runs
+seeds 1 and 2 at both loads. One simulation takes about 9 CPU-minutes; the search runs
 $J=28$ simulations in parallel on one node for $T=5.5$\,h (\cref{tab:cost}).
 
 \subsection{Discovered Policy}
 \label{sec:discovered}
-\status{TODO (paper SR job): the winner, simplified; interpretation term by term
-(cache-aware prefill cost $\times$ load, plus a penalty for looser-tier requests on the
-replica, \dots). Search progress in \cref{fig:convergence}; top expressions in
-\cref{tab:expressions}.}
+Starting from random trees, the search passes LMETRIC on the full training set after
+about 140 of its 1065 simulations and reaches 90.2\,\% against LMETRIC's 80.2\,\%
+(\cref{fig:convergence}). Its three best expressions are within 0.05\,pp of each other in
+the simulator, but not on the real cluster (\cref{tab:expressions}): on the validation
+workloads the second reaches 90.5\,\%, the others 77.1 and 74.8\,\%, and it becomes
+\method{}:
+\begin{equation}
+S_{\text{SymRoute}} \;=\; \Pfeat + \BS + \Nstr + \Nloose
+\;\simeq\; \Pfeat + 2\,\BS - \Nsame ,
+\label{eq:symroute}
+\end{equation}
+where $\simeq$ uses $\Nstr+\Nsame+\Nloose+1=\BS$ and drops a constant. Read term by term:
+\begin{itemize}
+\item $\Pfeat$ is LMETRIC's cache-aware prefill cost, in tokens. It dominates whenever
+  replicas differ in queued prefill or in cached prefix, so an agent call still goes to the
+  replica that holds its session, and no replica builds a long prefill queue.
+\item $2\,\BS$ charges two tokens per request on the replica. Compared with LMETRIC's
+  product $\Pfeat\times\BS$, the sum does not let a large batch multiply a small prefill
+  cost: a replica with an empty prefill queue is not ruled out because it is decoding many
+  requests.
+\item $-\Nsame$ refunds one of the two for every request of the arriving request's own
+  tier. Among replicas with similar $\Pfeat$, a chat request therefore prefers replicas
+  that decode other chats, and an agent call replicas that serve other agent calls.
+\end{itemize}
+The rule is symmetric in the two tiers. Our hand-written tier-aware rules instead charged
+looser requests several times more than stricter ones, e.g.\
+$\Pfeat\times(\BS+8\Nloose+\Nstr)$ (\cref{app:motivation}); the search keeps both
+penalties at the same weight and separates the tiers softly. Chat requests then share batches with requests of similar length instead of
+long agent prefills, which is where their TPOT budget is lost (\cref{sec:main}).
 
 \begin{table}[t]
 \caption{The search's top 3 expressions (lower score wins), next to LMETRIC in the same
 grammar. Fitness: mean SLO attainment over the training workloads (simulator); $\Delta$:
 fitness gain over LMETRIC, simulated on the same workloads. Val.: mean SLO attainment on
-the real cluster, validation workloads; the best becomes \method{}.
-\status{TODO: \texttt{sr/top.json} (fitness), \texttt{sr/selection.md} (validation),
-expressions simplified by hand; size = tree nodes. Held-out simulator numbers
-(\texttt{final.txt}) go to the appendix: test results belong to \cref{tab:main} only.}}
+the real cluster, validation workloads (seed 5, Llama-3.1-8B, 25 and 75\,\% at x1 and
+x1.25); the best becomes \method{}. Size: tree nodes as found (the search's constant
+$0.598+1$ is written as $1.598$).
+\status{Stage 2, job 10692 (search), 10693/10694 (validation). LMETRIC was not run on the
+validation workloads. Held-out simulator numbers (\texttt{final.txt}) go to the appendix:
+test results belong to \cref{tab:main} only.}}
 \label{tab:expressions}
 \centering\small
 \resizebox{\columnwidth}{!}{%
@@ -620,11 +652,11 @@ expressions simplified by hand; size = tree nodes. Held-out simulator numbers
 \toprule
 Expression & Size & Fitness & $\Delta$ (pp) & Val. \\
 \midrule
-LMETRIC: $\Pfeat\times\BS$ & 3 & & -- & -- \\
+LMETRIC: $\Pfeat\times\BS$ & 3 & 80.2 & -- & -- \\
 \midrule
-Rank 1 & & & & \\
-Rank 2 & & & & \\
-Rank 3 & & & & \\
+1: $\Pfeat + 2\,\BS + \Nloose$ & 7 & 90.2 & +10.0 & 77.1 \\
+2: $\Pfeat + \BS + \Nstr + \Nloose$ (\method{}) & 7 & 90.1 & +9.9 & \textbf{90.5} \\
+3: $\Pfeat + 1.598\,\BS + \Nloose$ & 9 & 90.2 & +10.0 & 74.8 \\
 \bottomrule
 \end{tabular}}
 \end{table}
@@ -632,13 +664,13 @@ Rank 3 & & & & \\
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/fig_convergence.pdf}
-\caption{Search progress of \method{} on the calibrated simulator: SLO attainment of
-every candidate (light: first training workload; dark: full training set, after passing
-every rung) and the best on the full training set so far.
-\status{DRAFT from the old short search (3-tier mix, run 6, 50\,min). NEEDS: the paper
-search (4\,h, w600 regimes, \texttt{plot\_sr\_convergence.py} on its run dir);
-vLLM-LOAD and LMETRIC lines on the same training set; a random-search curve with the
-same simulation budget (evolution vs.\ random, like Pruner-Zero).}}
+\caption{Search progress of \method{} on the calibrated simulator, from random trees
+(5.5\,h, 28 simulations in parallel): SLO attainment of every candidate on rung 0 (light;
+x1.25 of seed 0 at both strict shares, hence lower) and on the full training set after
+passing every rung (dark), and the best on the full training set so far. Dashed: LMETRIC
+and vLLM-LOAD on the full training set.
+\status{Job 10692 (\texttt{scripts/plot\_paper\_convergence.py}). NEEDS: a random-search
+curve with the same simulation budget (evolution vs.\ random, like Pruner-Zero).}}
 \label{fig:convergence}
 \end{figure}
 
@@ -678,8 +710,9 @@ between measured loads and report req/s per GPU and the gain over LMETRIC (95\,\
 the appendix); per-tier attainment; P50/P99 TTFT and TPOT per tier.}
 \status{Note: the knee is LMETRIC's 90\,\% point on the grid seeds, so LMETRIC's
 goodput is $\approx$x1 by construction; on held-out seeds it is measured again (e.g.\
-x0.98 for w600c50 in the simulator). Goodput needs the load sweep x0.5--x1.5; with only x1 / x1.25 it
-can only be bounded ($\geq$x1.25).
+x0.98 for w600c50 in the simulator). On the real cluster's test seeds LMETRIC's 90\,\%
+point is x1.00 / x0.93 / x0.92 at 25 / 50 / 75\,\%. Goodput is interpolated over
+x0.75 / x1 / x1.25 / x1.5 (x1 and x1.25: mean of seeds 3 and 4; x0.75 and x1.5: seed 3).
 \textbf{Baselines}: vLLM-LOAD, LMETRIC, PolyServe (re-implemented, latency model profiled on the
 A40s, SLO scale tuned on a training seed).}
 
@@ -720,11 +753,9 @@ Strict share: fraction of requests in the strict (chat) tier; the rest are agent
 SWE-bench calls. Held-out seeds and content; mean over x1 and x1.25 of each regime's
 LMETRIC knee. Best per column and strict share in bold. The search trains on 25 and
 75\,\% only (on the Llama-3.1-8B simulator); 50\,\% and the other four models are unseen.
-\status{TODO. Knees (x 8 req/s): 25\,\% x0.484, 50\,\% x0.434, 75\,\% x0.381 (job 10669;
-simulator at 75\,\%: SymRoute candidate +10 to +11\,pp over LMETRIC). DONE: Llama-3.1-8B
-baselines at 25 / 50\,\% (stage 1, jobs 10675--10678; results/slo\_routing\_results.md).
-Note: at 50\,\% PolyServe beats LMETRIC by +10.3\,pp, so it is the bar for \method{} there.
-Search, validation, \method{} runs and the 75\,\% baselines follow (stage 2). Still needed per model:
+\status{Llama-3.1-8B DONE: baselines at 25 / 50\,\% (stage 1, jobs 10675--10678), 75\,\%
+baselines (10681/10682), \method{} (10696--10701); seeds 3--4 at x1 / x1.25, knees
+(x 8 req/s) 25\,\% x0.484, 50\,\% x0.434, 75\,\% x0.381 (job 10669). Still needed per model:
 isolated-latency SLO model, knees of each regime, G and N jobs (no calibration: the
 simulator is only used for the search).
 Every model must fit one A40 (48\,GB) with room for KV cache. Qwen3-30B-A3B (the model
@@ -743,23 +774,47 @@ runs its FP8 MoE on Ampere. Goodput and TTFT/TPOT for the same runs:
 vLLM-LOAD   & 25\,\% & & & & & 58.2 \\
 LMETRIC     & 25\,\% & & & & & 85.5 \\
 PolyServe   & 25\,\% & & & & & 77.2 \\
-\method{}   & 25\,\% & & & & & \\
+\method{}   & 25\,\% & & & & & \textbf{93.5} \\
 \midrule
 vLLM-LOAD   & 50\,\% & & & & & 52.1 \\
 LMETRIC     & 50\,\% & & & & & 73.4 \\
 PolyServe   & 50\,\% & & & & & 83.7 \\
-\method{}   & 50\,\% & & & & & \\
+\method{}   & 50\,\% & & & & & \textbf{85.7} \\
 \midrule
-vLLM-LOAD   & 75\,\% & & & & & \\
-LMETRIC     & 75\,\% & & & & & \\
-PolyServe   & 75\,\% & & & & & \\
-\method{}   & 75\,\% & & & & & \\
+vLLM-LOAD   & 75\,\% & & & & & 51.6 \\
+LMETRIC     & 75\,\% & & & & & 71.9 \\
+PolyServe   & 75\,\% & & & & & 70.3 \\
+\method{}   & 75\,\% & & & & & \textbf{85.0} \\
 \bottomrule
 \end{tabular}
 \end{table*}
-\status{Text: gain over LMETRIC, where it comes from (chat tier attainment), what it
-costs (agent tier), TTFT/TPOT. Earlier evidence (old 120\,s mix, job 10632): +7.0 pp
-mean, +12.4 pp at x1--x1.25, goodput +42--44\,\%.}
+\paragraph{SLO attainment.}
+On Llama-3.1-8B, \method{} is the best policy at every strict share (\cref{tab:main}). It
+raises SLO attainment over LMETRIC by 8.0\,pp at 25\,\%, 13.0\,pp at 75\,\% and 12.3\,pp at
+50\,\%, the share the search never saw, and over PolyServe by 16.3, 14.7 and 2.0\,pp. The
+gain is largest at x1.25 of the knee (+9.3, +15.7 and +16.7\,pp at 25 / 50 / 75\,\%), where
+LMETRIC starts to lose the chat tier. It comes almost entirely from that tier: chat
+attainment rises from 46.2 to 79.2\,\% (25\,\%), 47.3 to 72.1\,\% (50\,\%) and 64.4 to
+81.0\,\% (75\,\%), while the agent tier stays at 98.5--99.3\,\% against LMETRIC's
+99.2--99.7\,\%. Mean latencies barely move (TTFT +2 to +21\,ms, TPOT $-1.2$ to
++6.2\,ms): \method{} does not make serving faster on average; it moves latency from requests
+with tight budgets to requests with loose ones. PolyServe, which routes by a latency model
+per tier, is strong at 50\,\% (83.7\,\%) but loses both tiers at 25\,\% and the chat tier at
+x1.25 of 75\,\%.
+
+\paragraph{Goodput.}
+Interpolating attainment over x0.75--x1.5 of the knee, \method{} sustains 90\,\%
+attainment up to 1.21 / 0.93 / 0.81 req/s per GPU at 25 / 50 / 75\,\% strict share, against
+LMETRIC's 0.97 / 0.81 / 0.70: goodput gains of 25.1, 14.5 and 15.2\,\%. At the 95\,\%
+target the gains are 23.1, 20.1 and 18.2\,\%. PolyServe's goodput is 15.6\,\% below
+LMETRIC's at 25\,\% and close to \method{}'s at 50\,\% (0.92 req/s per GPU). At x1.5 every
+policy is overloaded (23--78\,\%), and \method{}'s lead shrinks to 1.5--2.0\,pp; at x0.75 all
+but vLLM-LOAD exceed 94\,\% (\cref{app:results}).
+\status{Goodput: x1 / x1.25 mean of seeds 3--4, x0.75 / x1.5 seed 3 only (jobs
+10676/10678/10682, 10699--10701). One request of \method{} at 25\,\% x1.5 got HTTP 200 but
+no token (client counts it as a miss, TTFT = TPOT = $10^{15}$\,ns); it is excluded from the
+TTFT/TPOT means only (the report's mean 299\,s is that one request). Old evidence (120\,s
+mix, job 10632) no longer used.}
 
 \begin{figure*}[t]
 \centering
@@ -851,10 +906,12 @@ LMETRIC (reference)                      & & & -- \\
 \begin{table}[t]
 \caption{Search cost. Candidates: variations proposed; skipped: rejected before simulation
 as duplicates (same routing decisions on the situation bank) or invalid; simulated:
-distinct policies run on the simulator.
-\status{TODO: from \texttt{search\_stats.json} (counters added to
-\texttt{sr\_search.py}) and \texttt{progress.log}; CPU-h = simulations $\times$ mean
-simulation time. Random search: no dedup, no halving.}}
+distinct policies run on the simulator; simulations include the 24 runs of the two
+references (LMETRIC, vLLM-LOAD) on every training workload. CPU-h: 28 parallel simulations
+for 5.6\,h, one core each.
+\status{\method{} row: job 10692 (\texttt{search\_stats.json}: 175 duplicates, 18 invalid,
+6 over the size limit; wall 337\,min). TODO: the ablation rows. Random search: no dedup,
+no halving.}}
 \label{tab:cost}
 \centering\small
 \resizebox{\columnwidth}{!}{%
@@ -862,7 +919,7 @@ simulation time. Random search: no dedup, no halving.}}
 \toprule
  & Candidates & Skipped & Simulated & Simulations & CPU-h \\
 \midrule
-\method{} (full)            & & & & & \\
+\method{} (full)            & 408 & 199 & 209 & 1065 & 157 \\
 w/o semantic dedup          & & & & & \\
 w/o successive halving      & & & & & \\
 random search               & & & & & \\

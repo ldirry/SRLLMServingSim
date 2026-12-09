@@ -348,10 +348,14 @@ class Search:
         # simulated on every rung as references but never enter the population.
         # --seed-set lmetric / tierfree: P*BS (+ P+BS) and random trees.
         # All three use only generic GP operators (no tier-term templates).
-        if args.seed_set in ("none", "lmetric", "tierfree"):
+        # --seed-set hints: P*BS and random trees like 'lmetric', plus the two
+        # structural operators (template: P*(BS + f(tier counts, BS)); augment:
+        # insert c*N_tier); no hand-written tier rules in the population.
+        if args.seed_set in ("none", "lmetric", "tierfree", "hints"):
             self.human = []
             self.random_init = args.n_random
-            self.ops = [o for o in self.OPS if o[0] not in ("augment", "template")]
+            self.ops = (list(self.OPS) if args.seed_set == "hints" else
+                        [o for o in self.OPS if o[0] not in ("augment", "template")])
         else:
             self.human = list(HUMAN_SEEDS)
             self.random_init = 0
@@ -425,7 +429,7 @@ class Search:
     def import_baselines(self):
         none = self.args.seed_set == "none"
         for expr, label in IMPORTS.items():
-            if self.args.seed_set in ("lmetric", "none") and expr != LMETRIC_EXPR:
+            if self.args.seed_set in ("lmetric", "none", "hints") and expr != LMETRIC_EXPR:
                 continue
             if self.args.seed_set == "tierfree" and expr not in (LMETRIC_EXPR, "add(P, BS)"):
                 continue
@@ -825,17 +829,20 @@ def main():
                         "when they exist")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--skip-holdout", action="store_true")
-    p.add_argument("--seed-set", choices=["none", "human", "lmetric", "tierfree"], default="human",
+    p.add_argument("--seed-set", choices=["none", "human", "lmetric", "tierfree", "hints"],
+                   default="human",
                    help="none = random trees only (LMETRIC/LOAD only as references); "
                         "human = hand-written tier-aware seeds; "
                         "lmetric = P*BS + random trees, generic operators; "
-                        "tierfree = same, but the search may only use P and BS")
+                        "tierfree = same, but the search may only use P and BS; "
+                        "hints = lmetric + the structural operators template "
+                        "(P*(BS + f(tier counts))) and augment (insert c*N_tier)")
     p.add_argument("--n-random", type=int, default=None,
                    help="random initial trees (none/lmetric/tierfree); default: --jobs for "
                         "none (one per worker), 10 otherwise")
     args = p.parse_args()
     if args.n_random is None:
-        args.n_random = max(10, args.jobs) if args.seed_set == "none" else 10
+        args.n_random = max(10, args.jobs) if args.seed_set in ("none", "hints") else 10
     args.holdout = [w for w in args.holdout.split(",") if w]
     if args.seed_set == "tierfree":
         VARS[:] = ["P", "BS"]          # in place: rand_leaf/rand_tree defaults alias VARS

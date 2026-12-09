@@ -1331,6 +1331,80 @@ Findings:
   - In the simulator, sr#351 gained goodput x0.98 → x1.17 over LMETRIC at 50 %. A real gain of that size would clear PolyServe, but only just.
 - PolyServe pays in tail latency: TTFT p99 1.0-2.4 s vs LMETRIC 0.65-0.81 s, and agent-tier attainment drops to 86-97 %.
 
+## Paper stage 2: SR from scratch, GPU validation, SymRoute on the GPUs (jobs 10681-10701, 2026-12-08/09)
+
+Setup:
+- First search (job 10680) died on a bug: with two rung-0 workloads, new candidates only ran the first one, so none completed rung 0. Fixed in e5ece35 and resubmitted (`resubmit-sr`).
+- Search, job 10692:
+  - random trees only (LMETRIC and LOAD are references, never parents), calibration real_10619;
+  - training on w600c25 + w600c75, x1 / x1.25, seeds 0-2 (12 workloads, 4 rungs);
+  - 28 parallel sims for 337 min: 1065 simulations, 209 candidates simulated;
+  - skipped before simulation: 175 duplicates, 18 invalid, 6 over the size limit; 0 failed sims;
+  - convergence data: `results/paper_stage2_convergence.csv`.
+- Validation of the top 3 by training fitness: seed 5 (train content), x1 / x1.25, 25 + 75 % (jobs 10693 / 10694).
+- Test: seeds 3-4 at x1 / x1.25 (10696-10698), seed 3 at x0.75 / x1.5 (10699-10701).
+- 75 % baselines: 10681 (PolyServe SLO scale 0.8) and 10682.
+
+Top 3, all within 0.05 pp in the simulator; only the GPUs separate them:
+
+| rank | expression | size | training fitness (LMETRIC 80.2) | GPU validation |
+|---|---|---|---|---|
+| 1 (#87) | `add(add(N_looser, add(P, BS)), BS)` = P + 2 BS + N_looser | 7 | 90.19 | 77.1 |
+| 2 (#105) | `add(add(N_looser, add(P, BS)), N_stricter)` = P + BS + N_stricter + N_looser | 7 | 90.14 | **90.5 (selected)** |
+| 3 (#126) | `add(add(N_looser, mul(add(0.598, 1), BS)), P)` = P + 1.598 BS + N_looser | 9 | 90.18 | 74.8 |
+
+- Validation per workload (c25 x1 / x1.25, c75 x1 / x1.25):
+  - c1: 94.6 / 81.9 / 84.8 / 47.4;
+  - c2: 97.1 / 93.9 / 91.1 / 79.9;
+  - c3: 95.1 / 81.3 / 77.0 / 45.7.
+- c1 and c3 collapse at 75 % x1.25 on the GPUs, while the simulator ranks them level with c2.
+- Simulator held-out table (seeds 3-4, report only), Δ vs LMETRIC:
+  - sr#105 (c2): +11.4 pp; sr#126: +11.0; sr#87: +9.2;
+  - reference rules: sr351 +10.1, mixsym +7.9, P+BS +7.4, srtier +4.6.
+
+SymRoute = P + BS + N_stricter + N_looser ≃ P + 2 BS − N_same (since N_stricter + N_same + N_looser + 1 = BS):
+- it adds LMETRIC's terms instead of multiplying them;
+- it charges each request on the replica 2, and a request of the same tier only 1;
+- the result is soft tier separation, symmetric in the two tiers.
+
+SLO attainment on the real cluster, mean over x1 / x1.25 and seeds 3-4 (Table 4):
+
+| share | LOAD | LMETRIC | PolyServe | SymRoute | Δ vs LMETRIC | Δ vs PolyServe |
+|---|---|---|---|---|---|---|
+| 25 % | 58.2 | 85.5 | 77.2 | **93.5** | +8.0 | +16.3 |
+| 50 % (unseen) | 52.1 | 73.4 | 83.7 | **85.7** | +12.3 | +2.0 |
+| 75 % | 51.6 | 71.9 | 70.3 | **85.0** | +13.0 | +14.7 |
+
+By load. x0.75 / x1.5 are seed 3 only; x1 / x1.25 are the mean of seeds 3-4. Goodput is interpolated over all four loads (req/s per GPU = multiple × knee / 4):
+
+| share | policy | x0.75 | x1 | x1.25 | x1.5 | L@90 | req/s/GPU | vs LMETRIC | L@95 |
+|---|---|---|---|---|---|---|---|---|---|
+| 25 % | LMETRIC | 99.2 | 90.1 | 80.9 | 76.1 | x1.00 | 0.97 | | x0.87 |
+| 25 % | PolyServe | 94.6 | 82.7 | 71.8 | 53.7 | x0.85 | 0.82 | −15.6 % | <x0.75 |
+| 25 % | SymRoute | 99.4 | 96.7 | 90.2 | 77.9 | x1.25 | 1.21 | **+25.1 %** | x1.07 |
+| 50 % | LMETRIC | 99.5 | 86.6 | 60.2 | 55.2 | x0.93 | 0.81 | | x0.84 |
+| 50 % | PolyServe | 97.0 | 96.0 | 71.3 | 49.0 | x1.06 | 0.92 | +13.6 % | x1.01 |
+| 50 % | SymRoute | 99.6 | 95.4 | 75.9 | 56.7 | x1.07 | 0.93 | **+14.5 %** | x1.00 |
+| 75 % | LMETRIC | 99.8 | 85.4 | 58.5 | 32.3 | x0.92 | 0.70 | | x0.83 |
+| 75 % | PolyServe | 97.2 | 92.0 | 48.5 | 26.9 | x1.01 | 0.77 | +9.9 % | x0.86 |
+| 75 % | SymRoute | 99.6 | 94.7 | 75.2 | 34.3 | x1.06 | 0.81 | **+15.2 %** | x0.99 |
+
+Findings:
+- **SymRoute is the best policy at every share**: +11.1 pp mean over LMETRIC, and +12.3 pp at the unseen 50 % share. Goodput gains at 90 % are +15 to +25 %.
+- **The gain is the chat tier**, mean over x1 / x1.25 and seeds:
+
+  | share | chat, LMETRIC → SymRoute | agents, LMETRIC → SymRoute |
+  |---|---|---|
+  | 25 % | 46.2 → 79.2 | 99.2 → 98.5 |
+  | 50 % | 47.3 → 72.1 | 99.7 → 99.2 |
+  | 75 % | 64.4 → 81.0 | 99.7 → 99.3 |
+
+  Mean TTFT is +2 to +21 ms and mean TPOT −1.2 to +6.2 ms: latency moves from the tight budgets to the loose ones.
+- **PolyServe** is the bar only at 50 %, where SymRoute leads by +2.0 pp at equal goodput (0.93 vs 0.92 req/s/GPU). At 25 % and 75 % PolyServe is below LMETRIC.
+- **At x1.5 everyone is overloaded.** SymRoute's lead shrinks to +1.5 to +2.0 pp.
+- **GPU validation was necessary.** The simulator's #1 (c1) would have lost to LMETRIC at 75 % x1.25 on the GPUs (47.4 vs ~58).
+- Measurement artifact: tsweep-c25 SymRoute x1.5 has one request with HTTP 200 but no token chunk. The client wrote TTFT = TPOT = 1e15 ns and scored it as a miss (−0.03 pp). That single request makes the report's mean TTFT 299 s; the paper excludes it from the latency means. The report's `failed` column (status != 200) does not count it.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):
