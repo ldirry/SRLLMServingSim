@@ -1345,19 +1345,24 @@ Setup:
 - Test: seeds 3-4 at x1 / x1.25 (10696-10698), seed 3 at x0.75 / x1.5 (10699-10701).
 - 75 % baselines: 10681 (PolyServe SLO scale 0.8) and 10682.
 
-Top 3, all within 0.05 pp in the simulator; only the GPUs separate them:
+Top 3, all within 0.05 pp in the simulator:
 
 | rank | expression | size | training fitness (LMETRIC 80.2) | GPU validation |
 |---|---|---|---|---|
-| 1 (#87) | `add(add(N_looser, add(P, BS)), BS)` = P + 2 BS + N_looser | 7 | 90.19 | 77.1 |
-| 2 (#105) | `add(add(N_looser, add(P, BS)), N_stricter)` = P + BS + N_stricter + N_looser | 7 | 90.14 | **90.5 (selected)** |
-| 3 (#126) | `add(add(N_looser, mul(add(0.598, 1), BS)), P)` = P + 1.598 BS + N_looser | 9 | 90.18 | 74.8 |
+| 1 (#87) | `add(add(N_looser, add(P, BS)), BS)` = P + 2 BS + N_looser | 7 | 90.19 | not run (see below) |
+| 2 (#105) | `add(add(N_looser, add(P, BS)), N_stricter)` = P + BS + N_stricter + N_looser | 7 | 90.14 | not run (selected) |
+| 3 (#126) | `add(add(N_looser, mul(add(0.598, 1), BS)), P)` = P + 1.598 BS + N_looser | 9 | 90.18 | not run |
 
-- Validation per workload (c25 x1 / x1.25, c75 x1 / x1.25):
-  - c1: 94.6 / 81.9 / 84.8 / 47.4;
-  - c2: 97.1 / 93.9 / 91.1 / 79.9;
-  - c3: 95.1 / 81.3 / 77.0 / 45.7.
-- c1 and c3 collapse at 75 % x1.25 on the GPUs, while the simulator ranks them level with c2.
+**The validation (10693/10694) did not test these expressions.**
+- `deploy/trace_candidates.sh` sets defaults for `C1_EXPR`–`C6_EXPR` (hand-written trace candidates).
+- `run_real_eval.sh` read `C<k>_EXPR_FILE` only when `C<k>_EXPR` was empty, so c1-c3 ran:
+  - c1 = `P*BS + BS^3`: 94.6 / 81.9 / 84.8 / 47.4 (c25 x1 / x1.25, c75 x1 / x1.25);
+  - c2 = `P*BS/(1+N_same) + BS^3`: 97.1 / 93.9 / 91.1 / 79.9;
+  - c3 = `P + BS^3`: 95.1 / 81.3 / 77.0 / 45.7.
+- Evidence: the hints validation (10704) gave the same pattern for three different expressions that differ only in a constant (c2 91.1 %, c1/c3 ~75 %).
+- SymRoute (top2) was picked because trace candidate c2 won. Its test runs (srnew from `selected.txt`) are genuine; the choice among the top 3 is unvalidated.
+- Fixed: a given file now wins, and `select_validated.py` refuses runs whose `expr_c<k>.txt` differs from the candidate.
+- Side result: the hand-written `P*BS/(1+N_same) + BS^3` reached 90.5 / 91.1 % on the validation workloads (two jobs). It is a strong hand-written reference; it was never run on the test seeds.
 - Simulator held-out table (seeds 3-4, report only), Δ vs LMETRIC:
   - sr#105 (c2): +11.4 pp; sr#126: +11.0; sr#87: +9.2;
   - reference rules: sr351 +10.1, mixsym +7.9, P+BS +7.4, srtier +4.6.
@@ -1402,8 +1407,43 @@ Findings:
   Mean TTFT is +2 to +21 ms and mean TPOT −1.2 to +6.2 ms: latency moves from the tight budgets to the loose ones.
 - **PolyServe** is the bar only at 50 %, where SymRoute leads by +2.0 pp at equal goodput (0.93 vs 0.92 req/s/GPU). At 25 % and 75 % PolyServe is below LMETRIC.
 - **At x1.5 everyone is overloaded.** SymRoute's lead shrinks to +1.5 to +2.0 pp.
-- **GPU validation was necessary.** The simulator's #1 (c1) would have lost to LMETRIC at 75 % x1.25 on the GPUs (47.4 vs ~58).
+- ~~GPU validation was necessary~~: withdrawn, the validation ran other expressions (above).
 - Measurement artifact: tsweep-c25 SymRoute x1.5 has one request with HTTP 200 but no token chunk. The client wrote TTFT = TPOT = 1e15 ns and scored it as a miss (−0.03 pp). That single request makes the report's mean TTFT 299 s; the paper excludes it from the latency means. The report's `failed` column (status != 200) does not count it.
+
+## SR with structural hints (jobs 10703 search, 10704 validation, 2026-12-09)
+
+Search 10703, `--seed-set hints`:
+- random trees, with LMETRIC as a parent, plus the operators `template` and `augment`;
+- otherwise the same setup as 10692;
+- 1028 sims, 212 candidates, 105 duplicates, 12 invalid, 6 oversize, 0 failed, 337 min.
+
+Winner #161 = `(P + N_looser) * (BS + 1.31 N_stricter + N_looser)`:
+- training fitness 91.0 (+10.8 vs LMETRIC, 10692's best was 90.2);
+- multiplicative, like LMETRIC, with a tier-weighted batch: since BS = 1 + N_same + N_stricter + N_looser, it is 1 + N_same + 2.31 N_stricter + 2 N_looser;
+- same-tier requests are cheap, other tiers cost about double;
+- this is srtier's structure (`P*(BS + 8 N_looser + N_stricter)`) with weights the search set;
+- top 2/3 are the same tree with 1.51 / 1.74 (identical on every 75 % workload).
+
+Simulator held-out (seeds 3-4, report only):
+
+| policy | SLO % | Δ vs LMETRIC | L@90 |
+|---|---|---|---|
+| LMETRIC | 81.4 | – | x1.02 |
+| srtier | 86.0 | +4.6 | x1.08 |
+| SymRoute | 92.8 | +11.4 | x1.20 |
+| **sr#161** | **94.0** | **+12.6** | **≥x1.25** |
+| sr#191 | 92.8 | +11.4 | x1.20 |
+| sr#179 | 92.3 | +10.8 | x1.17 |
+
+GPU validation 10704 is **invalid**: c1-c3 ran the trace candidates (see stage 2). srtier in 10704 is genuine (own router binary) and is reused as a reference.
+
+Re-validation `bash deploy/sim/submit_sr_hints.sh revalidate` (one GPU job, ~5 h):
+- c1-c3 = the top 3 distinct structures (`scripts/distinct_top.py`):
+  - #161 (fitness 91.01, size 11);
+  - #188 `(P + 16 N_stricter + N_looser)(BS + 2 N_stricter + N_looser)` (90.74, size 15);
+  - #193 (90.16, size 15);
+- plus LMETRIC and SymRoute (srnew), seed 5, 25 / 75 %, x1 / x1.25;
+- srtier from 10704.
 
 ## Next
 

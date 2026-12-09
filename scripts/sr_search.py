@@ -118,6 +118,33 @@ def to_str(t) -> str:
     return f"{t[0]}({', '.join(to_str(c) for c in t[1:])})"
 
 
+def struct_key(expr: str) -> str:
+    """The expression with every constant replaced by 'c'. Candidates that differ only
+    in a constant (const mutations: 1.31 / 1.51 / 1.74 * N_stricter) share it."""
+    def k(t):
+        if t[0] == "const":
+            return "c"
+        if t[0] == "var":
+            return t[1]
+        return f"{t[0]}({', '.join(k(c) for c in t[1:])})"
+    return k(parse(expr))
+
+
+def distinct(rows, n):
+    """The first n of rows (best first) with distinct struct_key: the best constant of
+    each structure. GPU validation then chooses among structures, not among constants
+    the simulator already scores alike."""
+    out, seen = [], set()
+    for c in rows:
+        key = struct_key(c.expr)
+        if key not in seen:
+            seen.add(key)
+            out.append(c)
+        if len(out) == n:
+            break
+    return out
+
+
 def parse(s: str):
     def conv(n):
         if isinstance(n, ast.Call):
@@ -696,7 +723,8 @@ class Search:
         # GPU validation (deploy/sim/submit_paper.sh): the top --finalists by TRAINING fitness
         # go to the real cluster on a validation seed; scripts/select_validated.py picks
         # SymRoute among them. Ranked on training workloads only, never on held-out ones.
-        top = new[: self.args.finalists]
+        top = (distinct(new, self.args.finalists) if self.args.distinct_finalists
+               else new[: self.args.finalists])
         for k, c in enumerate(top, 1):
             (self.run_dir / f"top{k}.txt").write_text(c.expr + "\n")
         (self.run_dir / "top.json").write_text(json.dumps(
@@ -710,7 +738,9 @@ class Search:
     def holdout(self):
         rows = self.write_winner()
         srt = to_str(parse(SRTIER_EXPR)) if self.args.seed_set == "human" else None
-        finalists = [c for c in rows if c.expr != srt][: self.args.finalists]
+        rows = [c for c in rows if c.expr != srt]
+        finalists = (distinct(rows, self.args.finalists) if self.args.distinct_finalists
+                     else rows[: self.args.finalists])
         pols = [("LMETRIC", "LMETRIC", None), ("LOAD", "LOAD", None),
                 ("srtier", "CUSTOM", SRTIER_EXPR)]
         pols += [(IMPORTS[e], "CUSTOM", e) for e in IMPORTS if e != LMETRIC_EXPR
@@ -823,6 +853,9 @@ def main():
     p.add_argument("--stagger-s", type=float, default=4.0, help="min gap between sim launches")
     p.add_argument("--eta", type=float, default=3.0, help="ASHA: top 1/eta promoted")
     p.add_argument("--finalists", type=int, default=3)
+    p.add_argument("--no-distinct-finalists", dest="distinct_finalists", action="store_false",
+                   help="finalists = plain top N (default: top N distinct structures, one "
+                        "constant each)")
     p.add_argument("--holdout-ref", action="append", default=[], metavar="LABEL=EXPR",
                    help="extra reference expression in the held-out table (e.g. an earlier "
                         "winner); its CSVs are imported from --import-dir as <wl>__<label>.csv "

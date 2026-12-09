@@ -608,9 +608,10 @@ $J=28$ simulations in parallel on one node for $T=5.5$\,h (\cref{tab:cost}).
 Starting from random trees, the search passes LMETRIC on the full training set after
 about 140 of its 1065 simulations and reaches 90.2\,\% against LMETRIC's 80.2\,\%
 (\cref{fig:convergence}). Its three best expressions are within 0.05\,pp of each other in
-the simulator, but not on the real cluster (\cref{tab:expressions}): on the validation
-workloads the second reaches 90.5\,\%, the others 77.1 and 74.8\,\%, and it becomes
-\method{}:
+the simulator (\cref{tab:expressions}); the second becomes \method{}:
+\status{The GPU validation of the top 3 (jobs 10693/10694) ran three hand-written trace
+candidates instead (C1--C3\_EXPR defaults shadowed the top-3 files; fixed). The choice of
+the second is therefore unvalidated. Re-validation: hints search 10703, job V2.}
 \begin{equation}
 S_{\text{SymRoute}} \;=\; \Pfeat + \BS + \Nstr + \Nloose
 \;\simeq\; \Pfeat + 2\,\BS - \Nsame ,
@@ -642,9 +643,10 @@ fitness gain over LMETRIC, simulated on the same workloads. Val.: mean SLO attai
 the real cluster, validation workloads (seed 5, Llama-3.1-8B, 25 and 75\,\% at x1 and
 x1.25); the best becomes \method{}. Size: tree nodes as found (the search's constant
 $0.598+1$ is written as $1.598$).
-\status{Stage 2, job 10692 (search), 10693/10694 (validation). LMETRIC was not run on the
-validation workloads. Held-out simulator numbers (\texttt{final.txt}) go to the appendix:
-test results belong to \cref{tab:main} only.}}
+\status{Stage 2, job 10692 (search). Val.\ column INVALID: 10693/10694 ran hand-written
+trace candidates under labels c1--c3, not these expressions; pending re-validation (V2).
+Held-out simulator numbers (\texttt{final.txt}) go to the appendix: test results belong to
+\cref{tab:main} only.}}
 \label{tab:expressions}
 \centering\small
 \resizebox{\columnwidth}{!}{%
@@ -654,9 +656,9 @@ Expression & Size & Fitness & $\Delta$ (pp) & Val. \\
 \midrule
 LMETRIC: $\Pfeat\times\BS$ & 3 & 80.2 & -- & -- \\
 \midrule
-1: $\Pfeat + 2\,\BS + \Nloose$ & 7 & 90.2 & +10.0 & 77.1 \\
-2: $\Pfeat + \BS + \Nstr + \Nloose$ (\method{}) & 7 & 90.1 & +9.9 & \textbf{90.5} \\
-3: $\Pfeat + 1.598\,\BS + \Nloose$ & 9 & 90.2 & +10.0 & 74.8 \\
+1: $\Pfeat + 2\,\BS + \Nloose$ & 7 & 90.2 & +10.0 & ? \\
+2: $\Pfeat + \BS + \Nstr + \Nloose$ (\method{}) & 7 & 90.1 & +9.9 & ? \\
+3: $\Pfeat + 1.598\,\BS + \Nloose$ & 9 & 90.2 & +10.0 & ? \\
 \bottomrule
 \end{tabular}}
 \end{table}

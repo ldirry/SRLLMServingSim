@@ -136,12 +136,18 @@ bin_of() {  # policy label -> router binary name (all SR labels share router-srn
   if [[ " $SR_LABELS " == *" $1 "* ]]; then echo srnew; else echo "$1"; fi
 }
 
-expr_for() {  # SR label -> expression from <LABEL>_EXPR or <LABEL>_EXPR_FILE (srnew: SR_EXPR*)
+expr_for() {  # SR label -> expression from <LABEL>_EXPR_FILE or <LABEL>_EXPR (srnew: SR_EXPR*)
   local up=${1^^} e f
   local v=${up}_EXPR vf=${up}_EXPR_FILE
   e=${!v:-}; f=${!vf:-}
   if [ "$1" = srnew ]; then e=${e:-$SR_EXPR}; f=${f:-$SR_EXPR_FILE}; fi
-  [ -z "$e" ] && [ -n "$f" ] && e=$(head -1 "$f")
+  # A given file wins: C1_EXPR..C6_EXPR always hold trace_candidates.sh defaults, so
+  # "file only if no expression" silently ran those instead of C<k>_EXPR_FILE
+  # (validation jobs 10685/10688 and 10704 tested the trace candidates, not the SR top 3).
+  if [ -n "$f" ]; then
+    [ -s "$f" ] || die "$vf: $f is missing or empty"
+    e=$(head -1 "$f")
+  fi
   echo "$e"
 }
 

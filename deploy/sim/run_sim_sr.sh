@@ -126,7 +126,7 @@ REGIME_OUT=${REGIME_OUT:-}                        # repo-relative; an earlier jo
 REGIME_CHAT_POOL=${REGIME_CHAT_POOL:-sharegpt-llama-3.1-8b-300-sps10.jsonl}   # mix: chat pool in $SIMWORK/src
 SRTIER_EXPR="mul(P, add(BS, add(mul(8, N_looser), N_stricter)))"
 SR351_EXPR="sub(add(P, mul(add(add(N_looser, BS), P), P)), N_looser)"   # from-scratch winner, job 10627
-SYMROUTE_EXPR="add(add(N_looser, add(P, BS)), N_stricter)"   # paper stage 2 (job 10692, #105), GPU-validated
+SYMROUTE_EXPR="add(add(N_looser, add(P, BS)), N_stricter)"   # paper stage 2 (job 10692, #105); its "validation" 10693/10694 ran trace candidates
 # Policies the calibration is fitted to (CAL_POLICIES) and only validated on
 # (VAL_POLICIES), by simulator label. SIM_POL = simulator policy; REAL_LABEL =
 # the label of its CSVs in REAL_RUN when that differs (job 10632 ran sr#351 as srnew).

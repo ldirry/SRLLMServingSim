@@ -11,11 +11,18 @@
 #           25 % and 75 % at x1 / x1.25 (12 runs, ~3 h), then select_validated.py.
 #           VAL_EXTRA (default srtier) runs next to them on the same 4 workloads (+4 runs,
 #           ~1 h; report only, never selected): srtier has not run on the paper workloads.
-#           Compare with the current SymRoute's validation on the same workloads:
-#           outputs/cluster/10692/sr/selection.md (c2 = SymRoute, mean 90.5 %).
+#           (V, job 10704, ran the trace candidates instead of the top 3: see V2.)
 #
 #   cd ~/SRLLMServingSim && git pull && bash deploy/sim/submit_sr_hints.sh
 #   bash deploy/sim/submit_sr_hints.sh collect          # any time; paste the output
+#
+#   V2 GPU  'revalidate' (one job, ~5 h): V and the stage-2 validation (10693/10694) ran the
+#           trace candidates C1-C3_EXPR of deploy/trace_candidates.sh, not the SR top 3
+#           (those defaults shadowed C<k>_EXPR_FILE; fixed in run_real_eval.sh). Runs the
+#           top 3 DISTINCT structures of S (scripts/distinct_top.py -> val1-3.txt; S's top 3
+#           differ only in a constant) + LMETRIC + the current SymRoute (srnew) on the same
+#           4 workloads; srtier from V (genuine: own router binary) joins the table.
+#   bash deploy/sim/submit_sr_hints.sh revalidate
 #
 # Overrides: SR_SEED_SET (hints), SR_BUDGET_MIN (330), SR_JOBS (28), SR_SEED (0), FORCE=1.
 set -euo pipefail
@@ -29,7 +36,7 @@ SR_SEED_SET=${SR_SEED_SET:-hints}
 SR_BUDGET_MIN=${SR_BUDGET_MIN:-330}
 VAL_SEED=5
 VAL_EXTRA=${VAL_EXTRA-srtier}            # "" = top 3 only
-INCUMBENT=outputs/cluster/10692/sr     # stage-2 search: SymRoute = its top2, validated by 10693/10694
+INCUMBENT=outputs/cluster/10692/sr     # stage-2 search: SymRoute = its top2 (10693/10694 ran trace candidates)
 
 job_of() { awk -v n="$1" '$1 == n {print $2}' "$2" 2>/dev/null | tail -1; }
 
@@ -37,11 +44,12 @@ collect() {
   [ -s "$STATE/jobs.txt" ] || { echo "no $STATE/jobs.txt: nothing submitted yet" >&2; exit 1; }
   echo "# SR with hints, collected $(date '+%F %T')"
   cat "$STATE/jobs.txt"
-  local ids S V sr
+  local ids S V V2 sr
   ids=$(awk '{print $2}' "$STATE/jobs.txt" | paste -sd, -)
   echo; echo "## job states"
   sacct -X -j "$ids" --format=JobID,JobName%16,State,Elapsed,ExitCode 2>/dev/null || squeue -u "$USER" || true
-  S=$(job_of S "$STATE/jobs.txt"); V=$(job_of V "$STATE/jobs.txt"); sr=outputs/cluster/$S/sr
+  S=$(job_of S "$STATE/jobs.txt"); V=$(job_of V "$STATE/jobs.txt"); V2=$(job_of V2 "$STATE/jobs.txt")
+  sr=outputs/cluster/$S/sr
   echo; echo "## search ($sr)"
   tail -4 "$sr/progress.log" 2>/dev/null || echo "(no progress.log yet)"
   [ -s "$sr/search_stats.json" ] && tr -d '\n ' < "$sr/search_stats.json" && echo
@@ -49,17 +57,57 @@ collect() {
   [ -s "$sr/top.json" ] && { echo; echo "### top.json"; cat "$sr/top.json"; }
   [ -s "$sr/leaderboard.txt" ] && { echo; echo "### leaderboard (top 15)"; head -16 "$sr/leaderboard.txt"; }
   [ -s "$sr/final.txt" ] && { echo; echo "### simulator holdout (seeds 3-4, report only)"; cat "$sr/final.txt"; }
+  [ -s "$sr/val.json" ] && { echo; echo "### validated structures (val.json)"; cat "$sr/val.json"; }
   if [ -s "$sr/selection.md" ]; then
-    echo; echo "### GPU validation -> selection (job $V)"; cat "$sr/selection.md"
+    echo; echo "### GPU validation -> selection (job ${V2:-$V})"; cat "$sr/selection.md"
   else
-    echo; echo "### GPU validation (job $V): not finished"; tail -5 "sr_val_$V.out" 2>/dev/null || true
+    echo; echo "### GPU validation (job ${V2:-$V}): not finished"; tail -5 "sr_val_${V2:-$V}.out" 2>/dev/null || true
   fi
-  [ -s "$INCUMBENT/selection.md" ] && { echo; echo "### current SymRoute's validation (same workloads)"; cat "$INCUMBENT/selection.md"; }
+  if [ -n "$V2" ]; then
+    echo; echo "### per-regime reports (job $V2)"
+    awk '/^== report/ {print} /^Mean over workloads/,/^By load/' "sr_val_$V2.out" 2>/dev/null || true
+  fi
   [ -s "$sr/convergence.csv" ] && { echo; echo "### convergence.csv"; cat "$sr/convergence.csv"; }
 }
 
-if [ "${1:-submit}" = collect ]; then collect; exit 0; fi
-[ "${1:-submit}" = submit ] || { echo "usage: $0 [submit|collect]" >&2; exit 1; }
+revalidate() {
+  [ -s "$STATE/jobs.txt" ] || { echo "no $STATE/jobs.txt: submit first" >&2; exit 1; }
+  local S V sr f V2
+  S=$(job_of S "$STATE/jobs.txt"); V=$(job_of V "$STATE/jobs.txt"); sr=$REPO/outputs/cluster/$S/sr
+  if [ -n "$(job_of V2 "$STATE/jobs.txt")" ] && [ "${FORCE:-0}" != 1 ]; then
+    echo "V2 already submitted ($(job_of V2 "$STATE/jobs.txt")): '$0 collect', or FORCE=1" >&2; exit 1
+  fi
+  [ -s "$sr/candidates.json" ] || { echo "no $sr/candidates.json: search $S not finished" >&2; exit 1; }
+  grep -q 'A given file wins' deploy/real/run_real_eval.sh \
+    || { echo "run_real_eval.sh lacks the C<k>_EXPR_FILE fix: git pull" >&2; exit 1; }
+  ${PYTHON:-python3} scripts/distinct_top.py --sr-dir "$sr"
+  # the selections of V and of the stage-2 validation scored the trace candidates: keep
+  # them for the record, out of the way of the new selection and of 'collect'
+  for d in "$sr" "$INCUMBENT"; do
+    for f in selection.md selection.json selected.txt; do
+      [ -e "$d/$f" ] && mv -f "$d/$f" "$d/${f%.*}_tracecands.${f##*.}"
+    done
+  done
+  sed -n 's/^SYMROUTE_EXPR="\([^"]*\)".*/\1/p' deploy/sim/run_sim_sr.sh > "$STATE/symroute.txt"
+  [ -s "$STATE/symroute.txt" ] || { echo "no SYMROUTE_EXPR in deploy/sim/run_sim_sr.sh" >&2; exit 1; }
+  for p in lmetric srtier; do
+    [ -x "$HOME/sr_real/bin/router-$p" ] || { echo "no ~/sr_real/bin/router-$p" >&2; exit 1; }
+  done
+  V2=$(SR_DIR="$sr" VAL_TOP=val VAL_REGIMES="$TRAIN_REGIMES" VAL_SEED=$VAL_SEED \
+       VAL_EXTRA="lmetric srnew" SR_EXPR_FILE="$REPO/$STATE/symroute.txt" \
+       VAL_REF_JOBS="$V" VAL_REF_LABELS=srtier PAPER_CHAT_POOL="$HOME/sr_sim/src/$POOL" \
+       sbatch --parsable --export=ALL --job-name=sr-reval deploy/real/run_validation.sh)
+  echo "V2 $V2" >> "$STATE/jobs.txt"
+  echo "GPU job $V2: val1-3 of $S + lmetric + srnew ($(cat "$STATE/symroute.txt")) on seed $VAL_SEED,"
+  echo "  $TRAIN_REGIMES, x1 / x1.25 (20 runs, ~5 h); srtier from job $V. Then: bash $0 collect"
+}
+
+case "${1:-submit}" in
+  collect) collect; exit 0 ;;
+  revalidate) revalidate; exit 0 ;;
+  submit) ;;
+  *) echo "usage: $0 [submit|collect|revalidate]" >&2; exit 1 ;;
+esac
 if [ -s "$STATE/jobs.txt" ] && [ "${FORCE:-0}" != 1 ]; then
   echo "$STATE/jobs.txt exists (already submitted): '$0 collect', or FORCE=1 to submit again" >&2
   exit 1
