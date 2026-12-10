@@ -1464,6 +1464,63 @@ Result, job 10706 (4 h 54 min). SLO % on the real cluster, seed 5:
   - agents: (P + 16 N_chat)(BS + 2 N_chat), so chat requests count three times;
   - this is srtier's structure (chat counts agents 9x, agents count chats 2x), but the search makes the agents yield more, not the chats.
 
+## Final test of #188 = SymRoute (job 10707, 2026-12-10)
+
+Setup:
+- #188 is run as label `symroute`, frozen in `outputs/sr_hints/symroute_final.txt`;
+- Llama-3.1-8B on 4×A40, held-out content;
+- x1 / x1.25 on seeds 3–4, x0.75 / x1.5 on seed 3;
+- the baselines (LOAD, LMETRIC, PolyServe, and the stage-2 SymRoute `srnew`) are copied from stage 1/2 (jobs 10675–10682, 10696–10701);
+- runtime 4 h 17 min.
+
+SLO % (mean over x1 / x1.25 and seeds 3–4) and goodput (req/s, same runs):
+
+| policy | 25 % | 50 % (unseen) | 75 % | mean | Δ vs LMETRIC | goodput req/s (mean) |
+|---|---|---|---|---|---|---|
+| vLLM-LOAD | 58.2 | 52.1 | 51.6 | 54.0 | −22.9 | 1.606 |
+| LMETRIC | 85.5 | 73.4 | 71.9 | 76.9 | – | 2.397 |
+| PolyServe | 77.2 | 83.7 | 70.3 | 77.0 | +0.1 | 2.235 |
+| SymRoute stage 2 (from scratch) | **93.5** | 85.7 | 85.0 | 88.1 | +11.1 | 2.664 |
+| **SymRoute #188** | 92.9 | **92.4** | **89.6** | **91.6** | **+14.7** | **2.768** (+15.5 %) |
+
+Δ vs LMETRIC for #188 is +7.4 / +19.0 / +17.7 pp at 25 / 50 / 75 %.
+
+Max load with ≥ 90 % attainment (interpolated over x0.75–x1.5; x1/x1.25 are the mean of 2 seeds, x0.75/x1.5 are 1 seed), in multiples of the knee and as req/s/GPU (knee × 8 / 4):
+
+| policy | 25 % | 50 % | 75 % | gain vs LMETRIC |
+|---|---|---|---|---|
+| LMETRIC | x1.00 (0.97) | x0.93 (0.81) | x0.92 (0.70) | – |
+| PolyServe | x0.85 (0.82) | x1.06 (0.92) | x1.01 (0.77) | −15.7 / +13.6 / +9.8 % |
+| SymRoute stage 2 | x1.25 (1.21) | x1.07 (0.93) | x1.06 (0.81) | +24.9 / +14.5 / +15.1 % |
+| **SymRoute #188** | x1.19 (1.15) | x1.17 (1.02) | x1.12 (0.85) | **+18.3 / +25.5 / +21.4 %** |
+
+- At ≥ 95 %, #188 reaches x1.08 / x1.07 / x1.03 vs LMETRIC's x0.87 / x0.84 / x0.83, which is +24 / +28 / +24 %.
+- Every tier ≥ 90 % (multi-SLO goodput): #188 reaches x1.18 / x1.14 / x1.08. LMETRIC reaches x0.81 / 0.84 / 0.88, stage 2 reaches x1.02 / 1.01 / 1.03, and PolyServe reaches x0.78 / 1.03 / 1.00.
+  - That is +46 / +35 / +23 % over LMETRIC.
+  - #188 is the only policy that keeps both tiers ≥ 90 % beyond x1.05 of the knee.
+
+Per tier (x1.25, mean of the two seeds; chat / agents):
+
+| | 25 % | 50 % | 75 % |
+|---|---|---|---|
+| LMETRIC | 29.2 / 99.2 | 20.2 / 99.6 | 47.4 / 99.6 |
+| SymRoute stage 2 | 66.9 / 98.5 | 52.5 / 99.0 | 68.7 / 99.5 |
+| SymRoute #188 | 86.8 / 87.5 | 83.4 / 88.6 | 77.9 / 99.0 |
+
+Reading:
+- #188 balances the two tiers instead of sacrificing chat.
+  - At x1.25, chat attainment rises by 30–63 pp over LMETRIC.
+  - When chat is a minority (25 / 50 %), the agents pay about 11 pp for it. Their TPOT p99 grows to 136–157 ms, because the agent score charges every chat 16× in P and 3× in the batch, so agents crowd onto fewer replicas.
+- Where #188 loses:
+  - 25 % at x1.5: #188 reaches 69.7, LMETRIC 76.1 and stage 2 77.9. Its agent tier falls to 74 %; the overload shows up in the majority tier.
+  - 25 % x1.25 s4: only +3.3 pp.
+  - The stage-2 sum form is slightly better at 25 % (93.5 vs 92.9 SLO, x1.25 vs x1.19 max load).
+- Where #188 wins:
+  - At 50 % (never seen in search or validation) and at 75 %, by 4–7 pp over stage 2 and 18–19 pp over LMETRIC.
+  - At x1.5 for 50 / 75 %: +9.4 / +5.2 pp over LMETRIC.
+- Mean TTFT is +24 to +54 ms and mean TPOT +4 to +13 ms vs LMETRIC at 25 / 50 %, and both are unchanged at 75 %. The gain is redistribution, not speed.
+- The seed-5 validation ranking (#188 92.6 > #161 91.7 > old SymRoute 85.9 > LMETRIC 76.2) carries over to the test set (#188 91.6, old SymRoute 88.1, LMETRIC 76.9).
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):

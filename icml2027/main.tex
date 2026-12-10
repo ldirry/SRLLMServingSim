@@ -85,11 +85,14 @@ the scores are sensitive to their exact form.
 genetic programming over expressions in $\Pfeat$, $\BS$ and per-replica SLO-tier counts,
 fitness = SLO attainment on a simulator calibrated to the real cluster, final choice among
 the top candidates on the real cluster.
-(4) The discovered policy, $\Pfeat+\BS+\Nstr+\Nloose$, adds LMETRIC's two terms instead of
-multiplying them and charges every request of another tier twice, so requests gather with
-their own tier; on 4$\times$A40 (Llama-3.1-8B) it raises SLO attainment by 8.0--13.0\,pp
-(mean 11.1) over LMETRIC and goodput by 15--25\,\%, on held-out conversations and sessions.
-(5) Searched once, it transfers to a tier mix it never saw (50\,\%: +12.3\,pp) [and to four
+(4) The discovered policy,
+$(\Pfeat+16\Nstr+\Nloose)(\BS+2\Nstr+\Nloose)$, keeps LMETRIC's product of cache-aware
+prefill cost and batch size but counts requests of the other tier two to three times in the
+batch, so chat requests avoid agent-heavy replicas and agent calls yield to chats; on
+4$\times$A40 (Llama-3.1-8B) it raises SLO attainment by 7.4--19.0\,pp (mean 14.7) over
+LMETRIC and goodput by 18--26\,\% (23--46\,\% when every tier must meet the target), on
+held-out conversations and sessions.
+(5) Searched once, it transfers to a tier mix it never saw (50\,\%: +19.0\,pp) [and to four
 other models: TODO]; a new deployment needs a new search, which costs $\approx$160 CPU-h
 and 12 GPU-h. Do NOT claim a universal routing formula.}
 \end{abstract}
@@ -193,14 +196,15 @@ which keeps every candidate interpretable and a full search within hours on one 
 and it closes the gap between simulator and hardware with an explicit validation step.
 
 On a cluster of four NVIDIA A40 GPUs serving chat~\citep{sharegptgpt4} and agentic
-SWE-bench traffic, \method{} raises SLO attainment by 8.0--13.0\,pp and goodput by
-15--25\,\% over LMETRIC, and the expression it finds explains why: it keeps LMETRIC's
-cache-aware prefill cost and load, but adds them instead of multiplying them, and charges a
-replica for every request of another SLO tier, so chat requests gather on replicas with
-other chats and agent calls with other agent calls (\cref{sec:discovered}). One search
+SWE-bench traffic, \method{} raises SLO attainment by 7.4--19.0\,pp and goodput by
+18--26\,\% over LMETRIC, and the expression it finds explains why: it keeps LMETRIC's
+product of cache-aware prefill cost and batch size, but counts a request of the other SLO
+tier two to three times in the batch, so chat requests avoid replicas busy with agent calls
+and agent calls, whose budgets are loose, give way to chats (\cref{sec:discovered}). One search
 costs about 160 CPU-hours on one node and 12 GPU-hours of validation (\cref{tab:cost}).
-\status{Numbers: Llama-3.1-8B, real cluster, test seeds, mean over x1 / x1.25 (stage 2,
-jobs 10692--10701). Update with the other four models.}
+\status{Numbers: Llama-3.1-8B, real cluster, test seeds, mean over x1 / x1.25 (search
+10703, validation 10706, test 10707 with the baselines of 10675--10682). Update with the
+other four models.}
 
 \begin{table}[t]
 \caption{Existing routing scores written as symbolic expressions (lower score wins).
@@ -216,7 +220,7 @@ Method & SLO-aware & Cache-aware & Score $S$ \\
 LOAD (shortest queue) & -- & -- & $4\,N_{\text{wait}} + \BS$ \\
 LMETRIC & -- & \checkmark & $\Pfeat \times \BS$ \\
 PolyServe & \checkmark & -- & latency model per tier \\
-\method{} (ours) & \checkmark & \checkmark & $\Pfeat+\BS+\Nstr+\Nloose$ \\
+\method{} (ours) & \checkmark & \checkmark & $(\Pfeat+16\Nstr+\Nloose)(\BS+2\Nstr+\Nloose)$ \\
 \bottomrule
 \end{tabular}}
 \end{table}
@@ -233,8 +237,8 @@ PolyServe & \checkmark & -- & latency model per tier \\
   the real cluster makes the final choice (\cref{sec:gp,sec:fitness}). One search costs
   about 160 CPU-h and 12 GPU-h.
 \item \textbf{Results.} On a 4$\times$A40 cluster serving chat and agentic SWE-bench
-  traffic, the discovered policy raises SLO attainment by 8.0--13.0\,pp and goodput by
-  15--25\,\% over LMETRIC on held-out workloads (\cref{sec:main}). We analyze which terms
+  traffic, the discovered policy raises SLO attainment by 7.4--19.0\,pp and goodput by
+  18--26\,\% over LMETRIC on held-out workloads (\cref{sec:main}). We analyze which terms
   the search keeps and when tier-aware routing pays off (\cref{sec:analysis}).
 \item \textbf{Transfer, with a stated scope.} Searched once, on one model, the policy
   carries over within its deployment to four other models and to a tier mix it never saw
@@ -475,7 +479,7 @@ expressions, which the search exploits with semantic deduplication (\cref{sec:gp
   parsimony weight $\lambda$; validation workloads $W_{\text{val}}$ on the real cluster
 \ENSURE routing expression $e^\star$ (lower score wins)
 \STATE $\mathcal{P}\gets\emptyset$; \quad $\mathcal{S}\gets\emptyset$ \COMMENT{candidates, seen signatures}
-\STATE $Q_{\text{init}}\gets$ $n$ random trees of depth 3--5 \COMMENT{from scratch}
+\STATE $Q_{\text{init}}\gets$ LMETRIC and $n$ random trees of depth 3--5
 \WHILE{elapsed $<T$}
   \STATE wait until one of the $J$ workers is free
   \IF{some $c\in\mathcal{P}$ finished rung $r<R-1$ and is in the top $\lceil n_r/\eta\rceil$ of the
@@ -487,7 +491,7 @@ expressions, which the search exploits with semantic deduplication (\cref{sec:gp
         \STATE $e\gets$ pop($Q_{\text{init}}$)
       \ELSE
         \STATE $a,b\gets$ two tournaments ($k{=}3$) over the best candidates by $F_r-\lambda\,|e|$
-        \STATE $e\gets$ \textsc{Vary}$(a,b)$ \COMMENT{crossover, subtree / point mutation, constant step, hoist}
+        \STATE $e\gets$ \textsc{Vary}$(a,b)$ \COMMENT{generic GP operators, tier insert, tier template}
       \ENDIF
       \STATE $\sigma(e)\gets\big(\arg\min_i e(\mathbf{x}_i(s))\big)_{s\in\Sigma}$ \COMMENT{semantic signature}
     \UNTIL{$|e|\le 19$, depth $\le 7$, $\sigma(e)$ valid and $\sigma(e)\notin\mathcal{S}$}
@@ -496,7 +500,7 @@ expressions, which the search exploits with semantic deduplication (\cref{sec:gp
   \ENDIF
   \STATE on each finished simulation: $F_r(c)\gets$ mean SLO attainment of $c$ over $W_0\cup\dots\cup W_r$
 \ENDWHILE
-\STATE $E\gets$ top 3 candidates at the deepest rung reached, by $F_r(c)-\lambda\,|c|$
+\STATE $E\gets$ best 3 structures at the deepest rung reached, by $F_r(c)-\lambda\,|c|$
 \STATE $e^\star\gets\arg\max_{e\in E}$ SLO attainment of $e$ on $W_{\text{val}}$ (real cluster)
 \COMMENT{selection}
 \STATE \textbf{return} $e^\star$
@@ -509,19 +513,26 @@ A task either promotes an existing candidate to the next set of workloads or sim
 new one.
 
 \paragraph{Initialization and variation.}
-The search starts from scratch: the initial population holds $n=J$ random trees of depth
-3--5, one per worker. LMETRIC is not in the population; it is simulated on every rung as
-a reference only, so any resemblance of the result to LMETRIC is found, not inherited.
-Starting from LMETRIC instead (warm start) is an ablation (\cref{tab:ablation}). A new candidate comes from two
+The initial population holds LMETRIC, the one existing score that is a point of the
+space, and $n=J$ random trees of depth 3--5, one per worker. It holds no hand-written
+tier rule: LMETRIC is tier-unaware, so every tier term in the result is found by the
+search. A new candidate comes from two
 parents, each the winner of a size-3 tournament among the ten candidates with the highest
-penalized fitness $F_r(c)-\lambda|c|$ after rung 1, with $\lambda=0.02$\,pp per node. One of five generic
-operators is applied, with weights in parentheses: subtree crossover (25), which replaces a
+penalized fitness $F_r(c)-\lambda|c|$ after rung 1, with $\lambda=0.02$\,pp per node. One of
+seven operators is applied, with weights in parentheses. Five are generic: subtree
+crossover (25), which replaces a
 random subtree of the first parent by one of the second; subtree mutation (12), which
 replaces a subtree by a random tree of depth $\le 3$; point mutation (12), which swaps one
 feature, constant or operator for another of the same arity; constant mutation (20), which
 multiplies a constant by $\exp(\epsilon)$, $\epsilon\sim\mathcal{N}(0,0.7^2)$; and hoist
-(5), which replaces the tree by one of its subtrees and counters bloat. No operator knows
-about SLO tiers: the search has to discover any tier term itself.
+(5), which replaces the tree by one of its subtrees and counters bloat. Two are structural
+and encode only where a tier term may go, not which one: \emph{tier insert} (14) replaces a
+random subtree $u$ by $u+c\,N$ or $u\,(1+c\,N)$, with $N$ a random tier count and $c$ a
+random constant; \emph{tier template} (12) proposes $\Pfeat\times(\BS+g)$, LMETRIC with a
+random tree $g$ of depth $\le 3$ over the tier counts and $\BS$ added to the batch. A search
+from random trees with the generic operators only (no LMETRIC, no structural operators) is
+an ablation (\cref{tab:ablation}); it finds an additive rule that ties in the simulator but
+loses 6.7\,pp on the real cluster's validation workloads (\cref{sec:discovered}).
 
 \paragraph{Semantic deduplication.}
 Because many expressions define the same policy (\cref{sec:space}), we compare candidates
@@ -554,13 +565,17 @@ as 0\,\% attainment. LMETRIC and the load balancer are simulated on every rung a
 references; they are never bred or ranked.
 
 \paragraph{Selection on the real cluster.}
-After the time budget $T$, the three candidates that reached the deepest rung with the
-highest penalized fitness are the finalists. The simulator ranks candidates well but not
+After the time budget $T$, the finalists are the three best candidates by penalized
+fitness among those that reached the deepest rung, at most one per structure: two
+expressions that differ only in their constants count as one structure, since the
+constant mutation fills the top of the ranking with near-copies of the leader. The
+simulator ranks candidates well but not
 perfectly; in earlier searches it overrated a prefill-heavy expression by 4--6.5\,pp
 (\cref{sec:analysis}). Each finalist therefore runs once on the real cluster on
 validation workloads $W_{\text{val}}$: training conversations and sessions with a new
 arrival seed, at both training shares and both loads. The finalists are compared only with
-each other, on identical workloads, so no baseline run is needed. The finalist with the
+each other, on identical workloads, so no baseline run is needed; we run LMETRIC on the
+same workloads only to report it in \cref{tab:expressions}. The finalist with the
 highest attainment becomes \method{}; when two finalists are within 0.5\,pp, the
 simulator's ranking decides. Validation costs 12 serving runs, about 3 hours of the four-GPU cluster (12 GPU-hours). Test
 workloads are never used for any choice.
@@ -605,48 +620,67 @@ $J=28$ simulations in parallel on one node for $T=5.5$\,h (\cref{tab:cost}).
 
 \subsection{Discovered Policy}
 \label{sec:discovered}
-Starting from random trees, the search passes LMETRIC on the full training set after
-about 140 of its 1065 simulations and reaches 90.2\,\% against LMETRIC's 80.2\,\%
-(\cref{fig:convergence}). Its three best expressions are within 0.05\,pp of each other in
-the simulator (\cref{tab:expressions}); the second becomes \method{}:
-\status{The GPU validation of the top 3 (jobs 10693/10694) ran three hand-written trace
-candidates instead (C1--C3\_EXPR defaults shadowed the top-3 files; fixed). The choice of
-the second is therefore unvalidated. Re-validation: hints search 10703, job V2.}
+The first candidate to pass every rung, the random tree $\Pfeat+\Nsame+\Nloose$, already
+beats LMETRIC on the full training set (86.9 against 80.2\,\%, after 132 simulations); the
+best reaches 91.0\,\% after 888 of 1028 simulations (\cref{fig:convergence}). The three
+best structures lie within 0.9\,pp of each other in the simulator, and the validation run
+on the real cluster orders them differently (\cref{tab:expressions}): the second, 0.9\,pp
+ahead of the first, becomes \method{}.
 \begin{equation}
-S_{\text{SymRoute}} \;=\; \Pfeat + \BS + \Nstr + \Nloose
-\;\simeq\; \Pfeat + 2\,\BS - \Nsame ,
+S_{\text{SymRoute}} \;=\; \big(\Pfeat + 16\,\Nstr + \Nloose\big)\,
+\big(\BS + 2\,\Nstr + \Nloose\big).
 \label{eq:symroute}
 \end{equation}
-where $\simeq$ uses $\Nstr+\Nsame+\Nloose+1=\BS$ and drops a constant. Read term by term:
+With two tiers, a chat request (strict tier) sees $\Nstr=0$ and an agent call (loose
+tier) sees $\Nloose=0$. Writing $n_c$ and $n_a$ for the chat requests and agent calls on a
+replica and using $\BS=n_c+n_a+1$, the score becomes
+\begin{align}
+\text{chat:}\quad & S = (\Pfeat + n_a)\,(1 + n_c + 2\,n_a), \label{eq:symroute-chat}\\
+\text{agent call:}\quad & S = (\Pfeat + 16\,n_c)\,(1 + 3\,n_c + n_a). \label{eq:symroute-agent}
+\end{align}
+Read term by term:
 \begin{itemize}
-\item $\Pfeat$ is LMETRIC's cache-aware prefill cost, in tokens. It dominates whenever
-  replicas differ in queued prefill or in cached prefix, so an agent call still goes to the
-  replica that holds its session, and no replica builds a long prefill queue.
-\item $2\,\BS$ charges two tokens per request on the replica. Compared with LMETRIC's
-  product $\Pfeat\times\BS$, the sum does not let a large batch multiply a small prefill
-  cost: a replica with an empty prefill queue is not ruled out because it is decoding many
-  requests.
-\item $-\Nsame$ refunds one of the two for every request of the arriving request's own
-  tier. Among replicas with similar $\Pfeat$, a chat request therefore prefers replicas
-  that decode other chats, and an agent call replicas that serve other agent calls.
+\item The product of a prefill factor and a batch factor is LMETRIC's form, and
+  $\Pfeat$ is its cache-aware prefill cost in tokens. An agent call still goes to the replica
+  that holds its session, where $\Pfeat$ is small, and no replica builds a long prefill queue.
+\item The batch factor weighs requests by tier: for a chat request an agent call on the
+  replica counts twice, for an agent call a chat request counts three times. A replica busy
+  with the other tier looks more loaded than it is, so the tiers separate softly, without
+  reserving replicas for either.
+\item The prefill factor is asymmetric. For a chat request, $+n_a$ is negligible next to a
+  prompt of several hundred uncached tokens. For an agent call, whose prompt is mostly cached,
+  $+16\,n_c$ is not: ten chats on a replica add 160 tokens, a large share of a typical
+  uncached agent prompt (\cref{tab:workloads}). Agent calls therefore make way for chats,
+  not the other way round.
 \end{itemize}
-The rule is symmetric in the two tiers. Our hand-written tier-aware rules instead charged
-looser requests several times more than stricter ones, e.g.\
-$\Pfeat\times(\BS+8\Nloose+\Nstr)$ (\cref{app:motivation}); the search keeps both
-penalties at the same weight and separates the tiers softly. Chat requests then share batches with requests of similar length instead of
-long agent prefills, which is where their TPOT budget is lost (\cref{sec:main}).
+The search puts the cost of separating the tiers on the tier whose budget is two to four
+times looser. Our hand-written tier rule did the opposite: $\Pfeat\times(\BS+8\Nloose+\Nstr)$
+counts an agent call nine times for a chat request and a chat request twice for an agent
+call (\cref{app:motivation}). It reaches 90.4\,\% on the validation workloads; \method{}
+reaches 92.6\,\%. Chat requests then share batches with fewer long agent prefills, which is
+where their TPOT budget is lost (\cref{sec:main}).
+
+\paragraph{Product or sum.} The search from random trees with the generic operators only
+(\cref{sec:gp}) finds $\Pfeat+\BS+\Nstr+\Nloose\simeq\Pfeat+2\BS-\Nsame$, the same tier
+separation in additive form. In the simulator it ties with the product forms (90.1 against
+90.7--91.0\,\%), but on the real cluster's validation workloads it falls 6.7\,pp behind
+\method{} (85.9 against 92.6\,\%), almost all of it at the highest load: 62.0 against
+81.0\,\% at x1.25 of the 75\,\% knee. In the sum, $\Pfeat$ and $\BS$ trade tokens against
+requests at a fixed rate. In the product, the weight of the batch grows with the prefill
+cost, which holds up when the replicas' queues grow.
 
 \begin{table}[t]
-\caption{The search's top 3 expressions (lower score wins), next to LMETRIC in the same
-grammar. Fitness: mean SLO attainment over the training workloads (simulator); $\Delta$:
-fitness gain over LMETRIC, simulated on the same workloads. Val.: mean SLO attainment on
-the real cluster, validation workloads (seed 5, Llama-3.1-8B, 25 and 75\,\% at x1 and
-x1.25); the best becomes \method{}. Size: tree nodes as found (the search's constant
-$0.598+1$ is written as $1.598$).
-\status{Stage 2, job 10692 (search). Val.\ column INVALID: 10693/10694 ran hand-written
-trace candidates under labels c1--c3, not these expressions; pending re-validation (V2).
-Held-out simulator numbers (\texttt{final.txt}) go to the appendix: test results belong to
-\cref{tab:main} only.}}
+\caption{The three best structures of the search (lower score wins), next to LMETRIC in the
+same grammar. Fitness: mean SLO attainment over the training workloads (simulator);
+$\Delta$: fitness gain over LMETRIC, simulated on the same workloads. Val.: mean SLO
+attainment on the real cluster, validation workloads (seed 5, Llama-3.1-8B, 25 and 75\,\%
+at x1 and x1.25); the best becomes \method{}. Size: tree nodes. Bottom: the winner of the
+search from random trees with generic operators only (ablation, \cref{sec:gp}), validated
+on the same workloads.
+\status{Search 10703 (\texttt{--seed-set hints}), validation 10706 (seed 5; per workload
+98.7 / 94.9 / 95.9 / 81.0 for \method{}). The top 3 distinct structures are ranks 1, 5 and
+6 by penalized fitness; ranks 2--4 repeat structure 1 with other constants. Held-out simulator
+numbers go to the appendix: test results belong to \cref{tab:main} only.}}
 \label{tab:expressions}
 \centering\small
 \resizebox{\columnwidth}{!}{%
@@ -654,25 +688,29 @@ Held-out simulator numbers (\texttt{final.txt}) go to the appendix: test results
 \toprule
 Expression & Size & Fitness & $\Delta$ (pp) & Val. \\
 \midrule
-LMETRIC: $\Pfeat\times\BS$ & 3 & 80.2 & -- & -- \\
+LMETRIC: $\Pfeat\times\BS$ & 3 & 80.2 & -- & 76.2 \\
 \midrule
-1: $\Pfeat + 2\,\BS + \Nloose$ & 7 & 90.2 & +10.0 & ? \\
-2: $\Pfeat + \BS + \Nstr + \Nloose$ (\method{}) & 7 & 90.1 & +9.9 & ? \\
-3: $\Pfeat + 1.598\,\BS + \Nloose$ & 9 & 90.2 & +10.0 & ? \\
+1: $(\Pfeat+\Nloose)(\BS+1.31\,\Nstr+\Nloose)$ & 11 & 91.0 & +10.8 & 91.7 \\
+2: $(\Pfeat+16\,\Nstr+\Nloose)(\BS+2\,\Nstr+\Nloose)$ (\method{}) & 15 & 90.7 & +10.5 & \textbf{92.6} \\
+3: $(\Pfeat+\Nloose)\big(\BS+\frac{\BS-\Nsame}{\Pfeat}\Nstr+\Nloose\big)$ & 15 & 90.2 & +10.0 & 88.0 \\
+\midrule
+generic operators only: $\Pfeat+\BS+\Nstr+\Nloose$ & 7 & 90.1 & +9.9 & 85.9 \\
 \bottomrule
 \end{tabular}}
 \end{table}
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\columnwidth]{figures/fig_convergence.pdf}
-\caption{Search progress of \method{} on the calibrated simulator, from random trees
-(5.5\,h, 28 simulations in parallel): SLO attainment of every candidate on rung 0 (light;
-x1.25 of seed 0 at both strict shares, hence lower) and on the full training set after
-passing every rung (dark), and the best on the full training set so far. Dashed: LMETRIC
-and vLLM-LOAD on the full training set.
-\status{Job 10692 (\texttt{scripts/plot\_paper\_convergence.py}). NEEDS: a random-search
-curve with the same simulation budget (evolution vs.\ random, like Pruner-Zero).}}
+\includegraphics[width=\columnwidth]{figures/fig_convergence_hints.pdf}
+\caption{Search progress of \method{} on the calibrated simulator, from LMETRIC and 28
+random trees (5.6\,h, 28 simulations in parallel): SLO attainment of every candidate on
+rung 0 (light; x1.25 of seed 0 at both strict shares, hence lower) and on the full training
+set after passing every rung (dark), and the best on the full training set so far. Dashed:
+LMETRIC and vLLM-LOAD on the full training set.
+\status{Job 10703 (\texttt{results/paper\_hints\_convergence.csv}); the search from random
+trees with generic operators only (job 10692, \texttt{fig\_convergence.pdf}) goes to the
+appendix. NEEDS: a random-search curve with the same simulation budget (evolution vs.\
+random, like Pruner-Zero).}}
 \label{fig:convergence}
 \end{figure}
 
@@ -756,7 +794,7 @@ SWE-bench calls. Held-out seeds and content; mean over x1 and x1.25 of each regi
 LMETRIC knee. Best per column and strict share in bold. The search trains on 25 and
 75\,\% only (on the Llama-3.1-8B simulator); 50\,\% and the other four models are unseen.
 \status{Llama-3.1-8B DONE: baselines at 25 / 50\,\% (stage 1, jobs 10675--10678), 75\,\%
-baselines (10681/10682), \method{} (10696--10701); seeds 3--4 at x1 / x1.25, knees
+baselines (10681/10682), \method{} = \#188 (job 10707); seeds 3--4 at x1 / x1.25, knees
 (x 8 req/s) 25\,\% x0.484, 50\,\% x0.434, 75\,\% x0.381 (job 10669). Still needed per model:
 isolated-latency SLO model, knees of each regime, G and N jobs (no calibration: the
 simulator is only used for the search).
@@ -776,47 +814,54 @@ runs its FP8 MoE on Ampere. Goodput and TTFT/TPOT for the same runs:
 vLLM-LOAD   & 25\,\% & & & & & 58.2 \\
 LMETRIC     & 25\,\% & & & & & 85.5 \\
 PolyServe   & 25\,\% & & & & & 77.2 \\
-\method{}   & 25\,\% & & & & & \textbf{93.5} \\
+\method{}   & 25\,\% & & & & & \textbf{92.9} \\
 \midrule
 vLLM-LOAD   & 50\,\% & & & & & 52.1 \\
 LMETRIC     & 50\,\% & & & & & 73.4 \\
 PolyServe   & 50\,\% & & & & & 83.7 \\
-\method{}   & 50\,\% & & & & & \textbf{85.7} \\
+\method{}   & 50\,\% & & & & & \textbf{92.4} \\
 \midrule
 vLLM-LOAD   & 75\,\% & & & & & 51.6 \\
 LMETRIC     & 75\,\% & & & & & 71.9 \\
 PolyServe   & 75\,\% & & & & & 70.3 \\
-\method{}   & 75\,\% & & & & & \textbf{85.0} \\
+\method{}   & 75\,\% & & & & & \textbf{89.6} \\
 \bottomrule
 \end{tabular}
 \end{table*}
 \paragraph{SLO attainment.}
 On Llama-3.1-8B, \method{} is the best policy at every strict share (\cref{tab:main}). It
-raises SLO attainment over LMETRIC by 8.0\,pp at 25\,\%, 13.0\,pp at 75\,\% and 12.3\,pp at
-50\,\%, the share the search never saw, and over PolyServe by 16.3, 14.7 and 2.0\,pp. The
-gain is largest at x1.25 of the knee (+9.3, +15.7 and +16.7\,pp at 25 / 50 / 75\,\%), where
-LMETRIC starts to lose the chat tier. It comes almost entirely from that tier: chat
-attainment rises from 46.2 to 79.2\,\% (25\,\%), 47.3 to 72.1\,\% (50\,\%) and 64.4 to
-81.0\,\% (75\,\%), while the agent tier stays at 98.5--99.3\,\% against LMETRIC's
-99.2--99.7\,\%. Mean latencies barely move (TTFT +2 to +21\,ms, TPOT $-1.2$ to
-+6.2\,ms): \method{} does not make serving faster on average; it moves latency from requests
-with tight budgets to requests with loose ones. PolyServe, which routes by a latency model
-per tier, is strong at 50\,\% (83.7\,\%) but loses both tiers at 25\,\% and the chat tier at
-x1.25 of 75\,\%.
+raises SLO attainment over LMETRIC by 7.4\,pp at 25\,\%, 17.7\,pp at 75\,\% and 19.0\,pp at
+50\,\%, the share neither the search nor the validation saw, and over PolyServe by 15.7, 19.3
+and 8.7\,pp. The gain is largest at x1.25 of the knee (+6.4, +25.8 and +24.0\,pp at 25 / 50 /
+75\,\%), where LMETRIC loses the chat tier. It comes from that tier: averaged over both
+loads, chat attainment rises from 46.2 to 93.2\,\% (25\,\%), 47.3 to 91.4\,\% (50\,\%) and
+64.4 to 87.0\,\% (75\,\%). The agent tier pays for part of it where agents are the majority:
+it falls from 99.2--99.7\,\% under LMETRIC to 92.8 / 93.3\,\% at 25 / 50\,\%, and stays at
+99.3\,\% at 75\,\%. Mean latencies move little (TTFT +3 to +54\,ms, TPOT $-1.5$ to
++12.9\,ms): \method{} does not make serving faster on average; it moves latency from
+requests with tight budgets to requests with loose ones. PolyServe, which routes by a latency
+model per tier, is strong at 50\,\% (83.7\,\%) but loses both tiers at 25\,\% and the chat tier
+at x1.25 of 75\,\%.
 
 \paragraph{Goodput.}
 Interpolating attainment over x0.75--x1.5 of the knee, \method{} sustains 90\,\%
-attainment up to 1.21 / 0.93 / 0.81 req/s per GPU at 25 / 50 / 75\,\% strict share, against
-LMETRIC's 0.97 / 0.81 / 0.70: goodput gains of 25.1, 14.5 and 15.2\,\%. At the 95\,\%
-target the gains are 23.1, 20.1 and 18.2\,\%. PolyServe's goodput is 15.6\,\% below
-LMETRIC's at 25\,\% and close to \method{}'s at 50\,\% (0.92 req/s per GPU). At x1.5 every
-policy is overloaded (23--78\,\%), and \method{}'s lead shrinks to 1.5--2.0\,pp; at x0.75 all
-but vLLM-LOAD exceed 94\,\% (\cref{app:results}).
-\status{Goodput: x1 / x1.25 mean of seeds 3--4, x0.75 / x1.5 seed 3 only (jobs
-10676/10678/10682, 10699--10701). One request of \method{} at 25\,\% x1.5 got HTTP 200 but
-no token (client counts it as a miss, TTFT = TPOT = $10^{15}$\,ns); it is excluded from the
-TTFT/TPOT means only (the report's mean 299\,s is that one request). Old evidence (120\,s
-mix, job 10632) no longer used.}
+attainment up to 1.15 / 1.02 / 0.85 req/s per GPU at 25 / 50 / 75\,\% strict share, against
+LMETRIC's 0.97 / 0.81 / 0.70: goodput gains of 18.3, 25.5 and 21.4\,\%. At the 95\,\% target
+the gains are 24.4, 28.3 and 23.6\,\%. When every tier must reach 90\,\% (multi-SLO
+goodput), the gains grow to 45.9, 35.0 and 22.8\,\%: LMETRIC's chat tier
+drops below 90\,\% before x0.9 of the knee, while \method{} keeps both tiers above it up to
+x1.18 / x1.14 / x1.08. PolyServe's goodput is 15.7\,\% below LMETRIC's at 25\,\% and 9.8--13.6\,\%
+above it at 50 and 75\,\%. At x0.75 all policies but vLLM-LOAD exceed 94\,\%. At x1.5 every
+policy is overloaded (23--76\,\%); \method{} still leads at 50 and 75\,\% (+9.4 and +5.2\,pp)
+but falls 6.3\,pp behind LMETRIC at 25\,\%, where its agent tier, three quarters of the
+traffic, drops to 74\,\% (\cref{app:results}).
+\status{Goodput: x1 / x1.25 mean of seeds 3--4, x0.75 / x1.5 seed 3 only (job 10707 for
+\method{}, baselines from 10675--10682). req/s per GPU = knee $\times$ 8 / 4. The search from
+random trees with generic operators only (stage 2, jobs 10696--10701) on the same test
+workloads: 93.5 / 85.7 / 85.0\,\%, goodput +24.9 / +14.5 / +15.1\,\%: ahead of \method{} at
+25\,\% (93.5 vs.\ 92.9), behind at 50 and 75\,\%; it goes to the ablation. One of its
+requests at 25\,\% x1.5 got HTTP 200 but no token (TTFT = TPOT = $10^{15}$\,ns, counted as a
+miss; the report's mean TTFT of 299\,s is that request).}
 
 \begin{figure*}[t]
 \centering
@@ -881,7 +926,9 @@ tier): appendix~\ref{app:slo} / \ref{app:results}.}
 x1.25) of the expression each variant selects, at 50\,\% (unseen) and 75\,\% strict share;
 $\Delta$: mean gain over LMETRIC. All variants get the same simulation budget.
 \status{TODO, CPU jobs (one search each, same budget and seeds as the main search). The
-uncalibrated row: search on the uncalibrated simulator, winner evaluated on the real
+generic-operators row exists (job 10692; real cluster: 93.5 / 85.7 / 85.0\,\% at 25 / 50 /
+75\,\% vs.\ \method{} 92.9 / 92.4 / 89.6, \cref{sec:discovered}); fill its simulator
+held-out numbers. The uncalibrated row: search on the uncalibrated simulator, winner evaluated on the real
 cluster (Llama-3.1-8B), next to the calibrated winner.}}
 \label{tab:ablation}
 \centering\small
@@ -897,7 +944,9 @@ w/o semantic deduplication               & & & \\
 w/o successive halving                   & & & \\
 features $\{\Pfeat,\BS\}$ only           & & & \\
 features $\{\Pfeat,\BS,\Nloose\}$         & & & \\
-warm start (LMETRIC in population)       & & & \\
+random trees, generic operators only     & & & \\
+w/o structural operators                 & & & \\
+w/o LMETRIC in the population            & & & \\
 uncalibrated simulator                   & & & \\
 \midrule
 LMETRIC (reference)                      & & & -- \\
@@ -911,9 +960,9 @@ as duplicates (same routing decisions on the situation bank) or invalid; simulat
 distinct policies run on the simulator; simulations include the 24 runs of the two
 references (LMETRIC, vLLM-LOAD) on every training workload. CPU-h: 28 parallel simulations
 for 5.6\,h, one core each.
-\status{\method{} row: job 10692 (\texttt{search\_stats.json}: 175 duplicates, 18 invalid,
-6 over the size limit; wall 337\,min). TODO: the ablation rows. Random search: no dedup,
-no halving.}}
+\status{\method{} row: job 10703 (105 duplicates, 12 invalid, 6 over the size limit; wall
+337\,min). Generic-operators row: job 10692 (175 duplicates, 18 invalid, 6 over the size
+limit; wall 337\,min). TODO: the other ablation rows. Random search: no dedup, no halving.}}
 \label{tab:cost}
 \centering\small
 \resizebox{\columnwidth}{!}{%
@@ -921,7 +970,8 @@ no halving.}}
 \toprule
  & Candidates & Skipped & Simulated & Simulations & CPU-h \\
 \midrule
-\method{} (full)            & 408 & 199 & 209 & 1065 & 157 \\
+\method{} (full)            & 335 & 123 & 212 & 1028 & 157 \\
+generic operators only      & 408 & 199 & 209 & 1065 & 157 \\
 w/o semantic dedup          & & & & & \\
 w/o successive halving      & & & & & \\
 random search               & & & & & \\
