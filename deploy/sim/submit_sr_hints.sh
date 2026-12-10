@@ -24,6 +24,11 @@
 #           4 workloads; srtier from V (genuine: own router binary) joins the table.
 #   bash deploy/sim/submit_sr_hints.sh revalidate
 #
+#   T  GPU  'test' (one job, ~4.5 h): the selected expression (#188) as label symroute on the
+#           test seeds at 25 / 50 / 75 %, next to the stage-1/2 baselines and the earlier
+#           SymRoute (srnew). deploy/real/run_test.sh; results: 'collect-test'.
+#   bash deploy/sim/submit_sr_hints.sh test
+#
 # Overrides: SR_SEED_SET (hints), SR_BUDGET_MIN (330), SR_JOBS (28), SR_SEED (0), FORCE=1.
 set -euo pipefail
 REPO=${REPO:-$HOME/SRLLMServingSim}
@@ -63,11 +68,74 @@ collect() {
   else
     echo; echo "### GPU validation (job ${V2:-$V}): not finished"; tail -5 "sr_val_${V2:-$V}.out" 2>/dev/null || true
   fi
-  if [ -n "$V2" ]; then
-    echo; echo "### per-regime reports (job $V2)"
-    awk '/^== report/ {print} /^Mean over workloads/,/^By load/' "sr_val_$V2.out" 2>/dev/null || true
-  fi
+  [ -n "$V2" ] && reports "$V2"
   [ -s "$sr/convergence.csv" ] && { echo; echo "### convergence.csv"; cat "$sr/convergence.csv"; }
+}
+
+reports() {  # job id: the SLO / latency / tier tables of each of its run dirs
+  local d
+  for d in $(ls -d "$HOME"/sr_real/runs/*-"$1" 2>/dev/null); do
+    echo; echo "### report $d"
+    if [ -s "$d/report.md" ]; then
+      awk '/^## SLOs from the simulator/{f=1; print; next} f && /^## /{exit} f' "$d/report.md"
+    else
+      echo "(no report.md yet; CSVs: $(ls "$d"/*/*.csv 2>/dev/null | wc -l))"
+    fi
+  done
+}
+
+collect_test() {
+  local T
+  T=$(job_of T "$STATE/jobs.txt")
+  [ -n "$T" ] || { echo "no test job in $STATE/jobs.txt: '$0 test' first" >&2; exit 1; }
+  echo "# final SymRoute test, collected $(date '+%F %T')"
+  echo "symroute = $(cat "$STATE/symroute_final.txt")"
+  sacct -X -j "$T" --format=JobID,JobName%16,State,Elapsed,ExitCode 2>/dev/null || true
+  grep -E '^(==|!!)' "sr_test_$T.out" 2>/dev/null | grep -v '^== report' || true
+  reports "$T"
+}
+
+# Test of the selected expression (#188, validation 10706) on the held-out seeds, every
+# share, as label symroute. Baselines come from the stage-1/2 jobs: LOAD, LMETRIC,
+# PolyServe (base-*/sweep-*) and the earlier SymRoute P+BS+Ns+Nl (test-*/tsweep-*, label
+# srnew), copied into each run dir. 18 GPU runs, ~4.5 h, one job.
+test_job() {
+  local S sr sel T rg s1 s2 m w j
+  [ -n "$(job_of T "$STATE/jobs.txt")" ] && [ "${FORCE:-0}" != 1 ] \
+    && { echo "test already submitted ($(job_of T "$STATE/jobs.txt")): '$0 collect-test', or FORCE=1" >&2; exit 1; }
+  S=$(job_of S "$STATE/jobs.txt"); sr=$REPO/outputs/cluster/$S/sr
+  sel=$sr/selected.txt
+  [ -s "$sel" ] && [ -s "$sr/selection.json" ] || { echo "no $sel: revalidate first" >&2; exit 1; }
+  grep -q '"run_dirs".*-'"$(job_of V2 "$STATE/jobs.txt")" <(tr -d '\n' < "$sr/selection.json") \
+    || { echo "$sr/selection.json is not from the re-validation job" >&2; exit 1; }
+  cp "$sel" "$STATE/symroute_final.txt"
+  s1=outputs/paper_stage1/jobs.txt; s2=outputs/paper_stage2/jobs.txt
+  [ -s "$s1" ] && [ -s "$s2" ] || { echo "need $s1 and $s2" >&2; exit 1; }
+  declare -A MAIN SWEEP
+  MAIN[w600c25]="$(job_of base-w600c25 "$s1") $(job_of test-c25 "$s2")"
+  MAIN[w600c50]="$(job_of base-w600c50 "$s1") $(job_of test-c50 "$s2")"
+  MAIN[w600c75]="$(job_of base-c75 "$s2") $(job_of test-c75 "$s2")"
+  SWEEP[w600c25]="$(job_of sweep-w600c25 "$s1") $(job_of tsweep-c25 "$s2")"
+  SWEEP[w600c50]="$(job_of sweep-w600c50 "$s1") $(job_of tsweep-c50 "$s2")"
+  SWEEP[w600c75]="$(job_of sweep-c75 "$s2") $(job_of tsweep-c75 "$s2")"
+  for rg in w600c25 w600c50 w600c75; do
+    for j in ${MAIN[$rg]} ${SWEEP[$rg]}; do
+      ls -d "$HOME"/sr_real/runs/*-"$j" >/dev/null 2>&1 || { echo "no run dir of job $j ($rg)" >&2; exit 1; }
+    done
+    m=(${MAIN[$rg]}); w=(${SWEEP[$rg]})
+    [ ${#m[@]} = 2 ] && [ ${#w[@]} = 2 ] || { echo "$rg: baseline jobs missing in $s1 / $s2" >&2; exit 1; }
+    echo "$rg: x1 / x1.25 baselines from ${MAIN[$rg]}, x0.75 / x1.5 from ${SWEEP[$rg]}"
+  done
+  [ -x "$HOME/sr_real/bin/router-srnew" ] || { echo "no ~/sr_real/bin/router-srnew" >&2; exit 1; }
+  T=$(SYMROUTE_EXPR_FILE="$REPO/$STATE/symroute_final.txt" TEST_REGIMES="w600c25 w600c50 w600c75" \
+      PAPER_CHAT_POOL="$HOME/sr_sim/src/$POOL" \
+      MAIN_JOBS_w600c25="${MAIN[w600c25]}" MAIN_JOBS_w600c50="${MAIN[w600c50]}" MAIN_JOBS_w600c75="${MAIN[w600c75]}" \
+      SWEEP_JOBS_w600c25="${SWEEP[w600c25]}" SWEEP_JOBS_w600c50="${SWEEP[w600c50]}" SWEEP_JOBS_w600c75="${SWEEP[w600c75]}" \
+      sbatch --parsable --export=ALL deploy/real/run_test.sh)
+  echo "T $T" >> "$STATE/jobs.txt"
+  echo "GPU job $T: symroute = $(cat "$STATE/symroute_final.txt")"
+  echo "  25 / 50 / 75 %: x1 / x1.25 seeds 3-4, then x0.75 / x1.5 seed 3 (18 runs, ~4.5 h)"
+  echo "  results: bash $0 collect-test"
 }
 
 revalidate() {
@@ -108,8 +176,10 @@ revalidate() {
 case "${1:-submit}" in
   collect) collect; exit 0 ;;
   revalidate) revalidate; exit 0 ;;
+  test) test_job; exit 0 ;;
+  collect-test) collect_test; exit 0 ;;
   submit) ;;
-  *) echo "usage: $0 [submit|collect|revalidate]" >&2; exit 1 ;;
+  *) echo "usage: $0 [submit|collect|revalidate|test|collect-test]" >&2; exit 1 ;;
 esac
 if [ -s "$STATE/jobs.txt" ] && [ "${FORCE:-0}" != 1 ]; then
   echo "$STATE/jobs.txt exists (already submitted): '$0 collect', or FORCE=1 to submit again" >&2

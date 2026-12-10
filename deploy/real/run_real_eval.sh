@@ -19,6 +19,8 @@
 #   srtier  = blitz-router sr-tier-q (patched in)   (P * (BS + 8*N_looser + N_stricter))
 #   srnew   = blitz-router sr-expr-q (patched in)   any SR expression, from SR_EXPR / SR_EXPR_FILE
 #             (e.g. the winner of deploy/sim/run_sim_sr.sh); only run when listed in POLICIES
+#   symroute = same router build, the paper's final expression (SYMROUTE_EXPR_FILE): job 10703
+#             #188, selected by validation 10706; srnew in the stage-2 runs = the earlier P+BS+Ns+Nl
 #   srhigh  = same router build, another expression (SRHIGH_EXPR / SRHIGH_EXPR_FILE): the
 #             winner of the search scored on the high loads only (deploy/sim/submit_recal_highload.sh)
 #   srnocal = same router build, a second expression (SRNOCAL_EXPR / SRNOCAL_EXPR_FILE):
@@ -118,12 +120,12 @@ QWEN_TRACES=${QWEN_TRACES:-$WL/src/qwen-bailian}   # scripts/fetch_qwen_traces.s
 PATCH=$REPO/deploy/real/blitz-router-sr-tier.patch
 
 declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=sr-tier-q
-                   [srnew]=sr-expr-q [srhigh]=sr-expr-q [srnocal]=sr-expr-q [polyserve]=polyserve-q
+                   [srnew]=sr-expr-q [symroute]=sr-expr-q [srhigh]=sr-expr-q [srnocal]=sr-expr-q [polyserve]=polyserve-q
                    [c1]=sr-expr-q [c2]=sr-expr-q [c3]=sr-expr-q [c4]=sr-expr-q
                    [c5]=sr-expr-q [c6]=sr-expr-q [hand]=sr-expr-q
                    [pbs]=sr-expr-q [avoid]=sr-expr-q [sr351]=sr-expr-q)
-ALL_POLICIES="load lmetric pbs polyserve srtier avoid sr351 srnew srhigh srnocal hand c1 c2 c3 c4 c5 c6"   # report order
-SR_LABELS="pbs avoid sr351 srnew srhigh srnocal hand c1 c2 c3 c4 c5 c6"  # sr-expr-q labels: one binary, expression per label
+ALL_POLICIES="load lmetric pbs polyserve srtier avoid sr351 srnew symroute srhigh srnocal hand c1 c2 c3 c4 c5 c6"   # report order
+SR_LABELS="pbs avoid sr351 srnew symroute srhigh srnocal hand c1 c2 c3 c4 c5 c6"  # sr-expr-q labels: one binary, expression per label
 # fixed expressions of the regime grid (= deploy/sim/run_sim_sr.sh SIM_POL)
 PBS_EXPR=${PBS_EXPR:-"add(P, BS)"}                                              # tier-unaware control
 AVOID_EXPR=${AVOID_EXPR:-"mul(P, add(BS, mul(4, N_looser)))"}

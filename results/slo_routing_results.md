@@ -1445,6 +1445,25 @@ Re-validation `bash deploy/sim/submit_sr_hints.sh revalidate` (one GPU job, ~5 h
 - plus LMETRIC and SymRoute (srnew), seed 5, 25 / 75 %, x1 / x1.25;
 - srtier from 10704.
 
+Result, job 10706 (4 h 54 min). SLO % on the real cluster, seed 5:
+
+| label | policy | c25 x1 | c25 x1.25 | c75 x1 | c75 x1.25 | mean | vs LMETRIC |
+|---|---|---|---|---|---|---|---|
+| c1 | #161 `(P + N_looser)(BS + 1.31 N_stricter + N_looser)` | 98.7 | 97.0 | 95.4 | 75.6 | 91.7 | +15.5 |
+| c2 **selected** | #188 `(P + 16 N_stricter + N_looser)(BS + 2 N_stricter + N_looser)` | 98.7 | 94.9 | 95.9 | 81.0 | **92.6** | **+16.4** |
+| c3 | #193 | 97.3 | 90.3 | 90.3 | 74.1 | 88.0 | +11.8 |
+| | LMETRIC | 93.8 | 82.0 | 80.9 | 48.1 | 76.2 | |
+| | SymRoute (stage 2) | 97.2 | 94.1 | 90.3 | 62.0 | 85.9 | +9.7 |
+| | srtier (job 10704) | 97.5 | 89.5 | 98.2 | 76.6 | 90.4 | +14.2 |
+
+- The selection takes #188: it is 0.9 pp ahead of #161, beyond the 0.5 pp tie margin. One run per workload, so the gap is within run-to-run noise.
+- Both product forms beat SymRoute's sum, mostly at 75 % x1.25 (75.6 / 81.0 vs 62.0).
+- srtier, the hand-written tier rule, is close: +14.2 pp. The simulator underrated it (held-out +4.6 pp, vs +12.6 for #161).
+- How #188 reads (tier 1 = chat, the strict tier, sees N_stricter = 0; agents see N_looser = 0):
+  - chat: (P + N_agents)(BS + N_agents), so agent requests count twice in the batch;
+  - agents: (P + 16 N_chat)(BS + 2 N_chat), so chat requests count three times;
+  - this is srtier's structure (chat counts agents 9x, agents count chats 2x), but the search makes the agents yield more, not the chats.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):
