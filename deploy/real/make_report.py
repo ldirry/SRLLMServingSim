@@ -244,6 +244,8 @@ def main():
     p.add_argument("--repo", required=True, help="SRLLMServingSim checkout (for scripts/eval_goodput.py)")
     p.add_argument("--run-dir", required=True)
     p.add_argument("--workload-dir", required=True, help="workloads with the simulator-derived SLOs")
+    p.add_argument("--slo-source", default="the simulator's isolated-latency model",
+                   help="where the workloads' SLOs come from (report heading)")
     p.add_argument("--slo-dir", default=None, help="optional: workloads with real-GPU-derived SLOs")
     p.add_argument("--policies", nargs="+", default=["load", "lmetric", "srtier"])
     p.add_argument("--workloads", nargs="*", default=None, help="default: subdirs of run-dir")
@@ -267,7 +269,7 @@ def main():
                else []),
              "SLO met iff TTFT <= ttft_slo and TPOT <= tpot_slo; goodput = SLO-met requests / makespan.", ""]
     lines += score_table(evaluate_csv, load_slos, run_dir, Path(args.workload_dir), workloads,
-                         args.policies, "SLOs from the simulator's isolated-latency model")
+                         args.policies, f"SLOs from {args.slo_source}")
     lines += slo_scale_tables(evaluate_csv, load_slos, run_dir, Path(args.workload_dir), workloads,
                               args.policies)
     if args.slo_dir:

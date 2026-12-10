@@ -64,7 +64,15 @@ def main():
                    help="validation seeds: train content even if >= --first-test-seed")
     p.add_argument("--test-frac", type=float, default=0.3)
     p.add_argument("--force", action="store_true", help="rewrite existing files")
+    p.add_argument("--knees-json", type=Path, default=None,
+                   help="JSON {regime: knee x BASE_RATE} overriding REGIMES (another model's knees, "
+                        "deploy/real/run_model.sh)")
     a = p.parse_args()
+    if a.knees_json:
+        import json
+        for name, knee in json.loads(a.knees_json.read_text()).items():
+            if name in REGIMES:
+                REGIMES[name] = {**REGIMES[name], "knee": float(knee)}
     a.out_dir.mkdir(parents=True, exist_ok=True)
     unknown = [n for n in a.regimes if REGIMES[n]["knee"] is None]
     if unknown:

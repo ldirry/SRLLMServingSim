@@ -102,6 +102,11 @@ POLYSERVE_SLO_SCALE=${POLYSERVE_SLO_SCALE:-}  # polyserve: SLO scale (empty = tu
 POLYSERVE_SLO_SCALES=${POLYSERVE_SLO_SCALES:-"0.6 0.8 1.0"}
 POLYSERVE_TUNE_WLS=${POLYSERVE_TUNE_WLS:-"$WLP-L1-s0 $WLP-L1.25-s0"}   # training seed, not a test seed
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-65536}
+# SLO model of the workloads (per model: fitted on the real GPUs by the 'iso' mode) and the
+# LMETRIC knees of the paper regimes (JSON {regime: knee}; empty = scripts/make_paper_workloads.py's)
+ISO_MODEL=${ISO_MODEL:-$REPO/configs/slo/A40_llama3.1-8b_iso.json}
+PAPER_KNEES=${PAPER_KNEES:-}
+SLO_SOURCE=${SLO_SOURCE:-"the simulator's isolated-latency model"}   # report heading
 BLITZ_BRANCH=${BLITZ_BRANCH:-osdi26-ae-workflow}
 BLITZ_COMMIT=${BLITZ_COMMIT:-99dab24}         # commit the patch was written against
 YAULLM_BRANCH=${YAULLM_BRANCH:-lmetric/step-reporter-v2}
@@ -115,8 +120,11 @@ VENV=$WORK/venv
 PY=$VENV/bin/python
 SRC=$WORK/src
 BIN=$WORK/bin
-WL=$WORK/workloads
-QWEN_TRACES=${QWEN_TRACES:-$WL/src/qwen-bailian}   # scripts/fetch_qwen_traces.sh (setup)
+# Per-model evaluation (deploy/real/run_model.sh): WL_DIR = that model's workloads (its own
+# SLOs and knees); the sources (pools, sessions) stay in $WORK/workloads/src.
+WL=${WL_DIR:-$WORK/workloads}
+WL_SRC=$WORK/workloads/src
+QWEN_TRACES=${QWEN_TRACES:-$WL_SRC/qwen-bailian}   # scripts/fetch_qwen_traces.sh (setup)
 PATCH=$REPO/deploy/real/blitz-router-sr-tier.patch
 
 declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=sr-tier-q
@@ -158,7 +166,7 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 
 # ------------------------------------------------------------------ setup (login node)
 setup() {
-  mkdir -p "$SRC" "$BIN" "$WL/src" "$WORK/models" "$WORK/runs"
+  mkdir -p "$SRC" "$BIN" "$WL_SRC" "$WORK/models" "$WORK/runs"
   [ -f "$PATCH" ] || die "patch not found: $PATCH (is $REPO on branch 'claude'?)"
 
   log "1/5 blitz-router @ $BLITZ_COMMIT + SLO-tier patch"
@@ -225,11 +233,11 @@ t = get_tokenizer(sys.argv[1]); print('   ok: transformers', transformers.__vers
 
   log "5/5 workloads (same generator and SLOs as the simulator study)"
   for f in sharegpt-llama-3.1-8b-300-sps10.jsonl swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl; do
-    [ -s "$WL/src/$f" ] || git -C "$REPO" show "$TRACE_COMMIT:workloads/$f" > "$WL/src/$f"
+    [ -s "$WL_SRC/$f" ] || git -C "$REPO" show "$TRACE_COMMIT:workloads/$f" > "$WL_SRC/$f"
   done
   case $WL_SET in trace|trace2) bash "$REPO/scripts/fetch_qwen_traces.sh" "$QWEN_TRACES" ;; esac
   for s in $SEEDS; do for L in $LOADS; do
-    make_workload "$L" "$s" "$REPO/configs/slo/A40_llama3.1-8b_iso.json" "$WL"
+    make_workload "$L" "$s" "$ISO_MODEL" "$WL"
   done; done
   "$PY" "$REPO/scripts/isolated_latency.py" make-trace --output "$WL/iso_probe.jsonl"
   log "setup done. Submit with:  sbatch $REPO/deploy/real/run_real_eval.sh"
@@ -262,8 +270,8 @@ make_workload() {  # load seed iso_model outdir
   if [ "$WL_SET" = paper ]; then
     [ -s "$PAPER_CHAT_POOL" ] || die "missing $PAPER_CHAT_POOL (bash deploy/sim/make_sharegpt_pool.sh)"
     "$PY" "$REPO/scripts/make_paper_workloads.py" --chat "$PAPER_CHAT_POOL" \
-      --agent "$WL/src/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl" --iso-model "$3" --out-dir "$4" \
-      --regimes "$PAPER_REGIME" --rel "$1" --seeds "$2" >/dev/null
+      --agent "$WL_SRC/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl" --iso-model "$3" --out-dir "$4" \
+      --regimes "$PAPER_REGIME" --rel "$1" --seeds "$2" ${PAPER_KNEES:+--knees-json "$PAPER_KNEES"} >/dev/null
     [ -s "$4/$WLP-L$1-s$2.jsonl" ] || die "make_paper_workloads.py wrote no $4/$WLP-L$1-s$2.jsonl (LOADS must be written like %g: 1, 1.25)"
     return 0
   fi
@@ -274,8 +282,8 @@ make_workload() {  # load seed iso_model outdir
     return
   fi
   "$PY" "$REPO/scripts/make_mixed_workload.py" \
-    --chat "$WL/src/sharegpt-llama-3.1-8b-300-sps10.jsonl" \
-    --agent "$WL/src/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl" \
+    --chat "$WL_SRC/sharegpt-llama-3.1-8b-300-sps10.jsonl" \
+    --agent "$WL_SRC/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl" \
     --iso-model "$3" --duration 120 --chat-rps 2 --agent-sps 0.4 \
     --load "$1" --seed "$2" --chat-tier 1:3:1.75:250:0 \
     --output "$4/mix-L$1-s$2.jsonl"
@@ -429,7 +437,7 @@ experiment() {
   for b in $BASE_RUN; do [ -d "$b" ] || die "BASE_RUN $b not found"; done
   for s in $SEEDS; do for L in $LOADS; do   # check before spending GPU time
     # paper workloads need no internet: made here if setup did not make them
-    [ "$WL_SET" = paper ] && make_workload "$L" "$s" "$REPO/configs/slo/A40_llama3.1-8b_iso.json" "$WL"
+    [ "$WL_SET" = paper ] && make_workload "$L" "$s" "$ISO_MODEL" "$WL"
     [ -s "$WL/$WLP-L$L-s$s.jsonl" ] \
       || die "missing $WL/$WLP-L$L-s$s.jsonl: run 'bash $0 setup' with the same LOADS/SEEDS first"
   done; done
@@ -527,7 +535,7 @@ polyserve_prepare() {  # run_dir
     local wl L sd sc best="" best_v=-1 v tot
     for wl in $POLYSERVE_TUNE_WLS; do
       L=${wl#"$WLP"-L}; L=${L%-s*}; sd=${wl##*-s}
-      make_workload "$L" "$sd" "$REPO/configs/slo/A40_llama3.1-8b_iso.json" "$WL"
+      make_workload "$L" "$sd" "$ISO_MODEL" "$WL"
     done
     : > "$d/tuning.txt"
     for sc in $POLYSERVE_SLO_SCALES; do
@@ -605,17 +613,35 @@ report() {  # run_dir [--slo-dir dir]
   done
   [ "$#" -eq 0 ] && [ -d "$run/workloads_realslo" ] && set -- --slo-dir "$run/workloads_realslo"
   "$PY" "$REPO/deploy/real/make_report.py" --repo "$REPO" --run-dir "$run" \
-    --workload-dir "$WL" --policies "${pols[@]}" --workloads "${wls[@]}" "$@"
+    --workload-dir "$WL" --policies "${pols[@]}" --workloads "${wls[@]}" \
+    --slo-source "$SLO_SOURCE" "$@"
   # Router prefix-cache predictions vs engine hits (pred% tok should track hit% tok)
   echo; echo "## Router prefix-cache predictions (prompts >= 2048 tokens)"; echo '```'
   "$PY" "$REPO/deploy/real/analyze_router_log.py" "$run" | tee "$run/router_cache.txt" || true
   echo '```'
 }
 
+# Isolated-latency SLO model of MODEL_DIR on these GPUs: the probe trace
+# (scripts/isolated_latency.py) under LMETRIC on a fresh cluster, fitted to ISO_OUT.
+iso() {
+  local out=${ISO_OUT:?ISO_OUT required} run=$WORK/runs/$(date +%Y%m%d-%H%M%S)-${SLURM_JOB_ID:-local}-iso
+  [ -x "$BIN/router-lmetric" ] || die "no router binary: run 'bash $0 setup' first"
+  mkdir -p "$run" "$WL"
+  [ -s "$WL/iso_probe.jsonl" ] || "$PY" "$REPO/scripts/isolated_latency.py" make-trace --output "$WL/iso_probe.jsonl"
+  trap 'stop_all' EXIT
+  trap 'exit 143' TERM
+  log "isolated-latency probe of $MODEL_ID (LMETRIC) -> $out"
+  run_one lmetric "$WL/iso_probe.jsonl" "$run/iso_probe.csv" "$run/logs/iso_probe"
+  "$PY" "$REPO/scripts/isolated_latency.py" fit --dataset "$WL/iso_probe.jsonl" \
+    --csv "$run/iso_probe.csv" --output "$out" > "$run/iso_fit.txt" || { tail -20 "$run/iso_fit.txt"; die "iso fit failed"; }
+  cat "$run/iso_fit.txt"
+}
+
 case "${1:-run}" in
   setup)  setup ;;
+  iso)    iso ;;
   report) report "${2:?usage: $0 report <run-dir>}" ;;
   merge)  shift; merge "$@" ;;
   run)    experiment ;;
-  *)      die "usage: $0 [setup|run|report <run-dir>|merge <out-dir> <run-dir>...]" ;;
+  *)      die "usage: $0 [setup|run|iso|report <run-dir>|merge <out-dir> <run-dir>...]" ;;
 esac
