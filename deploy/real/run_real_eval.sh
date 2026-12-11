@@ -293,7 +293,37 @@ make_workload() {  # load seed iso_model outdir
 ENGINE_PIDS=()
 ROUTER_PID=""
 
+# A new engine needs 90 % of its GPU: wait until the previous run's engines have released
+# theirs (stop_all kills them, but the driver frees memory asynchronously).
+wait_gpus_free() {
+  local t0=$SECONDS used
+  while :; do
+    used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | sort -n | tail -1)
+    [ "${used:-0}" -lt 2000 ] && return 0
+    if (( SECONDS - t0 >= 300 )); then
+      log "   warning: a GPU still uses ${used} MiB after 300 s"
+      nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv 2>/dev/null || true
+      return 0
+    fi
+    sleep 5
+  done
+}
+
+# Starts one engine per GPU; one retry (fresh processes) if an engine dies or hangs at
+# start-up, e.g. job 10708: engine 0 failed to initialize between two runs.
 start_engines() {  # logdir
+  local try
+  for try in 1 2; do
+    try_start_engines "$1" && return 0
+    log "   engine start failed (try $try); logs kept as engine*.log.try$try"
+    for f in "$1"/engine*.log; do [ -e "$f" ] && mv -f "$f" "$f.try$try"; done
+    stop_all
+  done
+  die "engines failed to start twice (see $1/engine*.log.try*)"
+}
+
+try_start_engines() {  # logdir
+  wait_gpus_free
   ENGINE_PIDS=()
   local uris=()
   for ((i = 0; i < NUM_GPUS; i++)); do
@@ -312,8 +342,11 @@ start_engines() {  # logdir
   local t0=$SECONDS
   for ((i = 0; i < NUM_GPUS; i++)); do
     until curl -sf "http://127.0.0.1:$((BASE_PORT + i))/health" >/dev/null; do
-      kill -0 "${ENGINE_PIDS[$i]}" 2>/dev/null || { tail -30 "$1/engine$i.log"; die "engine $i died"; }
-      (( SECONDS - t0 < ENGINE_START_TIMEOUT )) || die "engine $i not healthy after ${ENGINE_START_TIMEOUT}s"
+      if ! kill -0 "${ENGINE_PIDS[$i]}" 2>/dev/null; then
+        grep -iE "error|memory|cuda" "$1/engine$i.log" | grep -v "^\s*File " | tail -8
+        log "   engine $i died"; return 1
+      fi
+      (( SECONDS - t0 < ENGINE_START_TIMEOUT )) || { log "   engine $i not healthy after ${ENGINE_START_TIMEOUT}s"; return 1; }
       sleep 5
     done
   done

@@ -89,6 +89,8 @@ def search(a, rg: str, cache: dict) -> tuple[float, str]:
         if rel in pts:
             return False
         v = measure(a, rg, rel)
+        if v is None:          # one retry on a fresh cluster (job 10708: an engine failed to start)
+            v = measure(a, rg, rel)
         if v is None:
             return False
         pts[rel] = v
