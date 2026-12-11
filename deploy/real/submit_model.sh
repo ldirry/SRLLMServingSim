@@ -91,11 +91,21 @@ collect() {
   [ -s "$MW/iso.json" ] && "$PY" -c "import json,sys; m=json.load(open(sys.argv[1])); print(m['ttft_ms']); print(m['tpot_ms']); print(m['fit'])" "$MW/iso.json"
   echo; echo "## Knees (LMETRIC 90 %, seed 0)"; cat "$MW/knees.txt" 2>/dev/null || echo "(none yet)"
   echo; echo "## Steps"; cat "$MW/state.txt" 2>/dev/null || true
-  local rg d
+  local rg d m s
   for rg in ${REGIMES:-w600c25 w600c50 w600c75}; do
     d=$MW/final-$rg
-    [ -s "$d/report.md" ] || d=$(sed -n "s/^sweep-a-$rg //p;s/^main-a-$rg //p" "$MW/state.txt" 2>/dev/null | tail -1)
-    [ -n "$d" ] && [ -s "$d/report.md" ] || continue
+    if [ ! -s "$d/report.md" ]; then   # before job B: merge job A's main and sweep runs (no GPU)
+      m=$(sed -n "s/^main-a-$rg //p" "$MW/state.txt" 2>/dev/null | tail -1)
+      s=$(sed -n "s/^sweep-a-$rg //p" "$MW/state.txt" 2>/dev/null | tail -1)
+      d=$MW/parta-$rg
+      if [ -n "$m$s" ] && [ ! -s "$d/report.md" ]; then
+        rm -rf "$d"
+        WL_SET=paper PAPER_REGIME=$rg WL_DIR=$MW/workloads ISO_MODEL=$MW/iso.json PAPER_KNEES=$MW/knees.json \
+          SLO_SOURCE="the isolated-latency model of $MODEL_TAG fitted on the A40s" \
+          bash deploy/real/run_real_eval.sh merge "$d" $m $s > /dev/null 2>&1 || true
+      fi
+    fi
+    [ -s "$d/report.md" ] || continue
     echo; echo "### $rg: $d"
     awk '/^## SLOs from/{f=1; print; next} f && /^## /{exit} f' "$d/report.md"
   done

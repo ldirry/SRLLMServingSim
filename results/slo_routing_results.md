@@ -1521,6 +1521,64 @@ Reading:
 - Mean TTFT is +24 to +54 ms and mean TPOT +4 to +13 ms vs LMETRIC at 25 / 50 %, and both are unchanged at 75 %. The gain is redistribution, not speed.
 - The seed-5 validation ranking (#188 92.6 > #161 91.7 > old SymRoute 85.9 > LMETRIC 76.2) carries over to the test set (#188 91.6, old SymRoute 88.1, LMETRIC 76.9).
 
+## Qwen3-8B, job A (job 10715, 2026-12-11; LOAD + PolyServe follow in job B)
+
+Setup (`deploy/real/run_model.sh`, PART=a, 11 h 37 min; job 10708 failed earlier on an engine start):
+- SymRoute = #188, frozen; not re-searched for this model.
+- SLO model: isolated-latency probe on the A40s (35 points; TTFT mean relative error 5 %).
+  - TTFT a = 50.1 ms, b = 0.125 ms/token, c = 0.0043, g = 6.94 ms/kctx.
+  - TPOT d = 30.6 ms, e = 0.262 ms/kctx (Llama: a 22.5, b 0.112, d 28.2, e 0.23).
+- Knees: LMETRIC at 90 % on training seed 0, adaptive search (`scripts/knee_search.py`).
+  - 25 %: 0.5822 (x1.203 of Llama's knee), 1.16 req/s/GPU.
+  - 50 %: 0.4559 (x1.050), 0.91 req/s/GPU.
+  - 75 %: 0.3876 (x1.017), 0.78 req/s/GPU.
+- Loads and seeds as for Llama: x1 / x1.25 on seeds 3–4 (LMETRIC, SymRoute), x0.75 / x1.5 on seed 3 (+ LOAD).
+- Tables: `~/sr_real/model_eval/qwen3-8b/parta-<share>/report.md` (merge of main-a + sweep-a).
+
+SLO % (mean over x1 / x1.25 and seeds 3–4) and goodput (req/s, same runs):
+
+| policy | 25 % | 50 % | 75 % | mean | goodput 25 / 50 / 75 % |
+|---|---|---|---|---|---|
+| LMETRIC | **80.0** | 67.6 | 66.3 | 71.3 | 3.08 / 2.16 / 1.85 |
+| SymRoute #188 | 76.2 | **87.4** | **86.3** | **83.3** | 2.69 / 2.68 / 2.41 |
+| Δ | −3.8 | +19.9 | +20.1 | **+12.1** | −12.6 / +24.1 / +30.4 % |
+
+By load (mean of seeds where there are two):
+
+| | x0.75 | x1 | x1.25 | x1.5 |
+|---|---|---|---|---|
+| 25 % LMETRIC / SymRoute | 96.9 / 99.7 | 82.7 / **89.3** | **77.2** / 63.1 | **41.7** / 35.6 |
+| 50 % LMETRIC / SymRoute | 99.8 / 99.9 | 75.3 / **97.0** | 59.8 / **77.8** | **54.5** / 44.3 |
+| 75 % LMETRIC / SymRoute | 100.0 / 99.9 | 83.3 / **97.1** | 49.2 / **75.5** | 30.9 / 32.5 |
+
+Max load with ≥ 90 % attainment (x knee, req/s/GPU):
+
+| | 25 % | 50 % | 75 % |
+|---|---|---|---|
+| LMETRIC | x0.87 (1.01) | x0.85 (0.78) | x0.90 (0.70) |
+| SymRoute #188 | x0.98 (1.14) | x1.09 (0.99) | x1.08 (0.84) |
+| gain | **+12.6 %** | **+28.2 %** | **+20.0 %** |
+
+- At ≥ 95 %: x0.86 / 1.03 / 1.02 vs x0.78 / 0.80 / 0.82, which is +10 / +29 / +24 %.
+- Every tier ≥ 90 %: SymRoute x0.86 / 1.04 / 1.06; LMETRIC < x0.75 / 0.80 / 0.87 (+30 / +22 % at 50 / 75 %).
+
+Per tier at x1.25 (mean of seeds 3–4; chat / agents):
+
+| | 25 % | 50 % | 75 % |
+|---|---|---|---|
+| LMETRIC | 16.3 / 99.7 | 19.2 / 99.9 | 35.2 / 100.0 |
+| SymRoute #188 | 46.6 / 69.2 | 66.6 / 89.1 | 68.7 / 99.5 |
+
+Reading:
+- The Llama result carries over at 50 / 75 % (+19.9 / +20.1 pp, vs +19.0 / +17.7 on Llama) and on goodput at every share (max load +13 / +28 / +20 %).
+- 25 % is where it breaks:
+  - SymRoute still wins at x1 (+6.6 pp) but loses at x1.25 (−14.1 pp), one load step earlier than on Llama (where it lost only at x1.5).
+  - The agents (75 % of the traffic) pay: 69 % met, TPOT p99 206–209 ms vs LMETRIC's 112–115 ms. Chats gain 30 pp, which is not enough to offset agents that are 3× as numerous.
+  - Qwen3-8B's 25 % knee is x1.20 of Llama's, so the absolute agent load per replica at x1.25 is higher; the constants of #188 (16 in P, 2 / 3 in BS) were fitted on Llama's latency scale.
+- At x1.5 SymRoute loses at 25 / 50 % (−6.1 / −10.2 pp) for the same reason (agents 38 / 68 %), and ties at 75 % (+1.5).
+- On the test seeds LMETRIC is at 75–83 % at x1, below its 90 % on seed 0: the curves are steep and the seeds differ (75 % x1: 76.3 on seed 3, 90.3 on seed 4; SymRoute 75 % x1.25: 63.8 vs 87.2).
+- Latency: at 50 / 75 % mean TTFT −3 to +66 ms and mean TPOT −2.4 to +6.6 ms vs LMETRIC; at 25 % SymRoute's TTFT p99 is 1.5–8.2 s vs 0.8–0.9 s.
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):
