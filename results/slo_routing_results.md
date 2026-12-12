@@ -1521,9 +1521,9 @@ Reading:
 - Mean TTFT is +24 to +54 ms and mean TPOT +4 to +13 ms vs LMETRIC at 25 / 50 %, and both are unchanged at 75 %. The gain is redistribution, not speed.
 - The seed-5 validation ranking (#188 92.6 > #161 91.7 > old SymRoute 85.9 > LMETRIC 76.2) carries over to the test set (#188 91.6, old SymRoute 88.1, LMETRIC 76.9).
 
-## Qwen3-8B, job A (job 10715, 2026-12-11; LOAD + PolyServe follow in job B)
+## Qwen3-8B (jobs 10715 = A, 10717 = B, 2026-12-11/12)
 
-Setup (`deploy/real/run_model.sh`, PART=a, 11 h 37 min; job 10708 failed earlier on an engine start):
+Setup (`deploy/real/run_model.sh`; A: 11 h 37 min, B: 12 h 31 min; job 10708 failed earlier on an engine start):
 - SymRoute = #188, frozen; not re-searched for this model.
 - SLO model: isolated-latency probe on the A40s (35 points; TTFT mean relative error 5 %).
   - TTFT a = 50.1 ms, b = 0.125 ms/token, c = 0.0043, g = 6.94 ms/kctx.
@@ -1532,45 +1532,56 @@ Setup (`deploy/real/run_model.sh`, PART=a, 11 h 37 min; job 10708 failed earlier
   - 25 %: 0.5822 (x1.203 of Llama's knee), 1.16 req/s/GPU.
   - 50 %: 0.4559 (x1.050), 0.91 req/s/GPU.
   - 75 %: 0.3876 (x1.017), 0.78 req/s/GPU.
-- Loads and seeds as for Llama: x1 / x1.25 on seeds 3–4 (LMETRIC, SymRoute), x0.75 / x1.5 on seed 3 (+ LOAD).
-- Tables: `~/sr_real/model_eval/qwen3-8b/parta-<share>/report.md` (merge of main-a + sweep-a).
+- Loads and seeds as for Llama: x1 / x1.25 on seeds 3–4, x0.75 / x1.5 on seed 3; all four policies at every load.
+- PolyServe: latency model profiled once on the A40s (job B), SLO scale tuned per share on seed 0.
+- Tables: `~/sr_real/model_eval/qwen3-8b/final-<share>/report.md`.
 
 SLO % (mean over x1 / x1.25 and seeds 3–4) and goodput (req/s, same runs):
 
-| policy | 25 % | 50 % | 75 % | mean | goodput 25 / 50 / 75 % |
-|---|---|---|---|---|---|
-| LMETRIC | **80.0** | 67.6 | 66.3 | 71.3 | 3.08 / 2.16 / 1.85 |
-| SymRoute #188 | 76.2 | **87.4** | **86.3** | **83.3** | 2.69 / 2.68 / 2.41 |
-| Δ | −3.8 | +19.9 | +20.1 | **+12.1** | −12.6 / +24.1 / +30.4 % |
+| policy | 25 % | 50 % | 75 % | mean | Δ vs LMETRIC | goodput 25 / 50 / 75 % | goodput mean |
+|---|---|---|---|---|---|---|---|
+| vLLM-LOAD | 38.4 | 47.8 | 49.9 | 45.4 | −25.9 | 1.22 / 1.45 / 1.37 | 1.345 |
+| LMETRIC | **79.9** | 67.5 | 66.3 | 71.3 | – | 3.08 / 2.16 / 1.85 | 2.361 |
+| PolyServe | 62.0 | 81.1 | 67.1 | 70.1 | −1.2 | 2.10 / 2.31 / 1.85 | 2.084 |
+| **SymRoute #188** | 76.2 | **87.4** | **86.3** | **83.3** | **+12.0** | 2.69 / 2.68 / 2.41 | **2.593** (+9.8 %) |
+
+SymRoute vs LMETRIC: −3.7 / +19.9 / +20.0 pp; vs PolyServe: +14.2 / +6.3 / +19.2 pp (mean +13.2).
+Chat / agent tier over both loads: LMETRIC 25.2 / 99.8, 35.5 / 99.9, 56.8 / 100.0; SymRoute 62.0 / 81.4, 82.7 / 92.0, 82.5 / 99.7 (25 / 50 / 75 %).
 
 By load (mean of seeds where there are two):
 
 | | x0.75 | x1 | x1.25 | x1.5 |
 |---|---|---|---|---|
-| 25 % LMETRIC / SymRoute | 96.9 / 99.7 | 82.7 / **89.3** | **77.2** / 63.1 | **41.7** / 35.6 |
-| 50 % LMETRIC / SymRoute | 99.8 / 99.9 | 75.3 / **97.0** | 59.8 / **77.8** | **54.5** / 44.3 |
-| 75 % LMETRIC / SymRoute | 100.0 / 99.9 | 83.3 / **97.1** | 49.2 / **75.5** | 30.9 / 32.5 |
+| 25 % LOAD / LMETRIC / PolyServe / SymRoute | 76.0 / 96.9 / 92.3 / **99.7** | 48.4 / 82.7 / 78.9 / **89.3** | 28.4 / **77.2** / 45.1 / 63.1 | 17.1 / **41.7** / 27.1 / 35.6 |
+| 50 % LOAD / LMETRIC / PolyServe / SymRoute | 93.9 / 99.8 / 99.0 / **99.9** | 54.1 / 75.3 / **97.2** / 97.0 | 41.4 / 59.8 / 64.9 / **77.8** | 25.7 / **54.5** / 37.1 / 44.3 |
+| 75 % LOAD / LMETRIC / PolyServe / SymRoute | 97.8 / **100.0** / 98.9 / 99.9 | 67.7 / 83.3 / 91.8 / **97.1** | 32.0 / 49.2 / 42.3 / **75.5** | 23.2 / 30.9 / 27.8 / **32.5** |
 
 Max load with ≥ 90 % attainment (x knee, req/s/GPU):
 
 | | 25 % | 50 % | 75 % |
 |---|---|---|---|
+| vLLM-LOAD | < x0.75 | x0.77 (0.70) | x0.81 (0.63) |
 | LMETRIC | x0.87 (1.01) | x0.85 (0.78) | x0.90 (0.70) |
+| PolyServe | x0.79 (0.92) | x1.06 (0.97) | x1.01 (0.78) |
 | SymRoute #188 | x0.98 (1.14) | x1.09 (0.99) | x1.08 (0.84) |
-| gain | **+12.6 %** | **+28.2 %** | **+20.0 %** |
+| gain vs LMETRIC | **+12.6 %** | **+28.2 %** | **+20.0 %** |
+| gain vs PolyServe | +24.1 % | +2.8 % | +6.9 % |
 
-- At ≥ 95 %: x0.86 / 1.03 / 1.02 vs x0.78 / 0.80 / 0.82, which is +10 / +29 / +24 %.
-- Every tier ≥ 90 %: SymRoute x0.86 / 1.04 / 1.06; LMETRIC < x0.75 / 0.80 / 0.87 (+30 / +22 % at 50 / 75 %).
+- At ≥ 95 %: SymRoute x0.86 / 1.03 / 1.02; LMETRIC x0.78 / 0.80 / 0.82 (+10 / +29 / +24 %); PolyServe < x0.75 / 1.02 / 0.89.
+- Every tier ≥ 90 %: SymRoute x0.86 / 1.04 / 1.06; LMETRIC < x0.75 / 0.80 / 0.87 (+30 / +22 % at 50 / 75 %); PolyServe < x0.75 / 1.03 / 0.99.
 
 Per tier at x1.25 (mean of seeds 3–4; chat / agents):
 
 | | 25 % | 50 % | 75 % |
 |---|---|---|---|
 | LMETRIC | 16.3 / 99.7 | 19.2 / 99.9 | 35.2 / 100.0 |
+| PolyServe | 28.8 / 51.1 | 35.5 / 94.1 | 26.9 / 97.9 |
 | SymRoute #188 | 46.6 / 69.2 | 66.6 / 89.1 | 68.7 / 99.5 |
 
 Reading:
-- The Llama result carries over at 50 / 75 % (+19.9 / +20.1 pp, vs +19.0 / +17.7 on Llama) and on goodput at every share (max load +13 / +28 / +20 %).
+- SymRoute is the best policy at every share except 25 %, where LMETRIC leads; it beats PolyServe at all three shares (+6–19 pp).
+- PolyServe is strong only at 50 % x1 (97.2, tied with SymRoute) and collapses at x1.25 (chat 27–36 %); at 25 % it is below LMETRIC at every load (agents 51 % at x1.25).
+- The Llama result carries over at 50 / 75 % (+19.9 / +20.0 pp, vs +19.0 / +17.7 on Llama) and on goodput at every share (max load +13 / +28 / +20 %).
 - 25 % is where it breaks:
   - SymRoute still wins at x1 (+6.6 pp) but loses at x1.25 (−14.1 pp), one load step earlier than on Llama (where it lost only at x1.5).
   - The agents (75 % of the traffic) pay: 69 % met, TPOT p99 206–209 ms vs LMETRIC's 112–115 ms. Chats gain 30 pp, which is not enough to offset agents that are 3× as numerous.

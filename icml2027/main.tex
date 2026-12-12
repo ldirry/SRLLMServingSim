@@ -764,8 +764,11 @@ agent calls from SWE-bench sessions. A request's SLO is $k\times$ its isolated l
 $4\times$, $\geq$500\,ms); the table gives the median per request. Knee: LMETRIC's
 90\,\% load at 25 / 50 / 75\,\% strict share.
 \status{Llama-3.1-8B from the existing isolated-latency fit and regime grid (SLO medians
-from an old-mix workload with the same rules). NEEDS per model: isolated-latency fit,
-knee bisection per strict share.}}
+from an old-mix workload with the same rules). Qwen3-8B: isolated-latency fit on the A40s
+(TTFT $a$ = 50.1\,ms, $b$ = 0.125\,ms/token; TPOT $d$ = 30.6\,ms, $e$ = 0.26\,ms/kctx; mean
+TTFT error 5\,\%), knees by adaptive search with LMETRIC on training seed 0 (x1.20 / x1.05 /
+x1.02 of Llama's), job 10715; its SLO medians still to read from the workload files. NEEDS
+for the other models: isolated-latency fit, knee search.}}
 \label{tab:models}
 \centering\small
 \resizebox{\columnwidth}{!}{%
@@ -775,7 +778,7 @@ knee bisection per strict share.}}
 \cmidrule(lr){3-4}
 Model & Weights & Chat (strict) & Agents (loose) & 25 / 50 / 75\,\% \\
 \midrule
-Qwen3-8B      & bf16 & & & \\
+Qwen3-8B      & bf16 & & & 1.16 / 0.91 / 0.78 \\
 Qwen3-14B     & bf16 & & & \\
 Qwen3-30B-A3B & FP8  & & & \\
 Llama-3.2-3B  & bf16 & & & \\
@@ -795,7 +798,8 @@ LMETRIC knee. Best per column and strict share in bold. The search trains on 25 
 75\,\% only (on the Llama-3.1-8B simulator); 50\,\% and the other four models are unseen.
 \status{Llama-3.1-8B DONE: baselines at 25 / 50\,\% (stage 1, jobs 10675--10678), 75\,\%
 baselines (10681/10682), \method{} = \#188 (job 10707); seeds 3--4 at x1 / x1.25, knees
-(x 8 req/s) 25\,\% x0.484, 50\,\% x0.434, 75\,\% x0.381 (job 10669). Still needed per model:
+(x 8 req/s) 25\,\% x0.484, 50\,\% x0.434, 75\,\% x0.381 (job 10669). Qwen3-8B DONE: jobs
+10715 (SLO model, knees, LMETRIC + \method{}) and 10717 (vLLM-LOAD, PolyServe). Still needed per model:
 isolated-latency SLO model, knees of each regime, G and N jobs (no calibration: the
 simulator is only used for the search).
 Every model must fit one A40 (48\,GB) with room for KV cache. Qwen3-30B-A3B (the model
@@ -811,20 +815,20 @@ runs its FP8 MoE on Ampere. Goodput and TTFT/TPOT for the same runs:
 \cmidrule(lr){3-5}\cmidrule(lr){6-7}
  & & 8B & 14B & 30B-A3B & 3.2-3B & 3.1-8B \\
 \midrule
-vLLM-LOAD   & 25\,\% & & & & & 58.2 \\
-LMETRIC     & 25\,\% & & & & & 85.5 \\
-PolyServe   & 25\,\% & & & & & 77.2 \\
-\method{}   & 25\,\% & & & & & \textbf{92.9} \\
+vLLM-LOAD   & 25\,\% & 38.4 & & & & 58.2 \\
+LMETRIC     & 25\,\% & \textbf{79.9} & & & & 85.5 \\
+PolyServe   & 25\,\% & 62.0 & & & & 77.2 \\
+\method{}   & 25\,\% & 76.2 & & & & \textbf{92.9} \\
 \midrule
-vLLM-LOAD   & 50\,\% & & & & & 52.1 \\
-LMETRIC     & 50\,\% & & & & & 73.4 \\
-PolyServe   & 50\,\% & & & & & 83.7 \\
-\method{}   & 50\,\% & & & & & \textbf{92.4} \\
+vLLM-LOAD   & 50\,\% & 47.8 & & & & 52.1 \\
+LMETRIC     & 50\,\% & 67.5 & & & & 73.4 \\
+PolyServe   & 50\,\% & 81.1 & & & & 83.7 \\
+\method{}   & 50\,\% & \textbf{87.4} & & & & \textbf{92.4} \\
 \midrule
-vLLM-LOAD   & 75\,\% & & & & & 51.6 \\
-LMETRIC     & 75\,\% & & & & & 71.9 \\
-PolyServe   & 75\,\% & & & & & 70.3 \\
-\method{}   & 75\,\% & & & & & \textbf{89.6} \\
+vLLM-LOAD   & 75\,\% & 49.9 & & & & 51.6 \\
+LMETRIC     & 75\,\% & 66.3 & & & & 71.9 \\
+PolyServe   & 75\,\% & 67.1 & & & & 70.3 \\
+\method{}   & 75\,\% & \textbf{86.3} & & & & \textbf{89.6} \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -843,6 +847,17 @@ requests with tight budgets to requests with loose ones. PolyServe, which routes
 model per tier, is strong at 50\,\% (83.7\,\%) but loses both tiers at 25\,\% and the chat tier
 at x1.25 of 75\,\%.
 
+On Qwen3-8B, a model the search never simulated, the frozen expression keeps its gains at
+50 and 75\,\% strict share (+19.9 and +20.0\,pp over LMETRIC, +6.3 and +19.2\,pp over
+PolyServe) but loses 3.7\,pp to LMETRIC at 25\,\% (76.2 vs.\ 79.9\,\%); averaged over the
+three shares it leads LMETRIC by 12.0\,pp (83.3 vs.\ 71.3\,\%) and PolyServe by 13.2\,pp. The
+loss at 25\,\% comes from x1.25 of the knee: \method{} still wins at x1 (+6.6\,pp), but at
+x1.25 its agent tier, three quarters of the traffic, falls to 69\,\% (TPOT P99 about 207\,ms
+against LMETRIC's 113\,ms), and the 30\,pp it gains on chat do not make up for it. This is
+the failure we see on Llama-3.1-8B only at x1.5: Qwen3-8B's 25\,\% knee lies 20\,\% higher
+than Llama's, so the same relative load puts more agent calls on each replica, and the
+constants of \cref{eq:symroute} were found on Llama's latencies.
+
 \paragraph{Goodput.}
 Interpolating attainment over x0.75--x1.5 of the knee, \method{} sustains 90\,\%
 attainment up to 1.15 / 1.02 / 0.85 req/s per GPU at 25 / 50 / 75\,\% strict share, against
@@ -855,6 +870,11 @@ above it at 50 and 75\,\%. At x0.75 all policies but vLLM-LOAD exceed 94\,\%. At
 policy is overloaded (23--76\,\%); \method{} still leads at 50 and 75\,\% (+9.4 and +5.2\,pp)
 but falls 6.3\,pp behind LMETRIC at 25\,\%, where its agent tier, three quarters of the
 traffic, drops to 74\,\% (\cref{app:results}).
+On Qwen3-8B, \method{} has the highest goodput at every share: 90\,\% attainment up to
+1.14 / 0.99 / 0.84 req/s per GPU against LMETRIC's 1.01 / 0.78 / 0.70 (+12.6, +28.2 and
++20.0\,\%) and PolyServe's 0.92 / 0.97 / 0.78. At 25\,\% it wins on goodput while losing on
+mean attainment because goodput is set by the load at which attainment crosses 90\,\%,
+between x0.75 and x1 here, below the load where \method{} falls behind.
 \status{Goodput: x1 / x1.25 mean of seeds 3--4, x0.75 / x1.5 seed 3 only (job 10707 for
 \method{}, baselines from 10675--10682). req/s per GPU = knee $\times$ 8 / 4. The search from
 random trees with generic operators only (stage 2, jobs 10696--10701) on the same test

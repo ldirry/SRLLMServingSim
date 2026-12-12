@@ -3,18 +3,30 @@
 # the real 4xA40 cluster: two GPU jobs (deploy/real/run_model.sh), each submitted by hand.
 # Run on the login node (needs internet for the model download).
 #
-#   bash deploy/real/submit_model.sh            # job A for Qwen3-8B (default), ~12.5 h
-#   bash deploy/real/submit_model.sh b          # job B, once A has finished, ~11.5 h
-#   MODEL_ID=Qwen/Qwen3-14B MODEL_TAG=qwen3-14b bash deploy/real/submit_model.sh
-#   bash deploy/real/submit_model.sh collect    # SLO model, knees and the tables per share
+#   bash deploy/real/submit_model.sh [a] [tag]       # job A, ~12.5-13.5 h
+#   bash deploy/real/submit_model.sh b [tag]         # job B, once A has finished, ~11.5-12.5 h
+#   bash deploy/real/submit_model.sh collect [tag]   # SLO model, knees and the tables per share
+#
+# tag = qwen3-8b (default) | qwen3-14b | qwen3-30b-a3b | llama3.2-3b; it sets MODEL_ID and the
+# first knee probe (KNEE_START, x the Llama knee). Any other model: MODEL_ID=... and a new tag.
 #
 # SymRoute is the frozen expression of the Llama-3.1-8B test (outputs/sr_hints/symroute_final.txt,
 # written by deploy/sim/submit_sr_hints.sh test); it is not re-searched or re-selected per model.
 set -euo pipefail
 REPO=${REPO:-$HOME/SRLLMServingSim}
 WORK=${WORK:-$HOME/sr_real}
-MODEL_ID=${MODEL_ID:-Qwen/Qwen3-8B}
-MODEL_TAG=${MODEL_TAG:-qwen3-8b}
+MODE=${1:-submit}
+MODEL_TAG=${2:-${MODEL_TAG:-qwen3-8b}}
+case $MODEL_TAG in   # model id, first knee probe (x the Llama knee; Qwen3-8B measured x1.02-1.20)
+  qwen3-8b)      d_id=Qwen/Qwen3-8B;          d_knee=1.0 ;;
+  qwen3-14b)     d_id=Qwen/Qwen3-14B;         d_knee=0.65 ;;  # ~1.8x the weights, ~40 % of the KV cache
+  qwen3-30b-a3b) d_id=Qwen/Qwen3-30B-A3B-FP8; d_knee=0.8 ;;
+  llama3.2-3b)   d_id=unsloth/Llama-3.2-3B;   d_knee=1.5 ;;
+  *)             d_id=; d_knee=1.0 ;;
+esac
+MODEL_ID=${MODEL_ID:-$d_id}
+[ -n "$MODEL_ID" ] || { echo "unknown tag $MODEL_TAG: set MODEL_ID"; exit 1; }
+export KNEE_START=${KNEE_START:-$d_knee}
 MODEL_DIR=${MODEL_DIR:-$WORK/models/${MODEL_ID##*/}}
 SYMROUTE_EXPR_FILE=${SYMROUTE_EXPR_FILE:-$REPO/outputs/sr_hints/symroute_final.txt}
 TIME_PER_JOB=${TIME_PER_JOB:-15:00:00}
@@ -72,13 +84,14 @@ print('   ok:', type(t).__name__, len(t), 'tokens; max_position_embeddings', c.g
         --output="sr_model_${MODEL_TAG}_${part}_%j.out" --error="sr_model_${MODEL_TAG}_${part}_%j.err" \
         deploy/real/run_model.sh)
   echo "${part^^} $j" | tee -a "$OUT/jobs.txt"
+  [ "$part" = a ] && echo "first knee probe: x$KNEE_START of the Llama knee"
   echo "symroute = $(head -1 "$SYMROUTE_EXPR_FILE")"
   if [ "$part" = a ]; then
     echo "A: SLO model, knees, LMETRIC + SymRoute (+ LOAD at x0.75/x1.5), ~12.5 h"
-    echo "then: bash deploy/real/submit_model.sh collect; later: bash deploy/real/submit_model.sh b"
+    echo "then: bash deploy/real/submit_model.sh collect $MODEL_TAG; later: bash deploy/real/submit_model.sh b $MODEL_TAG"
   else
     echo "B: LOAD + PolyServe (profile, tune, test), final tables, ~11.5 h"
-    echo "then: bash deploy/real/submit_model.sh collect"
+    echo "then: bash deploy/real/submit_model.sh collect $MODEL_TAG"
   fi
 }
 
@@ -90,6 +103,22 @@ collect() {
   echo; echo "## SLO model (isolated latency on the A40s)"
   [ -s "$MW/iso.json" ] && "$PY" -c "import json,sys; m=json.load(open(sys.argv[1])); print(m['ttft_ms']); print(m['tpot_ms']); print(m['fit'])" "$MW/iso.json"
   echo; echo "## Knees (LMETRIC 90 %, seed 0)"; cat "$MW/knees.txt" 2>/dev/null || echo "(none yet)"
+  [ -s "$MW/knees.json" ] && "$PY" -c "import json,sys; k=json.load(open(sys.argv[1])); \
+print('req/s/GPU:', ' / '.join(f'{r} {v*8/4:.2f}' for r, v in sorted(k.items())))" "$MW/knees.json"
+  echo; echo "## Median SLO per request (test workloads x1, seeds 3-4, all shares)"
+  "$PY" - "$MW/workloads" <<'EOF' || true
+import glob, json, statistics as st, sys
+tt = {"chat": ([], []), "agent": ([], [])}
+for f in glob.glob(sys.argv[1] + "/w*-L1-s[34].jsonl"):
+    for line in open(f):
+        r = json.loads(line)
+        subs, kind = (r["sub_requests"], "agent") if "sub_requests" in r else ([r], "chat")
+        for x in subs:
+            if "ttft_slo_ms" in x:
+                tt[kind][0].append(x["ttft_slo_ms"]); tt[kind][1].append(x["tpot_slo_ms"])
+for k, (a, b) in tt.items():
+    print(f"{k}: TTFT {st.median(a):.0f} ms / TPOT {st.median(b):.0f} ms ({len(a)} requests)" if a else f"{k}: none")
+EOF
   echo; echo "## Steps"; cat "$MW/state.txt" 2>/dev/null || true
   local rg d m s
   for rg in ${REGIMES:-w600c25 w600c50 w600c75}; do
@@ -111,9 +140,9 @@ collect() {
   done
 }
 
-case "${1:-submit}" in
+case "$MODE" in
   submit|a) submit a ;;
   b)       submit b ;;
   collect) collect ;;
-  *) echo "usage: $0 [submit|a|b|collect]"; exit 1 ;;
+  *) echo "usage: $0 [submit|a|b|collect] [model tag]"; exit 1 ;;
 esac
