@@ -552,8 +552,14 @@ polyserve_prepare() {  # run_dir
     log "polyserve: profiling the latency model on GPU 0 (~10 min)"
     mkdir -p "$d/logs"
     start_engines "$d/logs"
+    # profile only batches that fit the engine's KV cache (85 % of what vLLM reports; job 10719:
+    # Qwen3-14B holds ~75k tokens per A40, the old fixed 170k overflowed it)
+    local kv
+    kv=$(grep -oE "GPU KV cache size: [0-9,]+ tokens" "$d/logs/engine0.log" | tail -1 | tr -cd '0-9' || true)
+    kv=$(( ${kv:-200000} * 85 / 100 ))
+    log "polyserve: profiling batches up to $kv KV tokens"
     "$PY" "$REPO/deploy/real/profile_polyserve.py" --url "http://127.0.0.1:$BASE_PORT" \
-      --tokenizer "$MODEL_DIR" --model "$SERVED_NAME" --out-dir "$d" > "$d/profile.log" 2>&1 \
+      --tokenizer "$MODEL_DIR" --model "$SERVED_NAME" --out-dir "$d" --max-kv-tokens "$kv" > "$d/profile.log" 2>&1 \
       || { stop_all; tail -20 "$d/profile.log"; echo "-- engine0.log:"; tail -40 "$d/logs/engine0.log"
            die "polyserve profiling failed"; }
     stop_all

@@ -1590,6 +1590,30 @@ Reading:
 - On the test seeds LMETRIC is at 75–83 % at x1, below its 90 % on seed 0: the curves are steep and the seeds differ (75 % x1: 76.3 on seed 3, 90.3 on seed 4; SymRoute 75 % x1.25: 63.8 vs 87.2).
 - Latency: at 50 / 75 % mean TTFT −3 to +66 ms and mean TPOT −2.4 to +6.6 ms vs LMETRIC; at 25 % SymRoute's TTFT p99 is 1.5–8.2 s vs 0.8–0.9 s.
 
+## Qwen3-14B, job A only (jobs 10718 + 10719, 2026-12-12/13; parked)
+
+- 10718 (A) hit its 15 h limit in sweep-a-w600c50; 10719 (B) finished sweep-a-w600c75, then every PolyServe step failed in the latency profiling (`ERROR: polyserve profiling failed`).
+  - Likely cause: `profile_polyserve.py` profiled batches up to a fixed 170k KV tokens (8B), but 14B holds ~75k per A40. Fixed: the profiler now takes `--max-kv-tokens`, set to 85 % of the engine's reported KV cache.
+  - LOAD at x1 / x1.25 and PolyServe are missing; 14B is parked for now.
+- SLO model: TTFT a = 65.7 ms, b = 0.216 ms/token; TPOT d = 54.9 ms, e = 0.288 ms/kctx (TTFT mean error 6.5 %). Median SLO chat 778 / 97 ms, agents 1190 / 226 ms.
+- Knees: x0.857 / 0.809 / 0.856 of Llama's (0.83 / 0.70 / 0.65 req/s/GPU). The curve is a cliff: at 25 %, LMETRIC on seed 0 is 99.8 % at x0.843 and 88.3 % at x0.859.
+
+LMETRIC vs SymRoute (x1 / x1.25 mean of seeds 3–4; x0.75 / x1.5 seed 3):
+
+| share | x0.75 | x1 | x1.25 | x1.5 | mean x1 / x1.25 | max load @90 % |
+|---|---|---|---|---|---|---|
+| 25 % | 99.9 / 95.1 | 62.0 / 54.2 | 31.2 / 28.6 | 19.3 / 19.1 | 46.6 / 41.4 (−5.2) | x0.82 / x0.78 |
+| 50 % | 99.8 / 95.8 | 92.1 / 83.2 | 47.9 / 44.5 | 22.6 / 27.8 | 70.0 / 63.9 (−6.2) | x1.01 / x0.87 |
+| 75 % | 99.8 / 99.9 | 93.4 / 95.6 | 31.2 / 37.6 | 16.6 / 15.6 | 62.3 / 66.6 (+4.3) | x1.01 / x1.02 |
+
+Mean over shares: LMETRIC 59.6, SymRoute 57.3.
+
+Reading (hypothesis, preemption counts not checked yet):
+- 14B is KV-bound: ~29.5 GB of weights leave ~75k KV tokens per A40 (8B: ~170–200k), and an agent session holds 10–20k.
+- Past the cliff (x1 on the test seeds at 25 %, x1.25 everywhere) every policy fails both tiers: TTFT means of 3–20 s, total throughput capped at ~1.7–2.1 req/s.
+- SymRoute loses even at x0.75 (−4.8 / −4.0 pp at 25 / 50 %), in the agent tier (93–94 %), with TTFT p99 4.3–6.3 s vs LMETRIC's ~1.1 s. Packing agent calls onto fewer replicas (its chat protection) overflows their small KV caches. LMETRIC's P counts only uncached tokens; SymRoute's BS term counts requests, not memory.
+- Expectation: the frozen expression transfers to compute-bound deployments (Llama-3.1-8B, Qwen3-8B, likely Llama-3.2-3B with ~300k KV tokens) but not to KV-bound ones (Qwen3-14B, possibly Qwen3-30B-A3B FP8 with ~115k).
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):

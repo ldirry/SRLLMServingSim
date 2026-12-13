@@ -46,7 +46,7 @@ TPOT_CTX = [256, 1024, 4096, 16384]
 TPOT_OUT = 256
 TTFT_BG = [0, 32, 96]
 TTFT_N = [128, 1024, 4096, 16384]
-MAX_KV_TOKENS = 170_000          # per-GPU KV capacity is ~202k tokens (A40, 8B, bf16)
+MAX_KV_TOKENS = 170_000          # default (A40, 8B, bf16: ~202k); --max-kv-tokens per model
 
 
 class Engine:
@@ -157,8 +157,12 @@ def main():
     ap.add_argument("--model", required=True, help="served model name")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--max-kv-tokens", type=int, default=MAX_KV_TOKENS,
+                    help="largest batch to profile, in KV tokens (below the engine's KV capacity)")
     ap.add_argument("--fit-only", action="store_true", help="refit an existing profile CSV")
     a = ap.parse_args()
+    globals()["MAX_KV_TOKENS"] = a.max_kv_tokens
+    print(f"profiling batches up to {a.max_kv_tokens} KV tokens", flush=True)
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     csv_path = out / "polyserve_profile.csv"
