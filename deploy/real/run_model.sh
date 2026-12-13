@@ -84,15 +84,15 @@ fi
 [ -s "$MW/knees.json" ] || { echo "no knees in $MW (part a)"; exit 1; }
 export PAPER_KNEES=$MW/knees.json WL_DIR=$MW/workloads
 
-if [ "$PART" = a ]; then
-  # 3) main loads, 4) goodput loads
-  for rg in $REGIMES; do
-    step "main-a-$rg" PAPER_REGIME="$rg" POLICIES="lmetric symroute" LOADS="1 1.25" SEEDS="3 4"
-  done
-  for rg in $REGIMES; do
-    step "sweep-a-$rg" PAPER_REGIME="$rg" POLICIES="load lmetric symroute" LOADS="0.75 1.5" SEEDS=3
-  done
-else
+# 3) main loads, 4) goodput loads; part b first finishes the steps part a did not (a job A
+# that hit its time limit), so a model needs no third job
+for rg in $REGIMES; do
+  step "main-a-$rg" PAPER_REGIME="$rg" POLICIES="lmetric symroute" LOADS="1 1.25" SEEDS="3 4"
+done
+for rg in $REGIMES; do
+  step "sweep-a-$rg" PAPER_REGIME="$rg" POLICIES="load lmetric symroute" LOADS="0.75 1.5" SEEDS=3
+done
+if [ "$PART" = b ]; then
   # 5) main loads: PolyServe's latency model is profiled in the first share's run only
   pm=""
   for rg in $REGIMES; do

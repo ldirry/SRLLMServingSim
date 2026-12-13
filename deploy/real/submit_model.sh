@@ -5,6 +5,8 @@
 #
 #   bash deploy/real/submit_model.sh [a] [tag]       # job A, ~12.5-13.5 h
 #   bash deploy/real/submit_model.sh b [tag]         # job B, once A has finished, ~11.5-12.5 h
+#   AFTER=<job A id> bash deploy/real/submit_model.sh b [tag]   # queue B now, it starts when A ends
+#   (B first runs the steps A did not finish; TIME_PER_JOB=hh:mm:ss for a longer limit)
 #   bash deploy/real/submit_model.sh collect [tag]   # SLO model, knees and the tables per share
 #
 # tag = qwen3-8b (default) | qwen3-14b | qwen3-30b-a3b | llama3.2-3b; it sets MODEL_ID and the
@@ -52,14 +54,16 @@ submit() {  # part (a | b)
   fi
   if [ "$part" = b ]; then
     [ -s "$MW/knees.json" ] || { echo "no knees in $MW: job A has not got that far"; exit 1; }
-    local miss="" rg
+    local miss="" rg k
     for rg in w600c25 w600c50 w600c75; do
-      grep -q "^main-a-$rg \|^sweep-a-$rg " "$MW/state.txt" 2>/dev/null || miss="$miss $rg"
+      for k in main-a sweep-a; do
+        grep -q "^$k-$rg " "$MW/state.txt" 2>/dev/null || miss="$miss $k-$rg"
+      done
     done
-    [ -z "$miss" ] || echo "warning: job A has no finished main/sweep runs for:$miss (B runs anyway; resubmit A for them)"
+    [ -z "$miss" ] || echo "job A did not finish:$miss; job B runs those steps first (set TIME_PER_JOB to fit them)"
   fi
   local mine; mine=$(squeue -u "$USER" -h | wc -l)
-  if [ "$mine" -gt 0 ] && [ "${FORCE:-0}" != 1 ]; then
+  if [ "$mine" -gt 0 ] && [ "${FORCE:-0}" != 1 ] && [ -z "${AFTER:-}" ]; then
     squeue -u "$USER"; echo "you have $mine job(s) queued or running; this job would add to them (FORCE=1 to submit anyway)"; exit 1
   fi
   local lim; lim=$(sinfo -h -p nvidiaA40 -o %l | head -1)
@@ -80,7 +84,9 @@ print('   ok:', type(t).__name__, len(t), 'tokens; max_position_embeddings', c.g
   mkdir -p "$OUT"
   local env="ALL,MODEL_ID=$MODEL_ID,MODEL_TAG=$MODEL_TAG,MODEL_DIR=$MODEL_DIR,SYMROUTE_EXPR_FILE=$SYMROUTE_EXPR_FILE"
   local j
-  j=$(sbatch --parsable --export="$env,PART=$part" --time="$TIME_PER_JOB" --job-name="$MODEL_TAG-$part" \
+  local dep=""   # AFTER=<job id>: start once that job has ended (finished, failed or timed out)
+  [ -n "${AFTER:-}" ] && dep="--dependency=afterany:$AFTER" && echo "starts after job $AFTER has ended"
+  j=$(sbatch --parsable $dep --export="$env,PART=$part" --time="$TIME_PER_JOB" --job-name="$MODEL_TAG-$part" \
         --output="sr_model_${MODEL_TAG}_${part}_%j.out" --error="sr_model_${MODEL_TAG}_${part}_%j.err" \
         deploy/real/run_model.sh)
   echo "${part^^} $j" | tee -a "$OUT/jobs.txt"
