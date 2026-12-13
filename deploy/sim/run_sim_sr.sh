@@ -26,6 +26,10 @@
 #   regime     (no real run needed) when do the tier features pay off? chat + one loose
 #              app (code or API) x chat share, each regime at its own LMETRIC knee:
 #              LMETRIC, P+BS, P+BS+N_looser, srtier (scripts/regime_grid.py)
+#   fidelity   (no fit, no search) DistServe-style simulator accuracy: simulate the
+#              workloads of finished real runs (FID_REAL_RUNS, FID_WORKLOADS) with
+#              FID_POLICIES, calibrated and uncalibrated, and compare SLO attainment
+#              with the real CSVs; e.g.  STAGES=fidelity sbatch --time=02:00:00 deploy/sim/run_sim_sr.sh
 #   real       submit the GPU job that runs the winner on the real cluster
 #              (label SR_LABEL, default srnew) next to that real run's LOAD,
 #              LMETRIC and srtier; REAL_EXTRA adds winners of other SR jobs
@@ -127,6 +131,7 @@ REGIME_CHAT_POOL=${REGIME_CHAT_POOL:-sharegpt-llama-3.1-8b-300-sps10.jsonl}   # 
 SRTIER_EXPR="mul(P, add(BS, add(mul(8, N_looser), N_stricter)))"
 SR351_EXPR="sub(add(P, mul(add(add(N_looser, BS), P), P)), N_looser)"   # from-scratch winner, job 10627
 SYMROUTE_EXPR="add(add(N_looser, add(P, BS)), N_stricter)"   # paper stage 2 (job 10692, #105); its "validation" 10693/10694 ran trace candidates
+SR188_EXPR="mul(add(add(P, mul(16, N_stricter)), N_looser), add(add(BS, mul(2, N_stricter)), N_looser))"   # = SymRoute in the paper (job 10703, outputs/sr_hints/symroute_final.txt)
 # Policies the calibration is fitted to (CAL_POLICIES) and only validated on
 # (VAL_POLICIES), by simulator label. SIM_POL = simulator policy; REAL_LABEL =
 # the label of its CSVs in REAL_RUN when that differs (job 10632 ran sr#351 as srnew).
@@ -138,10 +143,18 @@ declare -A SIM_POL=([lmetric]=LMETRIC [load]=LOAD [srtier]="CUSTOM:$SRTIER_EXPR"
                     [c1]="CUSTOM:$C1_EXPR" [c2]="CUSTOM:$C2_EXPR" [c3]="CUSTOM:$C3_EXPR"
                     [c4]="CUSTOM:$C4_EXPR" [c5]="CUSTOM:$C5_EXPR" [c6]="CUSTOM:$C6_EXPR"
                     [pbs]="CUSTOM:add(P, BS)" [pbsnl]="CUSTOM:add(add(N_looser, BS), P)"
-                    [sr180]="CUSTOM:$SR180_EXPR"
+                    [sr180]="CUSTOM:$SR180_EXPR" [sr188]="CUSTOM:$SR188_EXPR"
                     [avoid]="CUSTOM:mul(P, add(BS, mul(4, N_looser)))"
                     [mixsym]="CUSTOM:mul(P, add(BS, mul(4, add(N_stricter, N_looser))))")
-declare -A REAL_LABEL=([sr351]=${SR351_REAL_LABEL:-srnew} [sr136]=srnew)
+declare -A REAL_LABEL=([sr351]=${SR351_REAL_LABEL:-srnew} [sr136]=srnew [sr188]=symroute)
+# 'fidelity' stage: finished real runs (first dir holding a workload wins), their workloads,
+# simulator labels, and the calibrations to compare (label=json; empty json = uncalibrated)
+FID_REAL_RUNS=${FID_REAL_RUNS:-$(ls -d "$HOME"/sr_real/runs/*-10707 2>/dev/null | tr '\n' ' ')}   # Llama-3.1-8B final (#188 + baselines)
+FID_REAL_WL=${FID_REAL_WL:-$HOME/sr_real/workloads}
+FID_WORKLOADS=${FID_WORKLOADS:-$(for r in w600c25 w600c50 w600c75; do for L in 0.75 1 1.25 1.5; do printf '%s ' "$r-L$L-s3"; done; done)}
+FID_POLICIES=${FID_POLICIES:-"lmetric load sr188"}
+FID_CALIBRATIONS=${FID_CALIBRATIONS:-"cal=configs/calibration/real_10619.json nocal="}   # real_10619 = the paper search's
+FID_JOBS=${FID_JOBS:-24}                          # 600 s workloads: ~6 GB per simulation
 CAL_INIT=${CAL_INIT:-configs/calibration/iso_init.json}   # starting point of the fit
 PREV_CALIBRATION=${PREV_CALIBRATION:-}            # also validate this older calibration (before/after)
 HOLDOUT_REFS=${HOLDOUT_REFS:-}                    # extra held-out references in the SR stage, e.g. sr351
@@ -466,6 +479,43 @@ stage_regime() {
   cat "$REPO/$rout/report.txt"
 }
 
+stage_fidelity() {
+  # Real CSVs and workloads are linked/copied into the job dir, so the simulator replays
+  # exactly the files the real client replayed (same request ids and SLOs).
+  pol_check $FID_POLICIES
+  local fd=$OUT_REL/fidelity wl r found pols=() cmp=() wls=() p pair d c
+  mkdir -p "$REPO/$fd/real" "$REPO/$fd/workloads"
+  for wl in $FID_WORKLOADS; do
+    [ -s "$FID_REAL_WL/$wl.jsonl" ] || die "fidelity: missing $FID_REAL_WL/$wl.jsonl"
+    found=
+    for r in $FID_REAL_RUNS; do [ -d "$r/$wl" ] && { found=$r/$wl; break; }; done
+    [ -n "$found" ] || die "fidelity: no real run in FID_REAL_RUNS has $wl"
+    ln -sfn "$found" "$REPO/$fd/real/$wl"
+    cp "$FID_REAL_WL/$wl.jsonl" "$REPO/$fd/workloads/"
+    wls+=("$fd/workloads/$wl.jsonl")
+  done
+  for p in $FID_POLICIES; do pols+=(--policy "$p=${SIM_POL[$p]}"); cmp+=("$(real_label "$p")=$p"); done
+  log "fidelity: ${#wls[@]} workloads x $FID_POLICIES, calibrations: $FID_CALIBRATIONS, $FID_JOBS parallel"
+  for pair in $FID_CALIBRATIONS; do
+    d=${pair%%=*}; c=${pair#*=}
+    [ -z "$c" ] || [ -s "$REPO/$c" ] || die "fidelity: calibration $c not found (repo-relative)"
+    log "   $d sims (calibration: ${c:-none})"
+    SIM_CALIBRATION=$c cexec python3 scripts/slo_sweep.py --out-dir "$fd/$d" \
+      --workloads "${wls[@]}" "${pols[@]}" --jobs "$FID_JOBS" --cluster-config "$CLUSTER_CONFIG" \
+      > "$OUT/fidelity_${d}_sims.txt" 2>&1 || log "   some $d sims failed (see fidelity_${d}_sims.txt)"
+  done
+  {
+    echo "real runs: $FID_REAL_RUNS"
+    for pair in $FID_CALIBRATIONS; do
+      d=${pair%%=*}; c=${pair#*=}
+      echo; echo "=== simulator $d (calibration: ${c:-none}) vs real"
+      cexec python3 scripts/fit_calibration.py compare --real-dir "$fd/real" --sim-dir "$fd/$d" \
+        --workload-dir "$fd/workloads" --workloads $FID_WORKLOADS --policy "${cmp[@]}" || true
+    done
+  } > "$OUT/fidelity.txt" 2>&1
+  cat "$OUT/fidelity.txt"
+}
+
 stage_real() {
   # label=winner-file pairs: this job's winner plus REAL_EXTRA (other SR jobs)
   local pols="" envs=() pair label file
@@ -524,6 +574,7 @@ run() {
       real)      stage_real ;;
       sweep)     stage_sweep ;;
       regime)    stage_regime ;;
+      fidelity)  stage_fidelity ;;
       *)         die "unknown stage $st" ;;
     esac
   done

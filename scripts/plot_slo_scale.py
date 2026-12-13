@@ -44,7 +44,8 @@ def main():
     a = p.parse_args()
 
     rows = [r for r in csv.DictReader(Path(a.data).open(encoding="utf-8"))
-            if r["model"] != "model" and float(r["load"]) == a.load]
+            if r["model"] != "model" and float(r["load"]) == a.load
+            and r.get("tier", "all") == "all"]
     scales = [float(k[1:]) for k in rows[0] if k.startswith("s") and k[1:2].isdigit()]
     models = a.models or list(dict.fromkeys(r["model"] for r in rows))
     shares = sorted({int(r["share"]) for r in rows})
@@ -92,7 +93,7 @@ def main():
     order = [m[1] for m in METHODS if m[1] in labels]
     fig.legend([handles[labels.index(l)] for l in order], order, loc="upper center",
                ncol=len(order), bbox_to_anchor=(0.5, 1.0), handlelength=2.2)
-    fig.tight_layout(rect=(0, 0, 1, 0.94))
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.3 / fig.get_figheight()))
     for ext in ("pdf", "png"):
         fig.savefig(f"{a.out}.{ext}", dpi=200, bbox_inches="tight")
     print(f"wrote {a.out}.pdf/.png ({len(models)} models x {len(shares)} shares, load x{a.load:g})")

@@ -104,11 +104,13 @@ def error_terms(sim: dict, real: dict) -> dict:
 IGNORE: set[str] = set()   # error terms left out of the score (--ignore)
 
 
-def compare(real_dir: Path, sim_dir: Path, workloads, policies, quiet=False) -> dict:
-    """policies: list of (real_label, sim_label). Returns score and details."""
+def compare(real_dir: Path, sim_dir: Path, workloads, policies, quiet=False,
+            wl_dir: Path | None = None) -> dict:
+    """policies: list of (real_label, sim_label). Returns score and details.
+    wl_dir: where the workload files (per-request SLOs) are; default workloads/slo."""
     rows, sq, slo_abs = [], [], []
     for wl in workloads:
-        slos = load_slos(REPO / "workloads" / "slo" / f"{wl}.jsonl")
+        slos = load_slos((wl_dir or REPO / "workloads" / "slo") / f"{wl}.jsonl")
         for real_label, sim_label in policies:
             rc = real_dir / wl / f"{real_label}.csv"
             sc = sim_dir / f"{wl}__{sim_label}.csv"
@@ -259,6 +261,8 @@ def main():
     c.add_argument("--sim-dir", type=Path, required=True)
     c.add_argument("--workloads", nargs="+", required=True)
     c.add_argument("--policy", nargs="+", required=True, help="REAL_LABEL=SIM_LABEL, e.g. lmetric=LMETRIC")
+    c.add_argument("--workload-dir", type=Path, default=None,
+                   help="workload files with the per-request SLOs (default: workloads/slo)")
     s = sub.add_parser("search")
     s.add_argument("--real-dir", type=Path, required=True)
     s.add_argument("--out-dir", type=Path, required=True)
@@ -275,7 +279,8 @@ def main():
     a = p.parse_args()
     IGNORE.update(a.ignore)
     if a.cmd == "compare":
-        compare(a.real_dir, a.sim_dir, a.workloads, [tuple(x.split("=", 1)) for x in a.policy])
+        compare(a.real_dir, a.sim_dir, a.workloads, [tuple(x.split("=", 1)) for x in a.policy],
+                wl_dir=a.workload_dir)
     else:
         search(a)
 

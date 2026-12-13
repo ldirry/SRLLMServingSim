@@ -767,7 +767,12 @@ $4\times$, $\geq$500\,ms); the table gives the median per request. Knee: LMETRIC
 from an old-mix workload with the same rules). Qwen3-8B: isolated-latency fit on the A40s
 (TTFT $a$ = 50.1\,ms, $b$ = 0.125\,ms/token; TPOT $d$ = 30.6\,ms, $e$ = 0.26\,ms/kctx; mean
 TTFT error 5\,\%), knees by adaptive search with LMETRIC on training seed 0 (x1.20 / x1.05 /
-x1.02 of Llama's), job 10715; its SLO medians still to read from the workload files. NEEDS
+x1.02 of Llama's), job 10715; its SLO medians still to read from the workload files.
+Llama-3.2-3B: TTFT $a$ = 31.9\,ms, $b$ = 0.051\,ms/token; TPOT $d$ = 14.4\,ms, $e$ =
+0.19\,ms/kctx (mean TTFT error 4.8\,\%); knees x1.76 / 1.70 / 1.63 of Llama-3.1-8B's, job
+10720. Qwen3-14B: TTFT $a$ = 65.7\,ms, $b$ = 0.216\,ms/token; TPOT $d$ = 54.9\,ms, $e$ =
+0.29\,ms/kctx (mean TTFT error 6.5\,\%); knees x0.86 / 0.81 / 0.86 of Llama-3.1-8B's, jobs
+10718/10719. NEEDS
 for the other models: isolated-latency fit, knee search.}}
 \label{tab:models}
 \centering\small
@@ -779,9 +784,9 @@ for the other models: isolated-latency fit, knee search.}}
 Model & Weights & Chat (strict) & Agents (loose) & 25 / 50 / 75\,\% \\
 \midrule
 Qwen3-8B      & bf16 & & & 1.16 / 0.91 / 0.78 \\
-Qwen3-14B     & bf16 & & & \\
+Qwen3-14B     & bf16 & 778 / 97 & 1190 / 226 & 0.83 / 0.70 / 0.65 \\
 Qwen3-30B-A3B & FP8  & & & \\
-Llama-3.2-3B  & bf16 & & & \\
+Llama-3.2-3B  & bf16 & 250 / 26 & 583 / 62 & 1.70 / 1.47 / 1.24 \\
 Llama-3.1-8B  & bf16 & 316 / 50 & 500 / 117 & 0.97 / 0.87 / 0.76 \\
 \bottomrule
 \end{tabular}}
@@ -799,7 +804,11 @@ LMETRIC knee. Best per column and strict share in bold. The search trains on 25 
 \status{Llama-3.1-8B DONE: baselines at 25 / 50\,\% (stage 1, jobs 10675--10678), 75\,\%
 baselines (10681/10682), \method{} = \#188 (job 10707); seeds 3--4 at x1 / x1.25, knees
 (x 8 req/s) 25\,\% x0.484, 50\,\% x0.434, 75\,\% x0.381 (job 10669). Qwen3-8B DONE: jobs
-10715 (SLO model, knees, LMETRIC + \method{}) and 10717 (vLLM-LOAD, PolyServe). Still needed per model:
+10715 (SLO model, knees, LMETRIC + \method{}) and 10717 (vLLM-LOAD, PolyServe). Llama-3.2-3B
+PARTIAL: job 10720 (LMETRIC + \method{}); vLLM-LOAD and PolyServe from job B, bold only after
+that (\method{} leads LMETRIC at 50 / 75\,\%, trails at 25\,\%). Qwen3-14B PARTIAL (parked):
+jobs 10718 + 10719 (LMETRIC + \method{}); vLLM-LOAD and PolyServe missing (PolyServe
+profiling failed, fixed since); \method{} trails LMETRIC at 25 / 50\,\%. Still needed per model:
 isolated-latency SLO model, knees of each regime, G and N jobs (no calibration: the
 simulator is only used for the search).
 Every model must fit one A40 (48\,GB) with room for KV cache. Qwen3-30B-A3B (the model
@@ -816,19 +825,19 @@ runs its FP8 MoE on Ampere. Goodput and TTFT/TPOT for the same runs:
  & & 8B & 14B & 30B-A3B & 3.2-3B & 3.1-8B \\
 \midrule
 vLLM-LOAD   & 25\,\% & 38.4 & & & & 58.2 \\
-LMETRIC     & 25\,\% & \textbf{79.9} & & & & 85.5 \\
+LMETRIC     & 25\,\% & \textbf{79.9} & 46.6 & & 81.1 & 85.5 \\
 PolyServe   & 25\,\% & 62.0 & & & & 77.2 \\
-\method{}   & 25\,\% & 76.2 & & & & \textbf{92.9} \\
+\method{}   & 25\,\% & 76.2 & 41.4 & & 74.8 & \textbf{92.9} \\
 \midrule
 vLLM-LOAD   & 50\,\% & 47.8 & & & & 52.1 \\
-LMETRIC     & 50\,\% & 67.5 & & & & 73.4 \\
+LMETRIC     & 50\,\% & 67.5 & 70.0 & & 64.8 & 73.4 \\
 PolyServe   & 50\,\% & 81.1 & & & & 83.7 \\
-\method{}   & 50\,\% & \textbf{87.4} & & & & \textbf{92.4} \\
+\method{}   & 50\,\% & \textbf{87.4} & 63.9 & & 73.5 & \textbf{92.4} \\
 \midrule
 vLLM-LOAD   & 75\,\% & 49.9 & & & & 51.6 \\
-LMETRIC     & 75\,\% & 66.3 & & & & 71.9 \\
+LMETRIC     & 75\,\% & 66.3 & 62.3 & & 64.8 & 71.9 \\
 PolyServe   & 75\,\% & 67.1 & & & & 70.3 \\
-\method{}   & 75\,\% & \textbf{86.3} & & & & \textbf{89.6} \\
+\method{}   & 75\,\% & \textbf{86.3} & 66.6 & & 85.0 & \textbf{89.6} \\
 \bottomrule
 \end{tabular}
 \end{table*}

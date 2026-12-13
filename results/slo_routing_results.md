@@ -1613,6 +1613,35 @@ Reading (hypothesis, preemption counts not checked yet):
 - Past the cliff (x1 on the test seeds at 25 %, x1.25 everywhere) every policy fails both tiers: TTFT means of 3–20 s, total throughput capped at ~1.7–2.1 req/s.
 - SymRoute loses even at x0.75 (−4.8 / −4.0 pp at 25 / 50 %), in the agent tier (93–94 %), with TTFT p99 4.3–6.3 s vs LMETRIC's ~1.1 s. Packing agent calls onto fewer replicas (its chat protection) overflows their small KV caches. LMETRIC's P counts only uncached tokens; SymRoute's BS term counts requests, not memory.
 - Expectation: the frozen expression transfers to compute-bound deployments (Llama-3.1-8B, Qwen3-8B, likely Llama-3.2-3B with ~300k KV tokens) but not to KV-bound ones (Qwen3-14B, possibly Qwen3-30B-A3B FP8 with ~115k).
+  - Llama-3.2-3B (below) only partly confirms this: it also loses at 25 % past the knee, without being KV-bound.
+
+## Llama-3.2-3B, job A (job 10720, 2026-12-13/14, 11 h 24 min)
+
+- SLO model: TTFT a = 31.9 ms, b = 0.051 ms/token; TPOT d = 14.4 ms, e = 0.190 ms/kctx (TTFT mean error 4.8 %). Median SLO chat 250 / 26 ms, agents 583 / 62 ms.
+- Knees: 0.850 / 0.737 / 0.619 = x1.756 / 1.699 / 1.625 of Llama-3.1-8B's (1.70 / 1.47 / 1.24 req/s/GPU).
+- LOAD (x0.75 / x1.5, seed 3 only so far): 85.9 / 15.9, 92.3 / 20.3, 99.0 / 23.8 at 25 / 50 / 75 %. LOAD at x1 / x1.25 and PolyServe come from job B.
+
+LMETRIC / SymRoute (x1 / x1.25 mean of seeds 3–4; x0.75 / x1.5 seed 3):
+
+| share | x0.75 | x1 | x1.25 | x1.5 | mean x1 / x1.25 | goodput x1 / x1.25 (req/s) | max load @90 % (req/s/GPU) |
+|---|---|---|---|---|---|---|---|
+| 25 % | 97.7 / 99.9 | 85.9 / 97.4 | 76.3 / 52.1 | 56.8 / 35.9 | 81.1 / 74.8 (−6.3) | 5.082 / 4.447 (−12.5 %) | x0.91 (1.55) / x1.04 (1.77), +14 % |
+| 50 % | 99.1 / 99.7 | 74.5 / 88.9 | 55.2 / 58.1 | 48.1 / 30.4 | 64.8 / 73.5 (+8.7) | 3.778 / 4.016 (+6.3 %) | x0.84 (1.23) / x0.97 (1.43), +15 % |
+| 75 % | 99.9 / 99.8 | 90.7 / 97.8 | 38.8 / 72.3 | 27.0 / 27.4 | 64.8 / 85.0 (+20.3) | 3.058 / 4.107 (+34.3 %) | x1.00 (1.24) / x1.08 (1.34), +8 % |
+
+- Mean over shares: LMETRIC 70.2, SymRoute 77.8 (+7.5 pp); goodput 3.973 vs 4.190 req/s (+5.5 %).
+- Max load with every tier ≥ 90 %: LMETRIC x0.76 / 0.79 / 0.96, SymRoute x1.03 / 0.88 / 1.05 (+36 / +11 / +9 %).
+- Tightest SLO scale at 90 %, load x1: LMETRIC x1.09 / 1.19 / 0.99, SymRoute x0.91 / 1.03 / 0.90.
+
+Reading:
+- The load curve is a cliff between x1 and x1.25 (LMETRIC at 75 %: 90.7 → 38.8), so x1.25 is well past the knee.
+- At x1, SymRoute keeps both tiers high (25 %: chat 98–99 %, agents 95–99 %). LMETRIC gives up the chat tier (48 / 50 / 82–94 % at 25 / 50 / 75 %) and keeps agents at 100 %.
+- At 25 % x1.25, the roles flip. SymRoute: chat 84 / 74 %, agents 40 / 43 %, agent TPOT p99 92–94 ms against a median agent TPOT SLO of 62 ms. LMETRIC: chat 14 %, agents 100 %. With agents at 75 % of the requests, LMETRIC's choice scores higher per request.
+- At x1.5, SymRoute is 21 / 18 pp behind at 25 / 50 %, the same direction as Llama-3.1-8B's SLO-scale data at x1.5.
+- Cross-model pattern: the 25 %-share loss past the knee now appears on Qwen3-8B (−3.7, agents 69 %), Llama-3.2-3B (−6.3, agents 40–43 %) and Qwen3-14B, but not on Llama-3.1-8B (+7.4), the model #188 was searched on.
+  - #188's agents avoid chat replicas with weight 16 (agents see `(P + 16 N_stricter)(BS + 2 N_stricter)`), so they pile up on the few chat-free replicas. When agents are 75 % of the traffic and load is past the knee, that pile-up costs more than the chat protection gains.
+  - Hypothesis: the weight 16 is tuned to Llama-3.1-8B's headroom. The KV explanation for Qwen3-14B is therefore at most part of the story.
+  - This is an argument for searching per model (the planned transfer matrix): the expected re-search change is a smaller agent-avoidance weight at low strict shares.
 
 ## Next
 
