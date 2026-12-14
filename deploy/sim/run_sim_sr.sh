@@ -88,6 +88,10 @@ REAL_RUN=${REAL_RUN:-}                            # default: newest run with LOA
 CALIBRATION=${CALIBRATION:-}                      # skip 'calibrate' and use this JSON (repo-relative)
 [ "$CALIBRATION" = none ] && CALIBRATION=""       # none = uncalibrated simulator
 CLUSTER_CONFIG=${CLUSTER_CONFIG:-configs/cluster/A40_4_instances_realkv.json}   # real KV capacity
+# workload files of the calibrate / validate / sr stages, repo-relative; another model's
+# workloads live in their own folder (deploy/sim/submit_sr_model.sh: workloads/slo/<tag>)
+SIM_WL_DIR=${SIM_WL_DIR:-workloads/slo}
+SIM_WL_DIR=${SIM_WL_DIR%/}
 JOBS=${JOBS:-$(( ${SLURM_CPUS_PER_TASK:-8} > 8 ? ${SLURM_CPUS_PER_TASK:-8} - 4 : 4 ))}
 [ "$WL_SET" != mix ] && [ "$JOBS" -gt 32 ] && JOBS=32   # 10 min traces: more memory per simulation (160 GB node)
 STAGGER_S=${STAGGER_S:-1.5}                       # gap between simulator launches
@@ -153,7 +157,7 @@ FID_REAL_RUNS=${FID_REAL_RUNS:-$(ls -d "$HOME"/sr_real/runs/*-10707 2>/dev/null 
 FID_REAL_WL=${FID_REAL_WL:-$HOME/sr_real/workloads}
 FID_WORKLOADS=${FID_WORKLOADS:-$(for r in w600c25 w600c50 w600c75; do for L in 0.75 1 1.25 1.5; do printf '%s ' "$r-L$L-s3"; done; done)}
 FID_POLICIES=${FID_POLICIES:-"lmetric load sr188"}
-FID_CALIBRATIONS=${FID_CALIBRATIONS:-"cal=configs/calibration/real_10619.json nocal="}   # real_10619 = the paper search's
+FID_CALIBRATIONS=${FID_CALIBRATIONS:-}   # default: "cal=<CALIBRATION, else real_10619 (the paper search's)> nocal="
 FID_JOBS=${FID_JOBS:-24}                          # 600 s workloads: ~6 GB per simulation
 CAL_INIT=${CAL_INIT:-configs/calibration/iso_init.json}   # starting point of the fit
 PREV_CALIBRATION=${PREV_CALIBRATION:-}            # also validate this older calibration (before/after)
@@ -177,6 +181,7 @@ cexec() {
   local envs="PYTHONPATH=$PYLIB,PYTHONNOUSERSITE=1,PYTHONUNBUFFERED=1,SIM_STAGGER_S=$STAGGER_S"
   envs+=",OMP_NUM_THREADS=1,OPENBLAS_NUM_THREADS=1,MKL_NUM_THREADS=1,NUMEXPR_NUM_THREADS=1"
   [ -n "${SIM_CALIBRATION:-}" ] && envs+=",SIM_CALIBRATION=$SIM_CALIBRATION"
+  envs+=",SIM_WL_DIR=$SIM_WL_DIR"
   mkdir -p "$RUNS_TMP" "$REPO/astra-sim/inputs/runs"
   "$APPT" exec --cleanenv --bind "$REPO" --bind "$SIMWORK" \
     --bind "$RUNS_TMP:$REPO/astra-sim/inputs/runs" --pwd "$REPO" --env "$envs" "$SIF" "$@"
@@ -365,7 +370,7 @@ stage_validate() {
   # Same simulations with the new fit, the previous one and none, on all real
   # workloads and policies; VAL_POLICIES and seed $VAL_SEED never entered the fit.
   local wls=() s
-  for s in "$CAL_SEED" "$VAL_SEED"; do for w in $(wl_list "$s"); do wls+=("workloads/slo/$w.jsonl"); done; done
+  for s in "$CAL_SEED" "$VAL_SEED"; do for w in $(wl_list "$s"); do wls+=("$SIM_WL_DIR/$w.jsonl"); done; done
   local pols=() cmp_fit=() cmp_val=() cmp_all=()
   for p in $CAL_POLICIES $VAL_POLICIES; do pols+=(--policy "$p=${SIM_POL[$p]}"); cmp_all+=("$(real_label "$p")=$p"); done
   for p in $CAL_POLICIES; do cmp_fit+=("$(real_label "$p")=$p"); done
@@ -483,6 +488,8 @@ stage_fidelity() {
   # Real CSVs and workloads are linked/copied into the job dir, so the simulator replays
   # exactly the files the real client replayed (same request ids and SLOs).
   pol_check $FID_POLICIES
+  # default: this job's calibration (stage calibrate or CALIBRATION=), else the paper search's
+  FID_CALIBRATIONS=${FID_CALIBRATIONS:-"cal=${CALIBRATION:-configs/calibration/real_10619.json} nocal="}
   local fd=$OUT_REL/fidelity wl r found pols=() cmp=() wls=() p pair d c
   mkdir -p "$REPO/$fd/real" "$REPO/$fd/workloads"
   for wl in $FID_WORKLOADS; do
@@ -546,7 +553,7 @@ run() {
   cd "$REPO"
   if [ "$NEED_WL" = 1 ]; then
     for s in 0 1 2 "$CAL_SEED" "$VAL_SEED"; do for w in $(wl_list "$s"); do
-      [ -s "workloads/slo/$w.jsonl" ] || die "missing workloads/slo/$w.jsonl: run setup first"
+      [ -s "$SIM_WL_DIR/$w.jsonl" ] || die "missing $SIM_WL_DIR/$w.jsonl: run setup first"
     done; done
   fi
   if [ -z "$REAL_RUN" ] && [ "$NEED_REAL" = 1 ]; then

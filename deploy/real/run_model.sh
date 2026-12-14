@@ -25,6 +25,9 @@
 #           6) PolyServe at x0.75 / x1.5, seed 3; its run dir copies every earlier run of the
 #              share, so its report.md is the share's full table (4 policies, 4 loads)
 #
+#   PART=prep (deploy/sim/submit_sr_model.sh): simulator profile + calibration runs for a
+#           per-model SR search (see the block after the knees)
+#
 # Every step records its run dir in $WORK/model_eval/<tag>/state.txt and is skipped when
 # resubmitted, so a job that ran out of time continues where it stopped.
 #
@@ -34,7 +37,7 @@ set -uo pipefail
 REPO=${REPO:-$HOME/SRLLMServingSim}
 cd "$REPO" || exit 1
 export WORK=${WORK:-$HOME/sr_real}
-PART=${PART:?PART=a or b}
+PART=${PART:?PART=a, b or prep}
 : "${MODEL_ID:?MODEL_ID required}" "${MODEL_TAG:?MODEL_TAG required}"
 : "${SYMROUTE_EXPR_FILE:?SYMROUTE_EXPR_FILE required}"
 REGIMES=${REGIMES:-"w600c25 w600c50 w600c75"}
@@ -83,6 +86,58 @@ if [ "$PART" = a ]; then
 fi
 [ -s "$MW/knees.json" ] || { echo "no knees in $MW (part a)"; exit 1; }
 export PAPER_KNEES=$MW/knees.json WL_DIR=$MW/workloads
+
+# PART=prep (deploy/sim/submit_sr_model.sh): what a per-model SR search needs on the GPUs.
+#   P1) the simulator's kernel profile of the model on one A40, in the official vLLM 0.19
+#       image (as Llama-3.1-8B's), via Apptainer from $SIMWORK/vllm-0.19.0.tar
+#   P2) the calibration's real runs: LOAD + LMETRIC on training seed 0 (train content, never
+#       the test seeds) at x0.75 / x1 / x1.25 of CAL_REGIMES, merged into $MW/calib-real
+if [ "$PART" = prep ]; then
+  SIMWORK=${SIMWORK:-$HOME/sr_sim}
+  PROF=$REPO/profiler/perf/A40/$MODEL_ID/bf16/meta.yaml
+  if [ -s "$PROF" ]; then
+    echo "== profile: done ($PROF)"
+  else
+    echo "== profile ($(date +%T))"
+    APPT=$(command -v apptainer || command -v singularity || true)
+    [ -n "$APPT" ] || { echo "!! no apptainer/singularity on $(hostname)"; exit 1; }
+    SIF=$SIMWORK/vllm-0.19.0.sif TAR=$SIMWORK/vllm-0.19.0.tar
+    if [ ! -s "$SIF" ]; then
+      [ -s "$TAR" ] || { echo "!! no $TAR: bash deploy/sim/submit_sr_model.sh setup $MODEL_TAG"; exit 1; }
+      mkdir -p "$SIMWORK/tmp"
+      APPTAINER_TMPDIR=$SIMWORK/tmp SINGULARITY_TMPDIR=$SIMWORK/tmp \
+        "$APPT" build "$SIF.part" "docker-archive://$TAR" > "$MW/prof_build.log" 2>&1 \
+        && mv "$SIF.part" "$SIF" || { tail -20 "$MW/prof_build.log"; echo "!! image build failed"; exit 1; }
+    fi
+    # same settings as profiler/profile.sh (Llama-3.1-8B's profile); dummy weights, so only
+    # configs/model/$MODEL_ID.json is read
+    "$APPT" exec --nv --cleanenv --bind "$REPO" --pwd "$REPO" \
+      --env CUDA_VISIBLE_DEVICES=0,HF_HUB_OFFLINE=1 "$SIF" \
+      python3 -m profiler profile "$MODEL_ID" --hardware A40 --tp 1 --dtype bfloat16 \
+        --kv-cache-dtype auto --max-num-batched-tokens 2048 --max-num-seqs 256 \
+        --attention-max-kv 32768 --attention-chunk-factor 2.0 --attention-kv-factor 2.0 \
+        --measurement-iterations 3 --skew-n-factor 2.0 --skew-pc-factor 2.0 \
+        --skew-kp-factor 2.0 --skew-kvs-factor 2.0 > "$MW/profile.log" 2>&1 \
+      || { tail -40 "$MW/profile.log"; echo "!! profiling failed (log: $MW/profile.log)"; exit 1; }
+    [ -s "$PROF" ] || { echo "!! profiler wrote no $PROF"; exit 1; }
+    echo "   wrote $(dirname "$PROF")"
+  fi
+  CAL_REGIMES=${CAL_REGIMES:-"w600c25 w600c75"}
+  for rg in $CAL_REGIMES; do
+    step "calib-$rg" PAPER_REGIME="$rg" POLICIES="load lmetric" LOADS="0.75 1 1.25" SEEDS=0
+  done
+  if [ ! -e "$MW/calib-real" ]; then
+    dirs=(); for rg in $CAL_REGIMES; do d=$(dir_of "calib-$rg"); [ -n "$d" ] && dirs+=("$d"); done
+    if [ ${#dirs[@]} = $(echo $CAL_REGIMES | wc -w) ]; then
+      bash deploy/real/run_real_eval.sh merge "$MW/calib-real" "${dirs[@]}" > /dev/null \
+        && echo "calib-real $MW/calib-real" >> "$STATE" || { echo "!! merge calib-real failed"; rc=1; }
+    else
+      rc=1
+    fi
+  fi
+  echo "prep done (rc $rc): profile $(dirname "$PROF"), calibration runs $MW/calib-real"
+  exit $rc
+fi
 
 # 3) main loads, 4) goodput loads; part b first finishes the steps part a did not (a job A
 # that hit its time limit), so a model needs no third job

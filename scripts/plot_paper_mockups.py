@@ -243,46 +243,70 @@ def save(fig, prefix: Path):
     print("wrote", f"{prefix}.pdf/.png")
 
 
-# Goodput (highest load with >= X % attainment) relative to LMETRIC, per model.
-# Llama-3.1-8B: simulator regime grid, w600c50, L@90 = LOAD x0.59, LMETRIC x0.98,
-# sr#351 x1.17 (jobs 10665/10666). Nothing yet at 99 % (LOAD is < x0.5 even at 95 %).
-GOODPUT = {90: {"Llama-3.1-8B": {"load": 0.59, "lmetric": 0.98, "sr351": 1.17}}, 99: {}}
+# Goodput = highest request rate per GPU with >= 90 % SLO attainment (DistServe / SOLA),
+# real 4x A40 runs, interpolated over x0.75-x1.5 of each model's LMETRIC knee
+# (results/slo_routing_results.md). ("<", v): below the lowest tested load, v = that load.
+# Llama-3.1-8B: job 10707 + stage 1/2 baselines; LOAD at 75 % from the SLO-scale data
+#   (x0.75 94.7 %, x1 67.7 %). Qwen3-8B: jobs 10715 + 10717.
+# Llama-3.2-3B: job 10720 (LOAD / PolyServe pending, job B). Qwen3-14B: jobs 10718/10719
+#   (parked; LOAD / PolyServe missing). Qwen3-30B-A3B: not run.
+GOODPUT_RPS = {
+    "25 %": {"Llama-3.1-8B": {"load": ("<", 0.73), "lmetric": 0.97, "polyserve": 0.82, "symroute": 1.15},
+             "Qwen3-8B": {"load": ("<", 0.87), "lmetric": 1.01, "polyserve": 0.92, "symroute": 1.14},
+             "Llama-3.2-3B": {"lmetric": 1.55, "symroute": 1.77},
+             "Qwen3-14B": {"lmetric": 0.68, "symroute": 0.65}},
+    "50 %": {"Llama-3.1-8B": {"load": ("<", 0.65), "lmetric": 0.81, "polyserve": 0.92, "symroute": 1.02},
+             "Qwen3-8B": {"load": 0.70, "lmetric": 0.78, "polyserve": 0.97, "symroute": 0.99},
+             "Llama-3.2-3B": {"lmetric": 1.23, "symroute": 1.43},
+             "Qwen3-14B": {"lmetric": 0.71, "symroute": 0.61}},
+    "75 %": {"Llama-3.1-8B": {"load": 0.60, "lmetric": 0.70, "polyserve": 0.77, "symroute": 0.85},
+             "Qwen3-8B": {"load": 0.63, "lmetric": 0.70, "polyserve": 0.78, "symroute": 0.84},
+             "Llama-3.2-3B": {"lmetric": 1.24, "symroute": 1.34},
+             "Qwen3-14B": {"lmetric": 0.66, "symroute": 0.66}},
+}
+METHODS_REAL = [("load", "vLLM-LOAD", C_LOAD), ("lmetric", "LMETRIC", C_LMETRIC),
+                ("polyserve", "PolyServe", C_POLY), ("symroute", "SymRoute", C_SR)]
 
 
 def fig_goodput(out: Path):
-    """SOLA Fig. 8 style: goodput normalized to LMETRIC, per model, at 90 / 99 %."""
-    fig, axes = plt.subplots(2, 1, figsize=(3.25, 2.9), sharex=True)
-    n = len(METHODS)
+    """Goodput in req/s per GPU at >= 90 % attainment, per model (groups) and strict share (rows)."""
+    from matplotlib.patches import Patch
+    fig, axes = plt.subplots(len(GOODPUT_RPS), 1, figsize=(3.25, 3.7), sharex=True)
+    n = len(METHODS_REAL)
     w = 0.8 / n
-    for a, (thr, data) in zip(axes, GOODPUT.items()):
+    ymax = max(v if not isinstance(v, tuple) else v[1]
+               for d in GOODPUT_RPS.values() for m in d.values() for v in m.values())
+    for a, (share, data) in zip(axes, GOODPUT_RPS.items()):
         a.grid(axis="y", color=GRID, lw=0.6, zorder=0)
-        a.axhline(1.0, color=INK2, lw=0.8, ls=(0, (2, 2)), zorder=1)
-        for k, (lab, name, col, mk) in enumerate(METHODS):
-            xs, ys = [], []
+        for k, (lab, name, col) in enumerate(METHODS_REAL):
             for g, model in enumerate(MODELS):
-                v = data.get(model, {})
-                if lab in v and "lmetric" in v:
-                    xs.append(g + (k - (n - 1) / 2) * w)
-                    ys.append(v[lab] / v["lmetric"])
-            a.bar(xs, ys, width=w * 0.88, color=col, label=name, zorder=3)
+                v = data.get(model, {}).get(lab)
+                if v is None:
+                    continue
+                x = g + (k - (n - 1) / 2) * w
+                if isinstance(v, tuple):   # below the lowest tested load: hatched, no fill
+                    a.bar(x, v[1], width=w * 0.88, facecolor="white", edgecolor=col,
+                          hatch="////", lw=0.6, zorder=3)
+                else:
+                    a.bar(x, v, width=w * 0.88, color=col, zorder=3)
         for g, model in enumerate(MODELS):
             if model not in data:
-                a.text(g, 0.25, "not run", ha="center", va="center", color=INK2, fontsize=5.5)
+                a.text(g, 0.3, "not run", ha="center", va="center", color=INK2, fontsize=5.5)
         a.set_xlim(-0.6, len(MODELS) - 0.4)
-        a.set_ylim(0, 1.45)
-        a.set_yticks([0, 0.5, 1.0])
-        a.set_ylabel(f"goodput @{thr} %\n(x LMETRIC)", fontsize=7)
-        a.tick_params(labelsize=6.5)
+        a.set_ylim(0, ymax * 1.12)
+        a.set_ylabel(f"{share} strict\nreq/s per GPU", fontsize=6.8)
+        a.tick_params(labelsize=6.3)
     axes[-1].set_xticks(range(len(MODELS)), [m.replace("-", "-\n", 1) for m in MODELS],
                         fontsize=6.3)
     axes[-1].tick_params(axis="x", length=0)
-    from matplotlib.patches import Patch
-    fig.legend([Patch(color=col) for _, _, col, _ in METHODS], [m[1] for m in METHODS],
-               loc="upper center", ncol=2, fontsize=6.3, handlelength=1.0, columnspacing=0.8,
+    handles = [Patch(color=col) for _, _, col in METHODS_REAL]
+    handles.append(Patch(facecolor="white", edgecolor=INK2, hatch="////", lw=0.6))
+    fig.legend(handles, [m[1] for m in METHODS_REAL] + ["below lowest load"],
+               loc="upper center", ncol=3, fontsize=6.0, handlelength=1.1, columnspacing=0.8,
                bbox_to_anchor=(0.55, 1.0))
-    fig.text(0.01, 0.0, "DRAFT: only Llama-3.1-8B @90 %, simulator grid w600c50, SymRoute = "
-             "sr#351 stand-in.", fontsize=4.8, color=INK2)
-    fig.tight_layout(rect=(0, 0.03, 1, 0.86), h_pad=0.4)
+    fig.text(0.01, 0.0, "DRAFT: Llama-3.2-3B / Qwen3-14B without LOAD and PolyServe yet; "
+             "Qwen3-30B-A3B not run.", fontsize=4.8, color=INK2)
+    fig.tight_layout(rect=(0, 0.025, 1, 0.88), h_pad=0.3)
     save(fig, out / "fig_goodput")
 
 

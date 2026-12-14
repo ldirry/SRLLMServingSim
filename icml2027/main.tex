@@ -36,8 +36,11 @@
 
 \theoremstyle{plain}
 \newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
 \theoremstyle{definition}
 \newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
 
 % ---------------------------------------------------------------- macros
 \newcommand{\method}{SymRoute}                      % working name (old slides)
@@ -438,7 +441,7 @@ available at routing time without a latency model (exact definitions in \cref{ap
 \item $\Nstr$, $\Nsame$, $\Nloose$: the requests on $i$ whose SLO tier is stricter than,
   equal to, or looser than the tier of $r$.
 \end{itemize}
-The tier counts split the batch, $\Nstr+\Nsame+\Nloose+1=\BS$, so an expression can weigh
+The tier counts split the batch, $\Nstr+\Nsame+\Nloose+1=\BS$ (\cref{prop:cover}), so an expression can weigh
 requests of different tiers differently while $\BS$ stays available as their sum. The
 counts are \emph{relative} to the arriving request: the same replica looks different to a
 chat request (agents are looser) and to an agent call (chats are stricter). This lets one
@@ -602,13 +605,14 @@ search to one real run of the two baselines, LOAD and LMETRIC, at loads x0.5--x1
 The loss sums normalized gaps in SLO attainment (per 5\,pp), median and P90 TTFT (log
 ratio per 0.15) and mean and P90 TPOT, per tier. Calibration never sees a searched
 expression. It reduces the mean gap between simulated and real attainment from
-3.5--4.3\,pp to 1.1--1.5\,pp, including on an arrival seed and a tier-aware policy it was
-not fitted on (\cref{sec:analysis}).
+3.5--4.3\,pp to 1.1--1.5\,pp on the workload it was fitted on, and from 10.6 to 2.0\,pp on
+the paper's test workloads, which it never saw (\cref{tab:fidelity}).
 \status{CHECK, possible leak: the fit (job 10619/10620, \texttt{real\_10619.json}) used
 the old mix with seed 3, whose content is the held-out split. Five global timing
 constants fitted on baselines only, but a reviewer may ask. Cleaner: refit on a real
 LOAD + LMETRIC run of training content (seeds 0--2 or 5) before the paper search, or state
-it in \cref{app:calibration}.}
+it in \cref{app:calibration}. Mitigation (job 10721): on the 600\,s paper workloads, which the fit never saw,
+the error is 2.0\,pp.}
 
 \paragraph{Training workloads and cost.}
 $\mathcal{T}$ contains the strict shares $\rho\in\{25,75\}\,\%$, the loads x1 and x1.25 of
@@ -911,13 +915,15 @@ figure in the appendix.}}
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/fig_goodput.pdf}
-\caption{Goodput relative to LMETRIC: the highest request rate at which $\geq$90\,\%
-(top) or $\geq$99\,\% (bottom) of requests meet their SLO, at 50\,\% strict share,
-held-out workloads.
-\status{DRAFT after SOLA Fig.~8; only Llama-3.1-8B @90\,\% (simulator grid w600c50,
-\method{} = sr\#351 stand-in). NEEDS: load sweep per model on the real cluster; 99\,\%
-needs low loads too. Absolute goodput (req/s/GPU) and P99 TTFT / TPOT per tier:
-\cref{app:results}.}}
+\caption{Goodput: the highest request rate per GPU at which $\geq$90\,\% of requests meet
+their SLO, per model and strict share, on the real 4$\times$A40 cluster (held-out
+workloads; interpolated between the tested loads, x0.75--x1.5 of each model's LMETRIC
+knee). Hatched: below the lowest tested load.
+\status{Real data: Llama-3.1-8B (job 10707 + stage 1/2 baselines), Qwen3-8B (10715 +
+10717), Llama-3.2-3B (10720; vLLM-LOAD and PolyServe pending, job B), Qwen3-14B (10718 /
+10719, parked; vLLM-LOAD and PolyServe missing). Qwen3-30B-A3B not run. Values in
+\texttt{scripts/plot\_paper\_mockups.py} (\texttt{GOODPUT\_RPS}). 99\,\% dropped for now:
+bracketing every policy's 99\,\% point needs loads below x0.75.}}
 \label{fig:goodput}
 \end{figure}
 
@@ -1014,23 +1020,8 @@ random search               & & & & & \\
 chat share, warm-up vs steady state (knee drops 31--45\,\% from 120 to 600\,s).
 (2) Operator/feature frequency among good expressions vs fitness (like Pruner-Zero
 Fig.~4): how often $\Nloose$ appears, multiplicative vs additive penalties.
-(3) Sim-to-real fidelity (\cref{fig:fidelity}): calibration cuts the mean
-$|\text{sim}-\text{real}|$ from 3.5--4.3 to 1.1--1.5 pp, also on a held-out seed and a
-policy it was not fitted on (job 10619/10622); the ranking of policies is the same in sim
-and real; the simulator overrates P-heavy expressions (sr\#351 by 4--6.5 pp at
-x1--x1.25).}
+(3) Sim-to-real fidelity: DONE, in \cref{app:calibration} (\cref{tab:fidelity}, job 10721).}
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.85\columnwidth]{figures/fig_fidelity.pdf}
-\caption{Simulated vs.\ real SLO attainment of the same policies and workloads (held-out
-seeds), with the calibrated simulator. Points near the diagonal mean the search's fitness
-predicts the real cluster.
-\status{DRAFT: old 120\,s mix, LMETRIC and sr\#351 (jobs 10622/10632). NEEDS: paper
-workloads and the paper winner; uncalibrated simulator as a second marker set (same
-runs, \texttt{SIM\_CALIBRATION} unset).}}
-\label{fig:fidelity}
-\end{figure}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Conclusion}
@@ -1063,6 +1054,81 @@ specifically highlighted here.
 \newpage
 \appendix
 \onecolumn
+
+\section{Properties of the Tier-Relative Features}
+\label{app:features}
+We state three properties of the features of \cref{sec:space} that the search relies on.
+Let $(\mathcal{T},\prec)$ be the set of SLO tiers, totally ordered by strictness
+($t\prec t'$: $t$ is stricter than $t'$), and $\tau(q)\in\mathcal{T}$ the tier of request
+$q$. Replica $i$ holds the set $R_i$ of its waiting and running requests.
+
+\begin{definition}[Tier-relative counts]
+For an arriving request $r$ and replica $i$,
+\[
+\Nstr=\big|\{q\in R_i:\tau(q)\prec\tau(r)\}\big|,\quad
+\Nsame=\big|\{q\in R_i:\tau(q)=\tau(r)\}\big|,\quad
+\Nloose=\big|\{q\in R_i:\tau(r)\prec\tau(q)\}\big|,
+\]
+and $\BS=|R_i|+1$.
+\end{definition}
+
+\begin{proposition}[Coverage]
+\label{prop:cover}
+For any number of tiers, the three sets in the definition partition $R_i$. Hence every
+request on the replica is counted exactly once, and $\Nstr+\Nsame+\Nloose+1=\BS$.
+\end{proposition}
+\begin{proof}
+$\prec$ is a strict total order, so by trichotomy every $q\in R_i$ satisfies exactly one of
+$\tau(q)\prec\tau(r)$, $\tau(q)=\tau(r)$, $\tau(r)\prec\tau(q)$. The three sets are therefore
+disjoint and their union is $R_i$; summing their sizes gives $|R_i|=\BS-1$.
+\end{proof}
+
+\begin{proposition}[No information loss for two tiers]
+\label{prop:lossless}
+Let $\mathcal{T}=\{1,2\}$ with $1\prec 2$, and let $n_1,n_2$ be the numbers of strict and
+loose requests on replica $i$. Given the tier of $r$, the map
+$(n_1,n_2)\mapsto(\Nstr,\Nsame,\Nloose)$ is a bijection onto its image:
+$(0,n_1,n_2)$ for a strict request and $(n_1,n_2,0)$ for a loose one.
+\end{proposition}
+\begin{proof}
+Direct from the definition: a strict request has no stricter peers, so $\Nstr=0$,
+$\Nsame=n_1$, $\Nloose=n_2$; a loose request has no looser peers, so $\Nstr=n_1$,
+$\Nsame=n_2$, $\Nloose=0$. In both cases $(n_1,n_2)$ is read back from two coordinates.
+\end{proof}
+With two tiers, as in our workloads, the features therefore tell the router the full tier
+composition of every replica. Because the counts are relative, one expression still acts
+differently on the two tiers: for \cref{eq:symroute}, a chat request scores a replica
+$(\Pfeat+n_2)(\BS+n_2)$ and an agent call scores it $(\Pfeat+16n_1)(\BS+2n_1)$. With more
+than two tiers the counts merge all stricter (and all looser) tiers into one number each;
+the expression then sees how much of the replica is stricter or looser than $r$, not by
+how many levels.
+
+\begin{proposition}[Invariance and reduction]
+\label{prop:invariance}
+(a) If $\phi:\mathcal{T}\to\mathcal{T}'$ is strictly order-preserving, relabeling every
+tier $t$ as $\phi(t)$ leaves all features, and hence the policy $\pi_e$ of every expression
+$e$ (\cref{eq:route}), unchanged.
+(b) In a workload with a single tier, $\Nstr=\Nloose=0$ and $\Nsame=\BS-1$ on every
+replica, so every expression is equivalent to an expression over $\{\Pfeat,\BS\}$ alone.
+\end{proposition}
+\begin{proof}
+(a) $\phi(\tau(q))\prec'\phi(\tau(r))\iff\tau(q)\prec\tau(r)$, and likewise for equality,
+so each of the three sets, and $\BS$ and $\Pfeat$, are unchanged. (b) Substitute the three
+values into $e$.
+\end{proof}
+
+\begin{corollary}
+\label{cor:contains}
+Every tier-unaware expression over $\{\Pfeat,\BS\}$, LMETRIC's $\Pfeat\times\BS$ included,
+lies in the search space. Over any fixed set of training workloads, the best expression
+of the space is at least as good as the best tier-unaware one. By (b), any gain over
+tier-unaware routing comes only from workloads that mix tiers.
+\end{corollary}
+\begin{remark}
+\Cref{prop:cover} also makes one of $\{\BS,\Nstr,\Nsame,\Nloose\}$ redundant. We keep all
+four, since $\BS$ shortens expressions that weigh all tiers alike (such as LMETRIC) and
+the tier counts shorten those that do not.
+\end{remark}
 
 \section{Extended Related Work}
 \label{app:related}
@@ -1102,9 +1168,97 @@ wall-clock and CPU cost, seeds; convergence curves.}
 
 \section{Simulator and Calibration}
 \label{app:calibration}
-\status{LLMServingSim configuration (cluster config with real KV capacity), calibration
-knobs, fitting procedure, validation tables (sim vs real per policy and load, held-out
-seed and policy), the known bias (P-heavy expressions).}
+\paragraph{Step latency.}
+LLMServingSim~\citep{cho2024llmservingsim,cho2026llmservingsim2} simulates each replica
+at the granularity of engine steps, with continuous batching, chunked prefill, a paged KV
+cache of the engine's real capacity, prefix caching on token-block hashes, and preemption
+when the cache is full. The duration of a step comes from kernel profiles of the model on
+one A40, measured with vLLM~0.19 and interpolated between profiled points, as DistServe
+derives its simulator from profiled execution times~\citep{zhong2024distserve}:
+\begin{equation*}
+T_{\text{step}} = \sum_{\ell\in\text{dense}} t_\ell(N_{\text{tok}})
+ + L\, t_{\text{attn}}(c, k_p, n_d, \bar k_d)
+ + \sum_{\ell\in\text{seq}} t_\ell(n_{\text{seq}})
+ + \delta_{\text{step}} + \delta_{\text{seq}}\, n_{\text{seq}} .
+\end{equation*}
+Dense layers (projections, MLP, norms) depend on the number of tokens $N_{\text{tok}}$ in
+the step; attention, per layer ($L$ layers), on the prefill chunk $c$ and its KV context
+$k_p$, and on the number of decodes $n_d$ and their mean KV length $\bar k_d$, with a
+profiled correction for uneven decode lengths; the LM head and sampling on the number of
+sequences $n_{\text{seq}}$. The last two terms are calibration knobs.
+
+\paragraph{Calibration knobs.}
+The profiles time GPU kernels only. Five knobs model what they miss
+(\cref{tab:calib-knobs}): a front-end delay before a request reaches the engine queue
+(HTTP, tokenization, API server; TTFT still counts from the arrival), a CPU overhead per
+step and per sequence in it (scheduling, input preparation, sampling, detokenization), and
+whether a session's generated tokens are reusable by its next call. They are not: a
+replayed session's next prompt contains the recorded output, not the one the engine just
+generated, so the real engine prefills it again. The knobs are fitted by coordinate search
+to one real run of LOAD and LMETRIC (\cref{sec:fitness}).
+
+\begin{table}[h]
+\caption{Calibration knobs, fitted to a real Llama-3.1-8B run of LOAD and LMETRIC on the
+4$\times$A40 cluster and used by every search in the paper.
+\status{\texttt{configs/calibration/real\_10619.json}, job 10620.}}
+\label{tab:calib-knobs}
+\centering\small
+\begin{tabular}{lr}
+\toprule
+Knob & Fitted value \\
+\midrule
+Front-end delay per request & 10\,ms \\
+Front-end delay per 1k prompt tokens & 4.4\,ms \\
+Overhead per step, $\delta_{\text{step}}$ & 1.2\,ms \\
+Overhead per sequence in a step, $\delta_{\text{seq}}$ & 0.1\,ms \\
+Session outputs reusable by the next call & no \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Fidelity.}
+The search trusts the simulator's ranking, so we replay the exact workload files of the
+real Llama-3.1-8B test runs (seed 3, all strict shares, x0.75--x1.5) in the simulator and
+compare SLO attainment run by run, as DistServe does for its placement
+simulator~\citep{zhong2024distserve}. With calibration, the mean error over 36 runs is
+2.0\,pp, against 10.6\,pp without it (\cref{tab:fidelity}). The uncalibrated simulator
+overrates every policy by 8--14\,pp on average, and its error grows with load; on three
+workloads it orders the policies differently from the GPUs, e.g.\ LMETRIC above
+\method{} at 75\,\% and x1 (99.5 vs.\ 99.3\,\%, real 81.6 vs.\ 96.5\,\%). The calibrated
+simulator orders the three policies as the real cluster on all 12 workloads (one tie), and
+it does not flatter the policy it selected: its bias for \method{} is $-1.8$\,pp. Its largest
+error is LMETRIC at 75\,\% right at the load where its attainment collapses (92.9 vs.\
+81.6\,\% at x1). The calibration was fitted on a different, shorter workload and never saw
+these traces or the 50\,\% share.
+
+\begin{table}[h]
+\caption{Simulator fidelity: SLO attainment (\%) on the real cluster and in the calibrated
+simulator for the same workload files (Llama-3.1-8B, 50\,\% strict share, test seed 3), the
+share neither the search nor the calibration saw. Bottom: mean and largest
+$|\text{sim}-\text{real}|$ over all 36 runs (LMETRIC, vLLM-LOAD, \method{} $\times$ 3 shares
+$\times$ 4 loads), calibrated and uncalibrated.
+\status{Job 10721 (\texttt{STAGES=fidelity deploy/sim/run\_sim\_sr.sh}), real runs of job
+10707, calibration \texttt{real\_10619} (the search's). Per-run table and per-tier
+latencies: results file, section ``Simulator fidelity''.}}
+\label{tab:fidelity}
+\centering\small
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{LMETRIC} & \multicolumn{2}{c}{\method{}} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Load & Real & Sim & Real & Sim \\
+\midrule
+x0.75 & 99.5 & 99.6 & 99.4 & 99.3 \\
+x1    & 90.5 & 89.9 & 99.1 & 98.3 \\
+x1.25 & 60.8 & 59.6 & 84.0 & 81.1 \\
+x1.5  & 55.2 & 54.8 & 64.6 & 60.0 \\
+\midrule
+\multicolumn{5}{l}{All 36 runs, mean / max error (pp)} \\
+\quad calibrated   & \multicolumn{4}{c}{2.0 / 11.3} \\
+\quad uncalibrated & \multicolumn{4}{c}{10.6 / 49.7} \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \section{Workloads}
 \label{app:workloads}

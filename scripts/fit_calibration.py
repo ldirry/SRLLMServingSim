@@ -30,6 +30,7 @@ import copy
 import csv
 import json
 import math
+import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -42,6 +43,8 @@ from eval_goodput import load_slos  # noqa: E402
 import slo_sweep  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
+# Workload files, repo-relative (another model's workloads: e.g. workloads/slo/qwen3-8b)
+WL_DIR = os.environ.get("SIM_WL_DIR", "workloads/slo").rstrip("/")
 sys.path.insert(0, str(REPO))
 from serving.core.calibration import KNOBS  # noqa: E402
 
@@ -110,7 +113,7 @@ def compare(real_dir: Path, sim_dir: Path, workloads, policies, quiet=False,
     wl_dir: where the workload files (per-request SLOs) are; default workloads/slo."""
     rows, sq, slo_abs = [], [], []
     for wl in workloads:
-        slos = load_slos((wl_dir or REPO / "workloads" / "slo") / f"{wl}.jsonl")
+        slos = load_slos((wl_dir or REPO / WL_DIR) / f"{wl}.jsonl")
         for real_label, sim_label in policies:
             rc = real_dir / wl / f"{real_label}.csv"
             sc = sim_dir / f"{wl}__{sim_label}.csv"
@@ -207,7 +210,7 @@ def search(args):
                 for p in pols:
                     pp = dict(p)
                     pp["env"] = {"SIM_CALIBRATION": str((out / cid / "calibration.json").relative_to(REPO).as_posix())}
-                    jobs.append((Path("workloads/slo") / f"{wl}.jsonl", pp, a))
+                    jobs.append((Path(WL_DIR) / f"{wl}.jsonl", pp, a))
         if jobs:
             t0 = time.time()
             log.write(f"{time.strftime('%H:%M:%S')} simulating {len(todo)} candidates, {len(jobs)} sims\n")
@@ -262,7 +265,7 @@ def main():
     c.add_argument("--workloads", nargs="+", required=True)
     c.add_argument("--policy", nargs="+", required=True, help="REAL_LABEL=SIM_LABEL, e.g. lmetric=LMETRIC")
     c.add_argument("--workload-dir", type=Path, default=None,
-                   help="workload files with the per-request SLOs (default: workloads/slo)")
+                   help="workload files with the per-request SLOs (default: $SIM_WL_DIR or workloads/slo)")
     s = sub.add_parser("search")
     s.add_argument("--real-dir", type=Path, required=True)
     s.add_argument("--out-dir", type=Path, required=True)

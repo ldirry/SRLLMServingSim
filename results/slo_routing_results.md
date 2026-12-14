@@ -1643,6 +1643,35 @@ Reading:
   - Hypothesis: the weight 16 is tuned to Llama-3.1-8B's headroom. The KV explanation for Qwen3-14B is therefore at most part of the story.
   - This is an argument for searching per model (the planned transfer matrix): the expected re-search change is a smaller agent-avoidance weight at low strict shares.
 
+## Simulator fidelity on the paper workloads (CPU job 10721, 2026-12-14)
+
+- `STAGES=fidelity deploy/sim/run_sim_sr.sh`: the simulator replays the exact workload files of the real Llama-3.1-8B final run (job 10707): 25 / 50 / 75 % share, x0.75 / x1 / x1.25 / x1.5, seed 3 (test content).
+- Policies: LMETRIC, LOAD, SymRoute #188 (simulator label `sr188`).
+- Two simulators: calibrated with `real_10619` (the one the paper's search used; fitted on the old 120 s mix, never on these workloads) and uncalibrated. 36 runs each, 29 min in total.
+
+| | mean \|sim − real\| | runs within 2 pp | max error | bias LMETRIC / LOAD / SymRoute |
+|---|---|---|---|---|
+| **calibrated** | **2.0 pp** | 26 / 36 | 11.3 pp | −0.1 / +1.7 / −1.8 pp |
+| uncalibrated | 10.6 pp | 9 / 36 | 49.7 pp | +9.9 / +13.6 / +8.2 pp |
+
+50 % share (seen by neither the search nor the calibration), SLO % real / sim:
+
+| load | LMETRIC | SymRoute |
+|---|---|---|
+| x0.75 | 99.5 / 99.6 | 99.4 / 99.3 |
+| x1 | 90.5 / 89.9 | 99.1 / 98.3 |
+| x1.25 | 60.8 / 59.6 | 84.0 / 81.1 |
+| x1.5 | 55.2 / 54.8 | 64.6 / 60.0 |
+
+Mean error 1.3 pp, max 4.6 pp.
+
+Reading:
+- #188 does not diverge. The calibrated simulator is slightly pessimistic about it (bias −1.8 pp, max −7.8 pp at 25 % x1.5), unlike sr#180 / sr#351, which it overrated by 5–13 pp. The SymRoute − LMETRIC gap is off by 2.9 pp on average (−1.7 pp bias).
+- Ranking: the calibrated simulator orders the three policies as the real cluster does on 11 of 12 workloads. The exception is a tie at 25 % x0.75 (sim 99.3 vs 99.2, real 99.2 vs 99.2).
+- Without calibration, every policy is overrated by 8–14 pp on average. The ranking flips on 3 workloads, including 75 % x1: LMETRIC above SymRoute in the simulator (99.5 vs 99.3), the reverse on the GPUs (81.6 vs 96.5). The error grows with load (6.4 pp at x0.75–x1, 14.8 pp at x1.25–x1.5).
+- The largest calibrated errors are LMETRIC at 75 % near its cliff: x1 is 92.9 in the simulator vs 81.6 real; x1.25 is 52.1 vs 60.0.
+- The calibration came from the old 120 s mix and transfers to the 600 s paper workloads and to the unseen 50 % share. This softens the possible-leak concern (fit on old-mix seed 3).
+
 ## Next
 
 -2. Recalibration + high-load search (`deploy/sim/submit_recal_highload.sh`):

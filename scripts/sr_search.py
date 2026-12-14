@@ -47,6 +47,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eval_goodput import evaluate_csv, load_slos  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
+# Workload files, repo-relative (another model's workloads: e.g. workloads/slo/qwen3-8b)
+WL_DIR = os.environ.get("SIM_WL_DIR", "workloads/slo").rstrip("/")
 
 # --------------------------------------------------------------------------
 # Search space
@@ -323,7 +325,7 @@ def _run_sim_once(wl, policy, expr, out_csv, args):
     log = out_csv.with_suffix(".log")
     cmd = [sys.executable, "-m", "serving", "--cluster-config", args.cluster_config,
            "--dtype", "bfloat16", "--block-size", "16", "--request-routing-policy", policy,
-           "--dataset", f"workloads/slo/{wl}.jsonl",
+           "--dataset", f"{WL_DIR}/{wl}.jsonl",
            "--output", str(tmp_csv.relative_to(REPO).as_posix()), "--log-interval", "1000"]
     env = dict(os.environ)
     if expr:
@@ -408,7 +410,7 @@ class Search:
 
     def slo_table(self, wl):
         if wl not in self.slos:
-            self.slos[wl] = load_slos(REPO / "workloads" / "slo" / f"{wl}.jsonl", 0)
+            self.slos[wl] = load_slos(REPO / WL_DIR / f"{wl}.jsonl", 0)
         return self.slos[wl]
 
     def score(self, wl, csv: Path):
@@ -750,7 +752,7 @@ class Search:
             parse(expr)   # fail early on a bad expression
             pols.append((label, "CUSTOM", expr))
         pols += [(f"sr#{c.id}", "CUSTOM", c.expr) for c in finalists]
-        wls = [w for w in self.args.holdout if (REPO / "workloads" / "slo" / f"{w}.jsonl").exists()]
+        wls = [w for w in self.args.holdout if (REPO / WL_DIR / f"{w}.jsonl").exists()]
         hdir = self.run_dir / "holdout"
         hdir.mkdir(exist_ok=True)
         jobs = [(w, p) for w in wls for p in pols]
