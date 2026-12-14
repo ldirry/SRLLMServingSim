@@ -532,10 +532,7 @@ multiplies a constant by $\exp(\epsilon)$, $\epsilon\sim\mathcal{N}(0,0.7^2)$; a
 and encode only where a tier term may go, not which one: \emph{tier insert} (14) replaces a
 random subtree $u$ by $u+c\,N$ or $u\,(1+c\,N)$, with $N$ a random tier count and $c$ a
 random constant; \emph{tier template} (12) proposes $\Pfeat\times(\BS+g)$, LMETRIC with a
-random tree $g$ of depth $\le 3$ over the tier counts and $\BS$ added to the batch. A search
-from random trees with the generic operators only (no LMETRIC, no structural operators) is
-an ablation (\cref{tab:ablation}); it finds an additive rule that ties in the simulator but
-loses 6.7\,pp on the real cluster's validation workloads (\cref{sec:discovered}).
+random tree $g$ of depth $\le 3$ over the tier counts and $\BS$ added to the batch.
 
 \paragraph{Semantic deduplication.}
 Because many expressions define the same policy (\cref{sec:space}), we compare candidates
@@ -578,7 +575,7 @@ perfectly; in earlier searches it overrated a prefill-heavy expression by 4--6.5
 validation workloads $W_{\text{val}}$: training conversations and sessions with a new
 arrival seed, at both training shares and both loads. The finalists are compared only with
 each other, on identical workloads, so no baseline run is needed; we run LMETRIC on the
-same workloads only to report it in \cref{tab:expressions}. The finalist with the
+same workloads only to report it (\cref{tab:expressions}). The finalist with the
 highest attainment becomes \method{}; when two finalists are within 0.5\,pp, the
 simulator's ranking decides. Validation costs 12 serving runs, about 3 hours of the four-GPU cluster (12 GPU-hours). Test
 workloads are never used for any choice.
@@ -628,8 +625,8 @@ The first candidate to pass every rung, the random tree $\Pfeat+\Nsame+\Nloose$,
 beats LMETRIC on the full training set (86.9 against 80.2\,\%, after 132 simulations); the
 best reaches 91.0\,\% after 888 of 1028 simulations (\cref{fig:convergence}). The three
 best structures lie within 0.9\,pp of each other in the simulator, and the validation run
-on the real cluster orders them differently (\cref{tab:expressions}): the second, 0.9\,pp
-ahead of the first, becomes \method{}.
+on the real cluster orders them differently: the second, 0.9\,pp ahead of the first,
+becomes \method{} (\cref{tab:expressions} in \cref{app:selection} lists the finalists).
 \begin{equation}
 S_{\text{SymRoute}} \;=\; \big(\Pfeat + 16\,\Nstr + \Nloose\big)\,
 \big(\BS + 2\,\Nstr + \Nloose\big).
@@ -664,45 +661,6 @@ call (\cref{app:motivation}). It reaches 90.4\,\% on the validation workloads; \
 reaches 92.6\,\%. Chat requests then share batches with fewer long agent prefills, which is
 where their TPOT budget is lost (\cref{sec:main}).
 
-\paragraph{Product or sum.} The search from random trees with the generic operators only
-(\cref{sec:gp}) finds $\Pfeat+\BS+\Nstr+\Nloose\simeq\Pfeat+2\BS-\Nsame$, the same tier
-separation in additive form. In the simulator it ties with the product forms (90.1 against
-90.7--91.0\,\%), but on the real cluster's validation workloads it falls 6.7\,pp behind
-\method{} (85.9 against 92.6\,\%), almost all of it at the highest load: 62.0 against
-81.0\,\% at x1.25 of the 75\,\% knee. In the sum, $\Pfeat$ and $\BS$ trade tokens against
-requests at a fixed rate. In the product, the weight of the batch grows with the prefill
-cost, which holds up when the replicas' queues grow.
-
-\begin{table}[t]
-\caption{The three best structures of the search (lower score wins), next to LMETRIC in the
-same grammar. Fitness: mean SLO attainment over the training workloads (simulator);
-$\Delta$: fitness gain over LMETRIC, simulated on the same workloads. Val.: mean SLO
-attainment on the real cluster, validation workloads (seed 5, Llama-3.1-8B, 25 and 75\,\%
-at x1 and x1.25); the best becomes \method{}. Size: tree nodes. Bottom: the winner of the
-search from random trees with generic operators only (ablation, \cref{sec:gp}), validated
-on the same workloads.
-\status{Search 10703 (\texttt{--seed-set hints}), validation 10706 (seed 5; per workload
-98.7 / 94.9 / 95.9 / 81.0 for \method{}). The top 3 distinct structures are ranks 1, 5 and
-6 by penalized fitness; ranks 2--4 repeat structure 1 with other constants. Held-out simulator
-numbers go to the appendix: test results belong to \cref{tab:main} only.}}
-\label{tab:expressions}
-\centering\small
-\resizebox{\columnwidth}{!}{%
-\begin{tabular}{lcccc}
-\toprule
-Expression & Size & Fitness & $\Delta$ (pp) & Val. \\
-\midrule
-LMETRIC: $\Pfeat\times\BS$ & 3 & 80.2 & -- & 76.2 \\
-\midrule
-1: $(\Pfeat+\Nloose)(\BS+1.31\,\Nstr+\Nloose)$ & 11 & 91.0 & +10.8 & 91.7 \\
-2: $(\Pfeat+16\,\Nstr+\Nloose)(\BS+2\,\Nstr+\Nloose)$ (\method{}) & 15 & 90.7 & +10.5 & \textbf{92.6} \\
-3: $(\Pfeat+\Nloose)\big(\BS+\frac{\BS-\Nsame}{\Pfeat}\Nstr+\Nloose\big)$ & 15 & 90.2 & +10.0 & 88.0 \\
-\midrule
-generic operators only: $\Pfeat+\BS+\Nstr+\Nloose$ & 7 & 90.1 & +9.9 & 85.9 \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/fig_convergence_hints.pdf}
@@ -711,9 +669,7 @@ random trees (5.6\,h, 28 simulations in parallel): SLO attainment of every candi
 rung 0 (light; x1.25 of seed 0 at both strict shares, hence lower) and on the full training
 set after passing every rung (dark), and the best on the full training set so far. Dashed:
 LMETRIC and vLLM-LOAD on the full training set.
-\status{Job 10703 (\texttt{results/paper\_hints\_convergence.csv}); the search from random
-trees with generic operators only (job 10692, \texttt{fig\_convergence.pdf}) goes to the
-appendix. NEEDS: a random-search curve with the same simulation budget (evolution vs.\
+\status{Job 10703 (\texttt{results/paper\_hints\_convergence.csv}). NEEDS: a random-search curve with the same simulation budget (evolution vs.\
 random, like Pruner-Zero).}}
 \label{fig:convergence}
 \end{figure}
@@ -889,12 +845,7 @@ On Qwen3-8B, \method{} has the highest goodput at every share: 90\,\% attainment
 mean attainment because goodput is set by the load at which attainment crosses 90\,\%,
 between x0.75 and x1 here, below the load where \method{} falls behind.
 \status{Goodput: x1 / x1.25 mean of seeds 3--4, x0.75 / x1.5 seed 3 only (job 10707 for
-\method{}, baselines from 10675--10682). req/s per GPU = knee $\times$ 8 / 4. The search from
-random trees with generic operators only (stage 2, jobs 10696--10701) on the same test
-workloads: 93.5 / 85.7 / 85.0\,\%, goodput +24.9 / +14.5 / +15.1\,\%: ahead of \method{} at
-25\,\% (93.5 vs.\ 92.9), behind at 50 and 75\,\%; it goes to the ablation. One of its
-requests at 25\,\% x1.5 got HTTP 200 but no token (TTFT = TPOT = $10^{15}$\,ns, counted as a
-miss; the report's mean TTFT of 299\,s is that request).}
+\method{}, baselines from 10675--10682). req/s per GPU = knee $\times$ 8 / 4.}
 
 \begin{figure*}[t]
 \centering
@@ -960,10 +911,7 @@ tier): appendix~\ref{app:slo} / \ref{app:results}.}
 \caption{Ablation of the search. Held-out SLO attainment (\%, simulator, mean over x1 and
 x1.25) of the expression each variant selects, at 50\,\% (unseen) and 75\,\% strict share;
 $\Delta$: mean gain over LMETRIC. All variants get the same simulation budget.
-\status{TODO, CPU jobs (one search each, same budget and seeds as the main search). The
-generic-operators row exists (job 10692; real cluster: 93.5 / 85.7 / 85.0\,\% at 25 / 50 /
-75\,\% vs.\ \method{} 92.9 / 92.4 / 89.6, \cref{sec:discovered}); fill its simulator
-held-out numbers. The uncalibrated row: search on the uncalibrated simulator, winner evaluated on the real
+\status{TODO, CPU jobs (one search each, same budget and seeds as the main search). The uncalibrated row: search on the uncalibrated simulator, winner evaluated on the real
 cluster (Llama-3.1-8B), next to the calibrated winner.}}
 \label{tab:ablation}
 \centering\small
@@ -979,7 +927,6 @@ w/o semantic deduplication               & & & \\
 w/o successive halving                   & & & \\
 features $\{\Pfeat,\BS\}$ only           & & & \\
 features $\{\Pfeat,\BS,\Nloose\}$         & & & \\
-random trees, generic operators only     & & & \\
 w/o structural operators                 & & & \\
 w/o LMETRIC in the population            & & & \\
 uncalibrated simulator                   & & & \\
@@ -996,8 +943,7 @@ distinct policies run on the simulator; simulations include the 24 runs of the t
 references (LMETRIC, vLLM-LOAD) on every training workload. CPU-h: 28 parallel simulations
 for 5.6\,h, one core each.
 \status{\method{} row: job 10703 (105 duplicates, 12 invalid, 6 over the size limit; wall
-337\,min). Generic-operators row: job 10692 (175 duplicates, 18 invalid, 6 over the size
-limit; wall 337\,min). TODO: the other ablation rows. Random search: no dedup, no halving.}}
+337\,min). TODO: the other ablation rows. Random search: no dedup, no halving.}}
 \label{tab:cost}
 \centering\small
 \resizebox{\columnwidth}{!}{%
@@ -1006,7 +952,6 @@ limit; wall 337\,min). TODO: the other ablation rows. Random search: no dedup, n
  & Candidates & Skipped & Simulated & Simulations & CPU-h \\
 \midrule
 \method{} (full)            & 335 & 123 & 212 & 1028 & 157 \\
-generic operators only      & 408 & 199 & 209 & 1065 & 157 \\
 w/o semantic dedup          & & & & & \\
 w/o successive halving      & & & & & \\
 random search               & & & & & \\
@@ -1144,27 +1089,130 @@ deployed on real hardware?}
 and their SLO attainment: small changes of the form, large changes in attainment.
 Source: regime grid + earlier sweeps in \texttt{results/slo\_routing\_results.md}.}
 
-\section{Search Space Details}
+\section{Search Details}
 \label{app:space}
+\Cref{tab:vocab,tab:hyper} list everything the search is configured with; none of these
+values was tuned, and all searches in the paper use the same ones.
+
 \subsection{Feature Definitions and Router Implementation}
 \status{Exact definition of each feature in the simulator router and in the real router
 (prefix-match prediction for $\Pfeat$, what counts in $\BS$, tier comparison); the
 router-counter fix.}
+
 \subsection{Operator Vocabulary}
 \label{app:vocab}
-\status{Table like Pruner-Zero Table 10: op id, symbol, arity, definition, protected
-versions.}
-\subsection{Discovered Expressions}
-\status{Leaderboard: top expressions of each search with training fitness and
-held-out SLO attainment (sr\#351, sr\#180, the paper winner, \dots).}
+The simulator's router and the real router evaluate the same operators
+(\cref{tab:vocab}). The protected versions keep every expression finite on every input,
+so no candidate fails at routing time; candidates that still produce a non-finite score
+on the situation bank are rejected before simulation (\cref{sec:gp}).
+
+\begin{table}[h]
+\caption{Operator vocabulary of the grammar.}
+\label{tab:vocab}
+\centering\small
+\begin{tabular}{llcl}
+\toprule
+Op.\ id & Symbol & Arity & Definition \\
+\midrule
+\texttt{add} & $a+b$ & 2 & $a+b$ \\
+\texttt{sub} & $a-b$ & 2 & $a-b$ \\
+\texttt{mul} & $a\times b$ & 2 & $a\,b$ \\
+\texttt{pdiv} & $a\div_p b$ & 2 & $a/b$; $1$ if $|b|\le 10^{-12}$ \\
+\texttt{sqrtabs} & $\sqrt{|a|}$ & 1 & $\sqrt{|a|}$ \\
+\texttt{logabs} & $\log(1+|a|)$ & 1 & $\log(1+|a|)$ \\
+\texttt{square} & $a^2$ & 1 & $a\,a$ \\
+\midrule
+\multicolumn{4}{l}{Features: $\Pfeat$, $\BS$, $\Nstr$, $\Nsame$, $\Nloose$} \\
+\multicolumn{4}{l}{Constants: $0.25, 0.5, 1, 2, 3, 4, 6, 8, 16$ (rescaled by mutation)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Search Hyperparameters}
+\label{app:gp}
+\Cref{tab:hyper} collects the settings of \cref{alg:search}. The successive-halving
+settings decide only how many workloads a candidate is simulated on; the GP settings decide
+which candidates are proposed. The search is steady-state, so there is no population size
+or number of generations: a new candidate is proposed whenever a worker is free and no
+promotion is pending, until the time budget ends. A simulation that exceeds the time or
+memory limit counts as 0\,\% attainment. The search seed fixes the random initial trees and
+the choices of the variation operators; the situation bank has its own fixed seed.
+\status{One search seed so far (seed 0). TODO: 5--10 search seeds in the simulator (CPU
+only) to show the spread of the result, as SRBench and GP-scheduling work report.}
+
+\begin{table}[h]
+\caption{Settings of the search (\cref{alg:search}), identical for every model.}
+\label{tab:hyper}
+\centering\small
+\begin{tabular}{ll}
+\toprule
+Setting & Value \\
+\midrule
+\multicolumn{2}{l}{\emph{Successive halving (evaluation budget per candidate)}} \\
+Rungs $W_0,\dots,W_3$ & x1.25 s0 $\mid$ x1 s0 $\mid$ x1, x1.25 s1 $\mid$ x1, x1.25 s2; each at $\rho=25,75\,\%$ \\
+Fitness at rung $r$ & mean attainment over $W_0\cup\dots\cup W_r$ \\
+Promotion rate $\eta$ & 3 (top $\lceil n_r/3\rceil$ of rung $r$) \\
+\midrule
+\multicolumn{2}{l}{\emph{Genetic programming}} \\
+Initial candidates & LMETRIC $+$ $J=28$ random trees of depth 3--5 \\
+Max.\ size / depth & 19 nodes / 7 \\
+Parent pool & top 10 after rung 1 by $F_r-\lambda|e|$ (filled to 6 from rung 0) \\
+Selection & tournament, $k=3$, two parents \\
+Parsimony $\lambda$ & 0.02\,pp per node \\
+\multirow{2}{*}{Operators (weights)} & crossover 25, constant mutation 20, tier insert 14, \\
+ & subtree mutation 12, point mutation 12, tier template 12, hoist 5 \\
+Constant mutation & $c\gets c\,e^{\epsilon}$, $\epsilon\sim\mathcal{N}(0,0.7^2)$ \\
+Subtree mutation & random tree of depth $\le 3$ \\
+Deduplication bank $\Sigma$ & 600 situations, 4 replicas each, fixed seed \\
+\midrule
+\multicolumn{2}{l}{\emph{Budget and selection}} \\
+Time budget $T$ & 330\,min wall clock \\
+Parallel simulations $J$ & 28 on one CPU node \\
+Limits per simulation & 3600\,s, 6\,GB \\
+Finalists & 3, at most one per structure \\
+Validation & seed 5, $\rho=25,75\,\%$, x1 and x1.25; 12 real runs \\
+Tie-break & simulator rank if finalists are within 0.5\,pp \\
+Search seed & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Validation and Selection}
+\label{app:selection}
+For each model searched, \cref{tab:expressions} lists the finalists of the search, their
+simulated fitness and their attainment on the real cluster's validation workloads. Only
+the validation column chooses the deployed expression; test workloads are never used for
+any choice (\cref{sec:gp}).
+
+\begin{table}[h]
+\caption{Selection of \method{}: the three best structures of the search (lower score
+wins), next to LMETRIC in the same grammar. Fitness: mean SLO attainment over the training
+workloads (simulator); $\Delta$: fitness gain over LMETRIC, simulated on the same
+workloads. Val.: mean SLO attainment on the real cluster, validation workloads (seed 5,
+25 and 75\,\% at x1 and x1.25); the best becomes \method{}. Size: tree nodes.
+\status{Llama-3.1-8B: search 10703 (\texttt{--seed-set hints}), validation 10706 (per
+workload 98.7 / 94.9 / 95.9 / 81.0 for \method{}). The top 3 distinct structures are ranks
+1, 5 and 6 by penalized fitness; ranks 2--4 repeat structure 1 with other constants.
+TODO: one block per model searched (Qwen3-8B: \texttt{deploy/sim/submit\_sr\_model.sh},
+part 2), each with its own LMETRIC row.}}
+\label{tab:expressions}
+\centering\small
+\begin{tabular}{lcccc}
+\toprule
+Expression & Size & Fitness & $\Delta$ (pp) & Val. \\
+\midrule
+\multicolumn{5}{l}{\emph{Llama-3.1-8B}}\\
+LMETRIC: $\Pfeat\times\BS$ & 3 & 80.2 & -- & 76.2 \\
+\midrule
+1: $(\Pfeat+\Nloose)(\BS+1.31\,\Nstr+\Nloose)$ & 11 & 91.0 & +10.8 & 91.7 \\
+2: $(\Pfeat+16\,\Nstr+\Nloose)(\BS+2\,\Nstr+\Nloose)$ (\method{}) & 15 & 90.7 & +10.5 & \textbf{92.6} \\
+3: $(\Pfeat+\Nloose)\big(\BS+\frac{\BS-\Nsame}{\Pfeat}\Nstr+\Nloose\big)$ & 15 & 90.2 & +10.0 & 88.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \subsection{Interpretation of the Discovered Policy}
 \status{Term-by-term reading; behaviour on synthetic routing situations.}
-
-\section{Genetic Programming Details}
-\label{app:gp}
-\status{Population, operators and probabilities, parsimony, size/depth limits,
-semantic-dedup scenario bank, ASHA rungs and $\eta$, budget, number of simulations,
-wall-clock and CPU cost, seeds; convergence curves.}
 
 \section{Simulator and Calibration}
 \label{app:calibration}

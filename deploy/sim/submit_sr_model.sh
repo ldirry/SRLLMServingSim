@@ -95,7 +95,16 @@ EOF
   for f in "$SIM_WL_DIR"/w600c*-s0.jsonl "$SIM_WL_DIR"/w600c*-s5.jsonl; do   # P's runs use these
     [ -e "$MW/workloads/$(basename "$f")" ] || cp "$f" "$MW/workloads/"
   done
-  # 5) the vLLM 0.19 image for the profiler (P builds the .sif from it)
+  # 5) pandas for the profiler, which the vLLM image lacks (its Python is 3.12; P mounts the
+  #    folder and checks the import before profiling)
+  local pyx=$SIMWORK/vllm-pyextra
+  if [ ! -d "$pyx/pandas" ]; then
+    "$PY" -m pip install -q --target "$pyx" --only-binary=:all: --platform manylinux2014_x86_64 \
+      --python-version 3.12 --implementation cp --no-deps \
+      "pandas==2.2.3" python-dateutil six pytz tzdata
+  fi
+  echo "pandas for the image: $(ls -d "$pyx"/pandas-*.dist-info | xargs -n1 basename)"
+  # 6) the vLLM 0.19 image for the profiler (P builds the .sif from it)
   if [ ! -s "$VLLM_TAR" ]; then
     [ -x "$SIMWORK/tools/crane" ] || { echo "no $SIMWORK/tools/crane: bash deploy/sim/run_sim_sr.sh setup" >&2; exit 1; }
     echo "pulling $VLLM_IMAGE (~10 GB) ..."

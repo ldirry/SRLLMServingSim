@@ -109,15 +109,24 @@ if [ "$PART" = prep ]; then
         "$APPT" build "$SIF.part" "docker-archive://$TAR" > "$MW/prof_build.log" 2>&1 \
         && mv "$SIF.part" "$SIF" || { tail -20 "$MW/prof_build.log"; echo "!! image build failed"; exit 1; }
     fi
+    # the image lacks pandas (profiler/core/skew.py); setup installs it into $PYX
+    PYX=$SIMWORK/vllm-pyextra
+    AX=("$APPT" exec --nv --cleanenv --bind "$REPO" --bind "$PYX" --pwd "$REPO"
+        --env "CUDA_VISIBLE_DEVICES=0,HF_HUB_OFFLINE=1,PYTHONPATH=$PYX" "$SIF")
+    "${AX[@]}" python3 -c "import pandas" 2>/dev/null \
+      || { echo "!! no pandas for the image in $PYX: bash deploy/sim/submit_sr_model.sh setup $MODEL_TAG"; exit 1; }
+    # tables of an earlier, failed run are kept: only the skew step is redone
+    T=$(dirname "$PROF")/tp1 only=()
+    [ -s "$T/dense.csv" ] && [ -s "$T/attention.csv" ] && [ -s "$T/per_sequence.csv" ] \
+      && { only=(--only-skew); echo "   dense / attention / per-sequence tables exist: skew only"; }
     # same settings as profiler/profile.sh (Llama-3.1-8B's profile); dummy weights, so only
     # configs/model/$MODEL_ID.json is read
-    "$APPT" exec --nv --cleanenv --bind "$REPO" --pwd "$REPO" \
-      --env CUDA_VISIBLE_DEVICES=0,HF_HUB_OFFLINE=1 "$SIF" \
+    "${AX[@]}" \
       python3 -m profiler profile "$MODEL_ID" --hardware A40 --tp 1 --dtype bfloat16 \
         --kv-cache-dtype auto --max-num-batched-tokens 2048 --max-num-seqs 256 \
         --attention-max-kv 32768 --attention-chunk-factor 2.0 --attention-kv-factor 2.0 \
         --measurement-iterations 3 --skew-n-factor 2.0 --skew-pc-factor 2.0 \
-        --skew-kp-factor 2.0 --skew-kvs-factor 2.0 > "$MW/profile.log" 2>&1 \
+        --skew-kp-factor 2.0 --skew-kvs-factor 2.0 ${only[@]+"${only[@]}"} > "$MW/profile.log" 2>&1 \
       || { tail -40 "$MW/profile.log"; echo "!! profiling failed (log: $MW/profile.log)"; exit 1; }
     [ -s "$PROF" ] || { echo "!! profiler wrote no $PROF"; exit 1; }
     echo "   wrote $(dirname "$PROF")"
