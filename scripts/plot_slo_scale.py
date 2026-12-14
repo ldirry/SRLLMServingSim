@@ -12,6 +12,7 @@ TPOT SLO is multiplied by the scale; lower = stricter.
 from __future__ import annotations
 
 import argparse
+import sys
 import csv
 from pathlib import Path
 
@@ -51,12 +52,9 @@ def main():
     shares = sorted({int(r["share"]) for r in rows})
     data = {(r["model"], int(r["share"]), r["policy"]): r for r in rows}
 
-    plt.rcParams.update({
-        "font.size": 8, "axes.edgecolor": INK2, "axes.labelcolor": INK,
-        "xtick.color": INK2, "ytick.color": INK2, "axes.titlecolor": INK,
-        "axes.spines.top": False, "axes.spines.right": False, "axes.titlesize": 8,
-        "legend.frameon": False, "pdf.fonttype": 42,
-    })
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import paper_style
+    paper_style.apply()
     fig, axes = plt.subplots(len(models), len(shares), figsize=(6.75, 1.75 * len(models) + 0.35),
                              sharex=True, sharey=True, squeeze=False)
     for i, model in enumerate(models):
@@ -77,7 +75,6 @@ def main():
             ax.minorticks_off()
             ax.set_ylim(0, 102)
             ax.set_yticks([0, 25, 50, 75, 90, 100])
-            ax.grid(axis="y", color=GRID, lw=0.6, zorder=0)
             if i == 0:
                 ax.set_title(f"{share} % strict (chat) share")
             if j == 0:

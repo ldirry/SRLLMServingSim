@@ -1,0 +1,88 @@
+% Figure 1(a): request lifecycle. Clients -> router (queue, score, argmin) -> four replicas
+% (waiting queue, KV cache); below, the life of one request on its replica (wait, prefill
+% of the new tokens, decode steps shared with other requests), with TTFT and TPOT.
+% Colors: agentgray is defined in main.tex; chat = white, agent = gray as in every figure.
+\begin{tikzpicture}[font=\scriptsize, >={Stealth[length=1.6mm]},
+  chatq/.style={draw=black!80, fill=white, line width=0.35pt},
+  agentq/.style={draw=black!60, fill=agentgray!70, line width=0.35pt},
+  box/.style={draw=black!70, rounded corners=1.5pt, line width=0.5pt}]
+
+% ---------------------------------------------------------------- clients
+\node[box, fill=white, align=center, minimum width=1.45cm, minimum height=0.72cm]
+  (chat) at (0.72,2.30) {\textbf{Chat users}\\[-1pt]{\tiny strict SLO}};
+\node[box, fill=agentgray!30, align=center, minimum width=1.45cm, minimum height=0.72cm]
+  (agent) at (0.72,1.00) {\textbf{Agents}\\[-1pt]{\tiny loose SLO}};
+\draw[->, black!60] ([xshift=2.5mm]agent.south) .. controls +(0.1,-0.38) and +(-0.1,-0.38)
+  .. ([xshift=-2.5mm]agent.south);
+\node[black!60, font=\tiny, align=center] at (0.72,0.08) {tool, then next call};
+
+% ---------------------------------------------------------------- router
+\draw[box, fill=black!4] (1.95,0.35) rectangle (3.85,2.85);
+\node[font=\scriptsize\bfseries] at (2.90,2.63) {Router};
+% arrival queue
+\foreach \x/\w/\s in {2.12/0.14/chatq, 2.30/0.30/agentq, 2.64/0.14/chatq, 2.82/0.30/agentq,
+                      3.16/0.14/chatq} {
+  \draw[\s] (\x,2.08) rectangle ++(\w,0.24);
+}
+\draw[->, black!70] (3.36,2.20) -- (3.70,2.20);
+\node[font=\tiny, black!60] at (2.78,1.90) {arrivals (FCFS)};
+\node[font=\tiny, align=center] at (2.90,1.27)
+  {score per replica\\[1pt]$S_i(\Pfeat, \BS, N_{\text{tier}})$\\[2pt]send to\\$\arg\min_i S_i$};
+\draw[->] (chat.east) -- (1.95,2.20);
+\draw[->] (agent.east) -- (1.95,1.00);
+
+% ---------------------------------------------------------------- replicas
+\node[font=\tiny, black!60] at (5.55,3.02) {waiting};
+\node[font=\tiny, black!60] at (7.17,3.02) {KV cache (prefixes kept)};
+\foreach \y/\g in {2.55/1, 1.85/2, 1.15/3, 0.45/4} {
+  \draw[box, fill=white] (4.35,\y-0.27) rectangle (8.20,\y+0.27);
+  \node[anchor=west, font=\tiny\bfseries] at (4.38,\y) {GPU \g};
+  \draw[black!70, line width=0.4pt] (6.20,\y-0.13) rectangle (8.10,\y+0.13);
+  \draw[->, black!55] (3.85,\y) -- (4.35,\y);
+}
+% waiting queues (chat white, agent gray)
+\draw[chatq] (5.17,2.45) rectangle ++(0.13,0.2); \draw[agentq] (5.34,2.45) rectangle ++(0.28,0.2);
+\draw[agentq] (5.17,1.75) rectangle ++(0.28,0.2); \draw[agentq] (5.49,1.75) rectangle ++(0.28,0.2);
+\draw[agentq] (5.81,1.75) rectangle ++(0.28,0.2);
+\draw[chatq] (5.17,1.05) rectangle ++(0.13,0.2);
+\draw[chatq] (5.17,0.35) rectangle ++(0.13,0.2); \draw[chatq] (5.34,0.35) rectangle ++(0.13,0.2);
+\draw[agentq] (5.51,0.35) rectangle ++(0.28,0.2);
+% KV cache occupancy: cached contexts of chat (white) and agent sessions (gray)
+\foreach \y/\segs in {2.55/{6.20/0.25/c,6.45/0.70/a,7.15/0.20/c},
+                      1.85/{6.20/0.55/a,6.75/0.75/a,7.50/0.45/a},
+                      1.15/{6.20/0.22/c,6.42/0.24/c,6.66/0.40/a},
+                      0.45/{6.20/0.62/a,6.82/0.25/c,7.07/0.55/a}} {
+  \foreach \x/\w/\k in \segs {
+    \if\k c\draw[chatq] (\x,\y-0.13) rectangle ++(\w,0.26);
+    \else\draw[agentq] (\x,\y-0.13) rectangle ++(\w,0.26);\fi
+  }
+}
+
+% ---------------------------------------------------------------- one request's life
+\draw[black!30, dashed] (4.35,0.18) -- (0.0,-0.28);
+\draw[black!30, dashed] (8.20,0.18) -- (8.20,-0.28);
+\node[anchor=west, font=\scriptsize\bfseries] at (0.0,-0.48) {One request on its replica};
+\def\yb{-1.20}
+% bar: wait | prefill | decode steps
+\draw[chatq, dashed] (0.30,\yb-0.19) rectangle (1.25,\yb+0.19);
+\node[font=\tiny] at (0.775,\yb) {wait};
+\draw[box, fill=black!28, rounded corners=0pt] (1.25,\yb-0.19) rectangle (3.35,\yb+0.19);
+\node[font=\tiny, align=center] at (2.30,\yb) {prefill of $\Pfeat$ new tokens};
+\foreach \i in {0,...,5} {
+  \draw[box, fill=black!8, rounded corners=0pt] (3.35+0.78*\i,\yb-0.19) rectangle ++(0.78,0.38);
+  \node[font=\tiny] at (3.74+0.78*\i,\yb) {token};
+}
+% annotations above
+\draw[->, black!70] (0.30,-0.70) -- (0.30,\yb+0.19);
+\node[anchor=south west, font=\tiny, inner sep=1pt] at (0.32,-0.80) {routed};
+\node[font=\tiny, black!60, align=center] at (2.30,-0.76) {cached prefix: no prefill};
+\node[font=\tiny, black!60, align=center] at (5.69,-0.76)
+  {each step also runs other requests' prefills};
+% braces below
+\draw[decorate, decoration={brace, mirror, amplitude=3pt}, black!80]
+  (0.30,\yb-0.24) -- node[below=2pt, font=\tiny\bfseries] {TTFT} (3.35,\yb-0.24);
+\draw[decorate, decoration={brace, mirror, amplitude=3pt}, black!80]
+  (3.35,\yb-0.24) -- node[below=2pt, font=\tiny\bfseries] {TPOT} (4.13,\yb-0.24);
+\node[font=\tiny, black!60, anchor=west] at (4.25,\yb-0.42) {per output token, until the last};
+\draw[->, black!50] (0.0,-1.98) -- node[pos=1, anchor=north east, font=\tiny] {time} (8.20,-1.98);
+\end{tikzpicture}

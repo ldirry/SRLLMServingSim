@@ -18,7 +18,7 @@
 \usepackage{booktabs}
 \usepackage{multirow}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,calc}
+\usetikzlibrary{arrows.meta,calc,decorations.pathreplacing}
 \usepackage{hyperref}
 \newcommand{\theHalgorithm}{\arabic{algorithm}}
 
@@ -61,7 +61,7 @@
 
 \twocolumn[
   \icmltitle{\method: Evolving Symbolic SLO-Aware Request Routing Policies\\
-    for Multi-Tenant LLM Serving}
+    for LLM Serving}
 
   \begin{icmlauthorlist}
     \icmlauthor{Anonymous Author}{anon}
@@ -104,6 +104,34 @@ and 12 GPU-h. Do NOT claim a universal routing formula.}
 \section{Introduction}
 \label{sec:intro}
 
+\begin{figure}[!t]
+\centering
+\begin{subfigure}{\linewidth}\centering
+\resizebox{\linewidth}{!}{\input{figures/fig_lifecycle}}
+\caption{Serving a request: the router picks a replica by a score; there, the request
+waits, prefills the prompt tokens its replica has not cached, then decodes one token per
+step, in batches shared with other requests (white: chat requests, gray: agent
+calls).}
+\label{fig:teaser-lifecycle}
+\end{subfigure}
+
+\vspace{4pt}
+\begin{subfigure}{\linewidth}\centering
+\includegraphics[width=\linewidth]{figures/fig_teaser_slo.pdf}
+\caption{Every request of one run on the real cluster, as its TTFT and TPOT over its
+SLOs; inside the square it meets both.
+\status{DRAFT from the old mix (job 10616, mix-L1-s3; \method{} panel = earlier tier rule).
+Final: \texttt{scripts/plot\_teaser.py export} on Llama-3.1-8B, w600c50-L1-s3 (job
+10707 and its LOAD / LMETRIC runs); check the caption's claims against it.}}
+\label{fig:teaser-slo}
+\end{subfigure}
+\caption{(a) Where a request goes decides how much of its prompt is cached and which
+requests share its batch. (b) At the same load, vLLM's load balancer and
+LMETRIC put chat requests next to long agent prefills, and many miss their TPOT SLO;
+\method{} keeps the tiers apart and meets chat's SLOs without hurting the agents.}
+\label{fig:teaser}
+\end{figure}
+
 Large language models (LLMs) are served by clusters of model replicas behind a request
 router~\citep{kwon2023vllm,sun2024llumnix}. Each replica runs continuous
 batching~\citep{yu2022orca} with chunked prefill~\citep{agrawal2024sarathi} and keeps a
@@ -120,30 +148,6 @@ requests that meet them, SLO attainment, or the highest load at which most do,
 goodput~\citep{zhong2024distserve,hong2025sola,zhu2025polyserve}. Where a request goes
 decides both how much of its prompt is already cached and which other requests it
 competes with for the replica's batch (\cref{fig:teaser}).
-
-\begin{figure*}[t]
-\centering
-\begin{subfigure}[b]{0.6\textwidth}\centering
-\resizebox{\linewidth}{!}{\input{figures/fig_scenario}}
-\caption{Routing a chat request next to agent sessions.
-\status{DRAFT (TikZ, figures/fig\_scenario.tex): values illustrative; match the
-\method{} decision to the discovered expression once the paper search has finished.}}
-\label{fig:teaser-scenario}
-\end{subfigure}\hfill
-\begin{subfigure}[b]{0.37\textwidth}\centering
-\includegraphics[width=\linewidth]{figures/fig_teaser_slo.pdf}
-\caption{Per-request SLOs of the two tiers.
-\status{DRAFT from the old mix workload (mix-L1-s3, same tier rules). NEEDS: redraw from
-a paper workload (e.g.\ w600c50-L1-s3, generated on the cluster) and with the final $k$.}}
-\label{fig:teaser-slo}
-\end{subfigure}
-\caption{(a) LMETRIC's score sees cache reuse and load but not the SLO tier of the
-requests on a replica. (b) The two tiers ask for different things: chat requests have short
-prompts, long answers and a tight TPOT budget; agent calls have long, mostly cached prompts,
-short outputs and budgets two to four times looser. A request's TTFT budget scales with its
-isolated latency, so it varies within a tier.}
-\label{fig:teaser}
-\end{figure*}
 
 Most routers decide by a score: a short expression over a few statistics of each
 replica, with the request sent to the replica of lowest score (\cref{tab:existing}). Load balancers pick the replica with the
@@ -650,8 +654,8 @@ Read term by term:
   reserving replicas for either.
 \item The prefill factor is asymmetric. For a chat request, $+n_a$ is negligible next to a
   prompt of several hundred uncached tokens. For an agent call, whose prompt is mostly cached,
-  $+16\,n_c$ is not: ten chats on a replica add 160 tokens, a large share of a typical
-  uncached agent prompt (\cref{tab:workloads}). Agent calls therefore make way for chats,
+  $+16\,n_c$ is not: ten chats on a replica add 160 tokens, a large share of the new
+  tokens of a typical agent call. Agent calls therefore make way for chats,
   not the other way round.
 \end{itemize}
 The search puts the cost of separating the tiers on the tier whose budget is two to four
@@ -1320,11 +1324,8 @@ is new, and decodes a short answer.
 \begin{figure*}[t]
 \centering
 \includegraphics[width=\textwidth]{figures/fig_workload_dists.pdf}
-\caption{Input, uncached input and output lengths per request of (a) the ShareGPT chat
-pool and (b) the SWE-bench agent calls (log scale). Uncached input is the prompt minus
-the longest prefix it shares with an earlier request of the same conversation or
-session, i.e.\ the prefill work under ideal prefix caching and the quantity the routing
-feature $\Pfeat$ counts.
+\caption{Input and output lengths per request of (a) the ShareGPT chat pool and (b) the
+SWE-bench agent calls (log scale).
 \status{Rendered from the 300-request local pool; regenerate on the cluster with the
 4000-request paper pool: \texttt{python scripts/plot\_workload\_dists.py --chat
 \textasciitilde/sr\_sim/src/sharegpt-llama-3.1-8b-4000.jsonl --agent
@@ -1333,18 +1334,17 @@ workloads/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl}.}}
 \end{figure*}
 
 \begin{table}[t]
-\caption{Token statistics per request (mean / P50 / P99) of the two pools. Uncached:
-mean prompt tokens not covered by an earlier request's prefix.
+\caption{Token statistics per request (mean / P50 / P99) of the two pools.
 \status{Chat row from the 300-request pool; update with the 4000-request pool.}}
 \label{tab:workloads}
 \centering\small
 \resizebox{\columnwidth}{!}{%
-\begin{tabular}{lccc}
+\begin{tabular}{lcc}
 \toprule
-Application & Input & Uncached & Output \\
+Application & Input & Output \\
 \midrule
-Chat (ShareGPT)        & 857 / 732 / 2765   & 833 & 653 / 632 / 784 \\
-Agent call (SWE-bench) & 5651 / 5058 / 16267 & 593 & 161 / 115 / 825 \\
+Chat (ShareGPT)        & 857 / 732 / 2765   & 653 / 632 / 784 \\
+Agent call (SWE-bench) & 5651 / 5058 / 16267 & 161 / 115 / 825 \\
 \bottomrule
 \end{tabular}}
 \end{table}

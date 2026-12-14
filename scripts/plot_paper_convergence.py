@@ -61,8 +61,10 @@ def main():
                 best.append((r["sim"], f))
     n = rows[-1]["sim"]
 
-    plt.rcParams.update({"font.size": 7, "axes.edgecolor": INK2, "axes.linewidth": 0.6,
-                         "xtick.color": INK2, "ytick.color": INK2})
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import paper_style
+    paper_style.apply()
     fig, ax = plt.subplots(figsize=(3.25, 2.25))
     ax.scatter(*zip(*r0_pts), s=6, color=LIGHT, lw=0, zorder=2,
                label=f"candidate, rung 0 ({len(r0_pts)})")
@@ -81,13 +83,10 @@ def main():
                 textcoords="offset points", ha="right", va="bottom", color=C_SR, fontsize=6.5)
     ax.set_xlim(0, n * 1.01)
     ax.set_ylim(0, 100)
-    ax.grid(axis="y", color=GRID, lw=0.6, zorder=0)
-    ax.set_axisbelow(True)
-    for s in ("top", "right"):
-        ax.spines[s].set_visible(False)
     ax.set_xlabel("simulations finished")
     ax.set_ylabel("SLO attainment (%)")
-    ax.legend(loc="lower right", fontsize=6, handlelength=1.6, frameon=False)
+    ax.legend(loc="lower right", fontsize=6, handlelength=1.6, frameon=True, framealpha=0.9,
+              edgecolor=GRID, fancybox=False)
     fig.tight_layout()
     a.out.parent.mkdir(parents=True, exist_ok=True)
     for ext in ("pdf", "png"):

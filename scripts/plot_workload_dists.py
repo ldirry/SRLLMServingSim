@@ -2,18 +2,13 @@
 """Appendix figure + table: token-length distributions of the paper workloads.
 
 In the style of DistServe's Fig. 7: per application, the distribution of input and output
-tokens per request, plus the uncached (new) input tokens per request, which is what the
-routing feature P counts. Prints the LaTeX rows of the workload table (pool sizes after the
+tokens per request. Prints the LaTeX rows of the workload table (pool sizes after the
 train / test split, token statistics, and how often a pool item repeats in a 600 s window).
 
   python scripts/plot_workload_dists.py \\
       --chat ~/sr_sim/src/sharegpt-llama-3.1-8b-4000.jsonl \\
       --agent workloads/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl \\
       --out icml2027/figures/fig_workload_dists
-
-The chat-side "uncached" count uses the same rule as make_mixed_workload.py (longest
-prefix shared with one of the previous 50 pool requests), the agent side the previous
-call of the session (the first call: the prefix all sessions share).
 """
 from __future__ import annotations
 
@@ -36,16 +31,12 @@ from make_paper_workloads import BASE_RATE, CALLS_PER_SESSION, REGIMES  # noqa: 
 
 INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
 # Neutral inks only: blue / orange / aqua stay reserved for the routing policies.
-C_IN, C_NEW, C_OUT = "#4d4d4d", "#9c9c9c", "#191919"
+C_IN, C_OUT = "#4d4d4d", "#191919"
 
 
 def style():
-    plt.rcParams.update({
-        "font.size": 8, "axes.edgecolor": INK2, "axes.labelcolor": INK,
-        "xtick.color": INK2, "ytick.color": INK2, "axes.titlecolor": INK,
-        "axes.spines.top": False, "axes.spines.right": False, "axes.titlesize": 8,
-        "legend.frameon": False, "pdf.fonttype": 42,
-    })
+    import paper_style
+    paper_style.apply()
 
 
 def chat_stats(pool, window=50):
@@ -92,8 +83,6 @@ def panel(ax, series, title, bins):
     ax.set_xlim(bins[0], bins[-1])
     ax.set_xlabel("# tokens")
     ax.set_title(title)
-    ax.grid(axis="y", color=GRID, lw=0.6)
-    ax.set_axisbelow(True)
     ax.legend(loc="upper left", fontsize=7, handlelength=1.6)
 
 
@@ -113,11 +102,9 @@ def main():
     style()
     bins = np.logspace(1, np.log10(max(max(c_in), max(a_in)) * 1.05), 40)
     fig, axes = plt.subplots(1, 2, figsize=(6.75, 1.9), sharey=True)
-    panel(axes[0], [(c_in, "Input", C_IN, 1.2, "-"), (c_new, "Uncached input", C_NEW, 1.2, "--"),
-                    (c_out, "Output", C_OUT, 1.6, ":")],
+    panel(axes[0], [(c_in, "Input", C_IN, 1.2, "-"), (c_out, "Output", C_OUT, 1.6, ":")],
           f"(a) Chat: ShareGPT, {len(c_in):,} requests", bins)
-    panel(axes[1], [(a_in, "Input", C_IN, 1.2, "-"), (a_new, "Uncached input", C_NEW, 1.2, "--"),
-                    (a_out, "Output", C_OUT, 1.6, ":")],
+    panel(axes[1], [(a_in, "Input", C_IN, 1.2, "-"), (a_out, "Output", C_OUT, 1.6, ":")],
           f"(b) Agents: SWE-bench, {len(agent)} sessions / {len(a_in)} calls", bins)
     axes[0].set_ylabel("Fraction of requests")
     top = max(ax.get_ylim()[1] for ax in axes)
@@ -128,13 +115,12 @@ def main():
     print(f"wrote {a.out}.pdf/.png")
 
     # ---- table rows -------------------------------------------------------------------
-    def row(name, ins, new, outs):
+    def row(name, ins, outs):
         return (f"{name} & {statistics.mean(ins):.0f} / {pct(ins, 50):.0f} / {pct(ins, 99):.0f} & "
-                f"{statistics.mean(new):.0f} & "
                 f"{statistics.mean(outs):.0f} / {pct(outs, 50):.0f} / {pct(outs, 99):.0f} \\\\")
-    print("\n% app & input mean/p50/p99 & uncached mean & output mean/p50/p99")
-    print(row("Chat (ShareGPT)", c_in, c_new, c_out))
-    print(row("Agent call (SWE-bench)", a_in, a_new, a_out))
+    print("\n% app & input mean/p50/p99 & output mean/p50/p99")
+    print(row("Chat (ShareGPT)", c_in, c_out))
+    print(row("Agent call (SWE-bench)", a_in, a_out))
     print(f"% agents: {statistics.mean(a_calls):.1f} calls/session (min {min(a_calls)}, max {max(a_calls)}), "
           f"tool time mean {statistics.mean(a_tool):.1f} s / p50 {pct(a_tool, 50):.1f} s, "
           f"shared system prompt {common} tok")

@@ -50,12 +50,10 @@ METHODS = [  # (report label, legend name, color, marker)
 
 
 def style():
-    plt.rcParams.update({
-        "font.size": 8, "axes.edgecolor": INK2, "axes.labelcolor": INK,
-        "xtick.color": INK2, "ytick.color": INK2, "axes.titlecolor": INK,
-        "axes.spines.top": False, "axes.spines.right": False, "axes.titlesize": 8,
-        "legend.frameon": False, "pdf.fonttype": 42,
-    })
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import paper_style
+    paper_style.apply()
 
 
 def parse_grid(text: str) -> dict:
@@ -105,7 +103,6 @@ def plot_methods(ax, xs, series: dict, legend: bool):
 
 
 def target_line(ax):
-    ax.grid(axis="y", color=GRID, lw=0.6)
     ax.axhline(90, color=INK2, lw=0.8, ls=(0, (2, 2)), zorder=1)
     ax.set_ylim(0, 103)
     ax.set_yticks([0, 50, 90])
@@ -225,7 +222,6 @@ def fig_conv(runs: Path, out: Path, run_name: str = "run6_mix3_unseeded"):
                     color=INK2, fontsize=6.5)
     ax.set_xlim(0, t["n"] * 1.02)
     ax.set_ylim(0, 100)
-    ax.grid(axis="y", color=GRID, lw=0.6)
     ax.set_xlabel("simulations finished")
     ax.set_ylabel("SLO attainment (%)")
     ax.legend(loc="lower right", fontsize=6.5, handlelength=1.6)
@@ -277,7 +273,7 @@ def fig_goodput(out: Path):
     ymax = max(v if not isinstance(v, tuple) else v[1]
                for d in GOODPUT_RPS.values() for m in d.values() for v in m.values())
     for a, (share, data) in zip(axes, GOODPUT_RPS.items()):
-        a.grid(axis="y", color=GRID, lw=0.6, zorder=0)
+        a.grid(axis="x", visible=False)
         for k, (lab, name, col) in enumerate(METHODS_REAL):
             for g, model in enumerate(MODELS):
                 v = data.get(model, {}).get(lab)
@@ -302,11 +298,11 @@ def fig_goodput(out: Path):
     handles = [Patch(color=col) for _, _, col in METHODS_REAL]
     handles.append(Patch(facecolor="white", edgecolor=INK2, hatch="////", lw=0.6))
     fig.legend(handles, [m[1] for m in METHODS_REAL] + ["below lowest load"],
-               loc="upper center", ncol=3, fontsize=6.0, handlelength=1.1, columnspacing=0.8,
-               bbox_to_anchor=(0.55, 1.0))
+               loc="upper center", ncol=5, fontsize=5.6, handlelength=1.0, columnspacing=0.7,
+               handletextpad=0.35, bbox_to_anchor=(0.53, 1.0))
     fig.text(0.01, 0.0, "DRAFT: Llama-3.2-3B / Qwen3-14B without LOAD and PolyServe yet; "
              "Qwen3-30B-A3B not run.", fontsize=4.8, color=INK2)
-    fig.tight_layout(rect=(0, 0.025, 1, 0.88), h_pad=0.3)
+    fig.tight_layout(rect=(0, 0.025, 1, 0.955), h_pad=0.3)
     save(fig, out / "fig_goodput")
 
 
@@ -342,61 +338,12 @@ def fig_fidelity(out: Path):
     save(fig, out / "fig_fidelity")
 
 
-def load_tiers(path: Path):
-    """Per request of a mixed workload: (app, prompt toks, output toks, TTFT SLO, TPOT SLO)."""
-    rows = []
-    for line in path.read_text().splitlines():
-        d = json.loads(line)
-        app = d.get("app") or ("agent" if "session_id" in d else "chat")
-        for s in d.get("sub_requests", [d]):
-            if s.get("ttft_slo_ms") is None:
-                continue
-            rows.append((app, s["input_toks"], s["output_toks"], s["ttft_slo_ms"],
-                         s["tpot_slo_ms"]))
-    return rows
-
-
-def fig_teaser(wl: Path, out: Path):
-    """Figure 1(b): what the two tiers ask for (no results): per-request TTFT and TPOT SLO."""
-    import statistics as st
-    rows = load_tiers(wl)
-    tiers = [  # app, name, rule, face, edge, label position (TTFT s, TPOT ms)
-        ("chat", "chat (strict)", "TTFT 3x, TPOT 1.75x isolated", "white", INK, (0.215, 80)),
-        ("agent", "agent calls (loose)", "TTFT 6x, TPOT 4x isolated", "#9c9c9c", "#9c9c9c",
-         (0.215, 152)),
-    ]
-    fig, ax = plt.subplots(figsize=(2.6, 2.1))
-    for app, name, rule, face, edge, (lx, ly) in tiers:
-        r = [x for x in rows if x[0] == app]
-        ax.scatter([x[3] / 1000 for x in r], [x[4] for x in r], s=9, marker="s",
-                   facecolors=face, edgecolors=edge, linewidths=0.5, alpha=0.85,
-                   zorder=3 if app == "chat" else 2)
-        pin = st.median(x[1] for x in r)
-        pout = st.median(x[2] for x in r)
-        ax.text(lx, ly, f"{name}\n{rule}\nmedian {pin / 1000:.1f}k prompt / {pout:.0f} output tokens",
-                fontsize=5.5, color=INK, va="center", ha="left")
-    ax.set_xscale("log")
-    ax.set_xticks([0.25, 0.5, 1, 2, 4], ["0.25", "0.5", "1", "2", "4"])
-    ax.minorticks_off()
-    ax.set_xlim(0.2, 4.5)
-    ax.set_ylim(0, 175)
-    ax.set_yticks([0, 50, 100, 150])
-    ax.set_xlabel("TTFT SLO (s)")
-    ax.set_ylabel("TPOT SLO (ms)")
-    ax.grid(color=GRID, lw=0.5, zorder=0)
-    fig.text(0.01, 0.0, f"DRAFT: {wl.name}, old 120 s mix (same tier rules as the paper);\n"
-             "one square per request.", fontsize=4.8, color=INK2)
-    fig.tight_layout(rect=(0, 0.07, 1, 1))
-    save(fig, out / "fig_teaser_slo")
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--grid", default="current/current_slurm_output.txt")
     ap.add_argument("--runs", default="outputs/slo/sr")
     ap.add_argument("--out", default="icml2027/figures")
-    ap.add_argument("--tier-workload", default="workloads/slo/mix-L1-s3.jsonl")
     a = ap.parse_args()
     style()
     grid = parse_grid(Path(a.grid).read_text())
@@ -404,7 +351,6 @@ def main():
     fig_goodput(Path(a.out))
     fig_fidelity(Path(a.out))
     fig_conv(Path(a.runs), Path(a.out))
-    fig_teaser(Path(a.tier_workload), Path(a.out))
 
 
 if __name__ == "__main__":
