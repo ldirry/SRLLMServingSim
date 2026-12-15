@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Appendix figure + table: token-length distributions of the paper workloads.
+"""Setup figure + appendix table: token-length distributions of the paper workloads.
 
-In the style of DistServe's Fig. 7: per application, the distribution of input and output
+Like DistServe's Fig. 7: per application, the distribution of input and output
 tokens per request. Prints the LaTeX rows of the workload table (pool sizes after the
 train / test split, token statistics, and how often a pool item repeats in a 600 s window).
 
@@ -23,20 +23,18 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from matplotlib.colors import to_rgba  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import paper_style  # noqa: E402
 from make_mixed_workload import _lcp, in_test  # noqa: E402
 from make_paper_workloads import BASE_RATE, CALLS_PER_SESSION, REGIMES  # noqa: E402
 
-INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
-# Neutral inks only: blue / orange / aqua stay reserved for the routing policies.
-C_IN, C_OUT = "#4d4d4d", "#191919"
-
-
-def style():
-    import paper_style
-    paper_style.apply()
+INK, GRID = paper_style.INK, paper_style.GRID
+# Two hues of their own: blue / orange / aqua / gray stay reserved for the routing policies.
+C_IN, C_OUT = "#6a4fb3", "#b8860b"
 
 
 def chat_stats(pool, window=50):
@@ -74,16 +72,22 @@ def pct(xs, q):
     return float(np.percentile(xs, q))
 
 
-def panel(ax, series, title, bins):
-    for vals, label, color, lw, ls in series:
-        w = np.full(len(vals), 1.0 / len(vals))
-        ax.hist(vals, bins=bins, weights=w, histtype="step", color=color, lw=lw, ls=ls,
-                label=f"{label} (avg={statistics.mean(vals):.0f})")
+def panel(ax, ins, outs, title, bins):
+    """Filled histograms of input and output tokens, with their means in a box."""
+    for vals, color in ((ins, C_IN), (outs, C_OUT)):
+        kw = dict(bins=bins, weights=np.full(len(vals), 100.0 / len(vals)))
+        ax.hist(vals, histtype="stepfilled", color=color, alpha=0.28, lw=0, zorder=2, **kw)
+        ax.hist(vals, histtype="step", color=color, lw=1.2, zorder=3, **kw)
     ax.set_xscale("log")
     ax.set_xlim(bins[0], bins[-1])
-    ax.set_xlabel("# tokens")
-    ax.set_title(title)
-    ax.legend(loc="upper left", fontsize=7, handlelength=1.6)
+    ax.set_xticks([10, 100, 1000, 10000], ["10", "100", "1k", "10k"])
+    ax.set_xticks([], minor=True)
+    ax.set_xlabel("tokens per request (log scale)")
+    ax.set_title(title, fontweight="bold")
+    ax.text(0.04, 0.95, f"mean input {statistics.mean(ins):,.0f}\n"
+                        f"mean output {statistics.mean(outs):,.0f}",
+            transform=ax.transAxes, ha="left", va="top", fontsize=6.3, color=INK, zorder=5,
+            bbox=dict(boxstyle="round,pad=0.25", fc="white", ec=GRID, lw=0.6))
 
 
 def main():
@@ -99,20 +103,17 @@ def main():
     c_in, c_out, c_new = chat_stats(chat)
     a_in, a_out, a_new, a_tool, a_calls, common = agent_stats(agent)
 
-    style()
-    bins = np.logspace(1, np.log10(max(max(c_in), max(a_in)) * 1.05), 40)
-    fig, axes = plt.subplots(1, 2, figsize=(6.75, 1.9), sharey=True)
-    panel(axes[0], [(c_in, "Input", C_IN, 1.2, "-"), (c_out, "Output", C_OUT, 1.6, ":")],
-          f"(a) Chat: ShareGPT, {len(c_in):,} requests", bins)
-    panel(axes[1], [(a_in, "Input", C_IN, 1.2, "-"), (a_out, "Output", C_OUT, 1.6, ":")],
-          f"(b) Agents: SWE-bench, {len(agent)} sessions / {len(a_in)} calls", bins)
-    axes[0].set_ylabel("Fraction of requests")
-    top = max(ax.get_ylim()[1] for ax in axes)
-    axes[0].set_ylim(0, top * 1.6)       # headroom: the legends sit above the histograms
-    fig.tight_layout()
-    for ext in ("pdf", "png"):
-        fig.savefig(f"{a.out}.{ext}", dpi=200, bbox_inches="tight")
-    print(f"wrote {a.out}.pdf/.png")
+    paper_style.apply()
+    bins = np.logspace(1, np.log10(max(max(c_in), max(a_in)) * 1.15), 40)
+    fig, axes = plt.subplots(1, 2, figsize=(3.25, 1.65), sharey=True)
+    panel(axes[0], c_in, c_out, "Chat (ShareGPT)", bins)
+    panel(axes[1], a_in, a_out, "Agent calls (SWE-bench)", bins)
+    axes[0].set_ylabel("requests (%)")
+    axes[0].set_ylim(0, max(ax.get_ylim()[1] for ax in axes) * 1.3)   # room for the boxes
+    fig.tight_layout(pad=0.3, w_pad=0.6, rect=(0, 0, 1, 0.895))
+    paper_style.top_legend(fig, [Patch(fc=to_rgba(c, 0.28), ec=c, lw=1.2) for c in (C_IN, C_OUT)],
+                           ["input (prompt)", "output (answer)"])
+    paper_style.save(fig, a.out)
 
     # ---- table rows -------------------------------------------------------------------
     def row(name, ins, outs):

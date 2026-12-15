@@ -121,13 +121,13 @@ calls).}
 \caption{Every request of one run on the real cluster (Llama-3.1-8B, 50\,\% chat, at
 LMETRIC's 90\,\% knee), as its TTFT and TPOT over its SLOs; inside the square it meets
 both. Titles: SLO attainment over all requests.
-\status{Llama-3.1-8B, w600c50-L1-s3 (test content), real runs: \method{} job 10707, LOAD
+\status{Llama-3.1-8B, w600c50-L1-s3 (test content), real runs: \method{} job 10707, vLLM-LOAD
 from the baseline jobs (\texttt{current/teaser\_requests.csv}; LMETRIC on the same run:
 90.6\,\%, chat 82.1, agents 99.8). \method{} = \cref{tab:main}'s seed-3 run (99.1).}}
 \label{fig:teaser-slo}
 \end{subfigure}
 \caption{(a) Where a request goes decides how much of its prompt is cached and which
-requests share its batch. (b) vLLM's load balancer ignores the cache, so agent calls miss
+requests share its batch. (b) vLLM-LOAD, vLLM's load balancer, ignores the cache, so agent calls miss
 their TTFT, and it mixes the tiers, so most chat requests miss their TPOT. \method{} keeps
 the agents' prefixes and separates the tiers: it meets 99.7\,\% of chat and 98.4\,\% of
 agent SLOs.}
@@ -466,8 +466,8 @@ $\mathcal{O}=\{+,-,\times,\div_p,\sqrt{|\cdot|},\log(1+|\cdot|),(\cdot)^2\}$, wh
 protected division $\div_p$ returns 1 for a zero denominator (vocabulary in
 \cref{app:vocab}). Constants are not restricted to $\mathcal{C}$: a mutation rescales them
 continuously (\cref{sec:gp}). Trees have at most 19 nodes and depth 7, which keeps every
-candidate readable as one line. LMETRIC, $\Pfeat\times\BS$, has 3 nodes. The vLLM-style
-load balancer, $4\,N_{\text{wait}}+N_{\text{run}}$, is not in the space, since no feature
+candidate readable as one line. LMETRIC, $\Pfeat\times\BS$, has 3 nodes. vLLM-LOAD,
+$4\,N_{\text{wait}}+N_{\text{run}}$, is not in the space, since no feature
 separates waiting from running requests; we keep it as a baseline. The real router
 evaluates the same grammar, so any candidate deploys without code changes
 (\cref{app:deployment}).
@@ -564,7 +564,7 @@ candidate runs $W_0$ only. A candidate that finished rung $r$ is promoted to $W_
 soon as it ranks in the top $\lceil n_r/\eta\rceil$ of the $n_r$ candidates that have
 finished rung $r$, with $\eta=3$~\citep{li2018hyperband,li2020asha}. Promotions take
 priority over new candidates. A simulation that exceeds its time or memory limit counts
-as 0\,\% attainment. LMETRIC and the load balancer are simulated on every rung as
+as 0\,\% attainment. LMETRIC and vLLM-LOAD are simulated on every rung as
 references; they are never bred or ranked.
 
 \paragraph{Selection on the real cluster.}
@@ -601,7 +601,7 @@ per 1k prompt tokens (HTTP, tokenization, API server), an overhead per engine st
 sequence in the step (scheduling, sampling, detokenization), and a switch that makes a
 session's generated tokens uncached for its next call, since a replayed session's prompt
 contains the recorded, not the regenerated, output. The knobs are fitted by coordinate
-search to one real run of the two baselines, LOAD and LMETRIC, at loads x0.5--x1.25.
+search to one real run of two baselines, vLLM-LOAD and LMETRIC, at loads x0.5--x1.25.
 The loss sums normalized gaps in SLO attainment (per 5\,pp), median and P90 TTFT (log
 ratio per 0.15) and mean and P90 TPOT, per tier. Calibration never sees a searched
 expression. It reduces the mean gap between simulated and real attainment from
@@ -610,7 +610,7 @@ the paper's test workloads, which it never saw (\cref{tab:fidelity}).
 \status{CHECK, possible leak: the fit (job 10619/10620, \texttt{real\_10619.json}) used
 the old mix with seed 3, whose content is the held-out split. Five global timing
 constants fitted on baselines only, but a reviewer may ask. Cleaner: refit on a real
-LOAD + LMETRIC run of training content (seeds 0--2 or 5) before the paper search, or state
+vLLM-LOAD + LMETRIC run of training content (seeds 0--2 or 5) before the paper search, or state
 it in \cref{app:calibration}. Mitigation (job 10721): on the 600\,s paper workloads, which the fit never saw,
 the error is 2.0\,pp.}
 
@@ -688,14 +688,29 @@ budget refines it to 91.1\,\%. Dashed: LMETRIC and vLLM-LOAD on the same workloa
 Our deployment has $M=4$ replicas, each a vLLM engine on its own NVIDIA A40 (48\,GB). Every
 real-cluster result in the paper is measured on it, and the simulator models the same four
 replicas.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_workload_dists.pdf}
+\caption{Input and output lengths of the two applications. Agent calls carry much longer
+contexts than chat requests but decode much shorter answers.}
+\label{fig:workload-dists}
+\end{figure}
+
+\paragraph{Workloads.}
+We mix two applications published with LLMServingSim~\citep{cho2026llmservingsim2}: chat
+requests from ShareGPT~\citep{sharegptgpt4}, the strict tier, and coding-agent sessions from
+SWE-bench~\citep{jimenez2024swebench}, the loose tier. \Cref{fig:workload-dists} shows how
+different they are: a chat request is mostly decoding, while an agent call has a long
+context, most of it already cached if the call returns to its session's replica. Chat
+requests and agent sessions arrive as Poisson processes; within a session, the next call is
+sent one recorded tool time after the previous one completes. Output lengths are fixed to the
+trace, so every policy serves the same tokens. Each workload lasts 600\,s and has a strict
+(chat) share of 25, 50 or 75\,\%, at loads relative to the knee of that share. Pools,
+train/test split and replay are described in \cref{app:workloads,app:replay}.
+
 \status{\textbf{Hardware / serving}: 4$\times$A40, one vLLM (yaullm) engine per GPU,
 three Qwen3 and two Llama-3 models (one per A40; bf16, Qwen3-30B-A3B in FP8), prefix caching + chunked prefill, blitz-router with the policy patch.
-\textbf{Workloads}: the chat (ShareGPT) and agentic (SWE-bench sessions) workloads
-published with LLMServingSim, mixed into two tiers; Poisson arrivals (chat requests,
-agent session starts), agent calls closed-loop with recorded tool times; output lengths
-forced to the trace (min = max tokens), so every policy faces the same prefill and decode
-work (\cref{app:replay}); length distributions and pool reuse in \cref{app:workloads}; 600\,s windows;
-regimes = strict (chat) share 25 / 50 / 75\,\%; loads relative to each regime's LMETRIC knee.
 \textbf{Deployment vs.\ conditions} (\cref{sec:problem}): fixed $\mathcal{D}$ = 4$\times$A40,
 one replica per GPU, chat + SWE-bench agents, Poisson arrivals over 600\,s windows, the SLO
 rule below. Varied conditions $\theta$: five models, strict share 25 / 50 / 75\,\%, load
@@ -720,9 +735,21 @@ the appendix); per-tier attainment; P50/P99 TTFT and TPOT per tier.}
 goodput is $\approx$x1 by construction; on held-out seeds it is measured again (e.g.\
 x0.98 for w600c50 in the simulator). On the real cluster's test seeds LMETRIC's 90\,\%
 point is x1.00 / x0.93 / x0.92 at 25 / 50 / 75\,\%. Goodput is interpolated over
-x0.75 / x1 / x1.25 / x1.5 (x1 and x1.25: mean of seeds 3 and 4; x0.75 and x1.5: seed 3).
-\textbf{Baselines}: vLLM-LOAD, LMETRIC, PolyServe (re-implemented, latency model profiled on the
-A40s, SLO scale tuned on a training seed).}
+x0.75 / x1 / x1.25 / x1.5 (x1 and x1.25: mean of seeds 3 and 4; x0.75 and x1.5: seed 3).}
+
+\paragraph{Baselines.}
+\textbf{vLLM-LOAD} is the load balancer vLLM uses across its data-parallel replicas: a
+request goes to the replica with the lowest $4\,N_{\text{wait}}+N_{\text{run}}$, where
+$N_{\text{wait}}$ and $N_{\text{run}}$ are the waiting and running requests on a
+replica~\citep{vllmdp}. It uses neither the prefix cache nor the SLOs. Our replicas are
+separate vLLM servers behind one router, so the router computes the score; its
+implementation, from LMETRIC's open-source router, also counts waiting requests in the second
+term ($5\,N_{\text{wait}}+N_{\text{run}}$). \textbf{LMETRIC} routes by
+$\Pfeat\times\BS$~\citep{zhang2026lmetric}. \textbf{PolyServe}~\citep{zhu2025polyserve} is
+not open source; following LMETRIC's re-implementation, we predict each replica's TTFT and
+TPOT with a latency model profiled on our GPUs and pick the most loaded replica predicted to
+meet the request's SLO, or the least loaded one if there is none. Its SLO scale is tuned on
+a training seed.
 
 \begin{table}[t]
 \caption{Models and SLOs in the evaluation. Every model runs as four data-parallel
@@ -1250,10 +1277,10 @@ step and per sequence in it (scheduling, input preparation, sampling, detokeniza
 whether a session's generated tokens are reusable by its next call. They are not: a
 replayed session's next prompt contains the recorded output, not the one the engine just
 generated, so the real engine prefills it again. The knobs are fitted by coordinate search
-to one real run of LOAD and LMETRIC (\cref{sec:fitness}).
+to one real run of vLLM-LOAD and LMETRIC (\cref{sec:fitness}).
 
 \begin{table}[h]
-\caption{Calibration knobs, fitted to a real Llama-3.1-8B run of LOAD and LMETRIC on the
+\caption{Calibration knobs, fitted to a real Llama-3.1-8B run of vLLM-LOAD and LMETRIC on the
 real cluster and used by every search in the paper.
 \status{\texttt{configs/calibration/real\_10619.json}, job 10620.}}
 \label{tab:calib-knobs}
@@ -1318,27 +1345,14 @@ x1.5  & 55.2 & 54.8 & 64.6 & 60.0 \\
 \section{Workloads}
 \label{app:workloads}
 A workload mixes two applications, chat (strict tier) and coding agents (loose tier).
-\Cref{fig:workload-dists} shows the token-length distributions of both pools and
+\Cref{fig:workload-dists} in \cref{sec:setup} shows the token-length distributions of both pools and
 \cref{tab:workloads} their statistics. The two differ in exactly the way that makes routing
 hard: a chat request brings all of its prompt as new prefill work and decodes a long
 answer, while an agent call carries a long, growing context of which only a small part
 is new, and decodes a short answer.
 
-\begin{figure*}[t]
-\centering
-\includegraphics[width=\textwidth]{figures/fig_workload_dists.pdf}
-\caption{Input and output lengths per request of (a) the ShareGPT chat pool and (b) the
-SWE-bench agent calls (log scale).
-\status{Rendered from the 300-request local pool; regenerate on the cluster with the
-4000-request paper pool: \texttt{python scripts/plot\_workload\_dists.py --chat
-\textasciitilde/sr\_sim/src/sharegpt-llama-3.1-8b-4000.jsonl --agent
-workloads/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl}.}}
-\label{fig:workload-dists}
-\end{figure*}
-
 \begin{table}[t]
-\caption{Token statistics per request (mean / P50 / P99) of the two pools.
-\status{Chat row from the 300-request pool; update with the 4000-request pool.}}
+\caption{Token statistics per request (mean / P50 / P99) of the two pools.}
 \label{tab:workloads}
 \centering\small
 \resizebox{\columnwidth}{!}{%
@@ -1346,7 +1360,7 @@ workloads/swe-bench-qwen3-30b-a3b-50-sps0.2.jsonl}.}}
 \toprule
 Application & Input & Output \\
 \midrule
-Chat (ShareGPT)        & 857 / 732 / 2765   & 653 / 632 / 784 \\
+Chat (ShareGPT)        & 1040 / 998 / 2159  & 646 / 628 / 811 \\
 Agent call (SWE-bench) & 5651 / 5058 / 16267 & 161 / 115 / 825 \\
 \bottomrule
 \end{tabular}}
@@ -1358,9 +1372,12 @@ tokenized with the Llama-3.1 tokenizer by LLMServingSim's generator: each conver
 is split into turns, a request's input is the running context plus the current prompt and
 its output the recorded reply, so later turns of a conversation share the earlier ones as
 a prefix. As in the published generator, turns need $\geq$256 input and $\geq$512 output
-tokens. LLMServingSim publishes 300 requests; we extend the pool to 4000 with the same
-generator settings (the first 300 requests are identical), so that no window draws a chat
-request twice from the training content.
+tokens. LLMServingSim publishes 300 requests; with the same generator settings we extract every
+turn of its 5{,}000 source conversations that passes these limits, 1{,}256 requests from 949
+conversations (the first 300 requests are identical). The split leaves 865 requests for
+training and 391 for testing.
+\status{CHECK on the cluster: \texttt{wc -l} of the pool = 1256 (the file name says 4000, the
+number asked for).}
 \status{unfiltered pool as an ablation (optional).}
 
 \subsection{Agents: SWE-bench Sessions}
@@ -1377,22 +1394,19 @@ Each workload draws its chat requests and agent sessions from its split of the p
 (\cref{app:split}) in pool order, starting at a seed-dependent offset, and wraps around
 when the window needs more items than the pool holds. Every reuse of an item gets its
 token ids shifted to a fresh range, so a copy never hits the prefix cache of another copy;
-only the shared agent system prompt stays shared. Chat requests repeat at most once: a test window
-wraps around the $\approx$1{,}200 held-out chat requests only at 50\,\% strict share
-and x1.5, and at 75\,\% from x1 on. Agent sessions repeat more: the
-held-out split has 17 sessions, so a test window at 25\,\% strict share replays each
-about 7$\times$ at x1 and 10$\times$ at x1.5 (\cref{tab:pool-reuse}). Since the router
+only the shared agent system prompt stays shared. The held-out split has 391 chat requests
+and 17 agent sessions, so a test window repeats them (\cref{tab:pool-reuse}): at x1, each
+chat request 1.5--3.5$\times$ and each agent session 1.8--6.8$\times$, depending on the
+strict share. Since the router
 sees only token counts and tier counts, never content, a repeat matters only through
-the length distribution, which these 17 sessions define; the distribution of
-\cref{fig:workload-dists} is therefore what a deployment with this agent population
-looks like, and a different agent population is a different deployment
+the length distribution, which these requests and sessions define; the distribution of
+\cref{fig:workload-dists} is therefore what a deployment with this population
+looks like, and a different population is a different deployment
 (\cref{sec:problem}).
-\status{CHECK the held-out chat pool size ($\approx$1200) on the cluster: printed by
-plot\_workload\_dists.py.}
 
 \begin{table}[t]
 \caption{Items per 600\,s test window and how often each held-out item appears
-(chat: $\approx$1{,}200 requests, agents: 17 sessions). Loads relative to the regime's knee.}
+(chat: 391 requests, agents: 17 sessions). Loads relative to the regime's knee.}
 \label{tab:pool-reuse}
 \centering\small
 \resizebox{\columnwidth}{!}{%
@@ -1400,9 +1414,9 @@ plot\_workload\_dists.py.}
 \toprule
 Strict share & Load & Chat requests & Agent sessions \\
 \midrule
-25\,\% & x1 / x1.5    & 581 / 871 (0.5 / 0.7$\times$)   & 116 / 174 (6.8 / 10.2$\times$) \\
-50\,\% & x1 / x1.5    & 1042 / 1562 (0.9 / 1.3$\times$) & 69 / 104 (4.1 / 6.1$\times$) \\
-75\,\% & x1 / x1.5    & 1372 / 2057 (1.1 / 1.7$\times$) & 30 / 46 (1.8 / 2.7$\times$) \\
+25\,\% & x1 / x1.5    & 581 / 871 (1.5 / 2.2$\times$)   & 116 / 174 (6.8 / 10.2$\times$) \\
+50\,\% & x1 / x1.5    & 1042 / 1562 (2.7 / 4.0$\times$) & 69 / 104 (4.1 / 6.1$\times$) \\
+75\,\% & x1 / x1.5    & 1372 / 2057 (3.5 / 5.3$\times$) & 30 / 46 (1.8 / 2.7$\times$) \\
 \bottomrule
 \end{tabular}}
 \end{table}
