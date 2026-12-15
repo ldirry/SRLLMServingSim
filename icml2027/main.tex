@@ -92,7 +92,7 @@ the top candidates on the real cluster.
 $(\Pfeat+16\Nstr+\Nloose)(\BS+2\Nstr+\Nloose)$, keeps LMETRIC's product of cache-aware
 prefill cost and batch size but counts requests of the other tier two to three times in the
 batch, so chat requests avoid agent-heavy replicas and agent calls yield to chats; on
-4$\times$A40 (Llama-3.1-8B) it raises SLO attainment by 7.4--19.0\,pp (mean 14.7) over
+a real GPU cluster (Llama-3.1-8B) it raises SLO attainment by 7.4--19.0\,pp (mean 14.7) over
 LMETRIC and goodput by 18--26\,\% (23--46\,\% when every tier must meet the target), on
 held-out conversations and sessions.
 (5) Searched once, it transfers to a tier mix it never saw (50\,\%: +19.0\,pp) [and to four
@@ -204,7 +204,7 @@ search~\citep{romeraparedes2024funsearch,novikov2025alphaevolve,cheng2025barbari
 which keeps every candidate interpretable and a full search within hours on one CPU node,
 and it closes the gap between simulator and hardware with an explicit validation step.
 
-On a cluster of four NVIDIA A40 GPUs serving chat~\citep{sharegptgpt4} and agentic
+On a real GPU cluster serving chat~\citep{sharegptgpt4} and agentic
 SWE-bench traffic, \method{} raises SLO attainment by 7.4--19.0\,pp and goodput by
 18--26\,\% over LMETRIC, and the expression it finds explains why: it keeps LMETRIC's
 product of cache-aware prefill cost and batch size, but counts a request of the other SLO
@@ -216,20 +216,24 @@ costs about 160 CPU-hours on one node and 12 GPU-hours of validation (\cref{tab:
 other four models.}
 
 \begin{table}[t]
-\caption{Existing routing scores written as symbolic expressions (lower score wins).
-PolyServe is not a single expression: it predicts each replica's TTFT and TPOT with a
-profiled latency model and routes by tier.}
+\caption{Existing routing scores (lower score wins). ``L'' denotes load-aware, ``C''
+prefix-cache-aware and ``S'' SLO-aware. PolyServe is not a single expression: it predicts
+each replica's TTFT and TPOT with a profiled latency model. It does not use prefix hits; the
+re-implementation we compare against does, in its TTFT prediction. \method{} has no
+fixed score: it searches an expression $e^\star$ for each deployment
+(\cref{sec:discovered} shows one).}
 \label{tab:existing}
 \centering\small
 \resizebox{\columnwidth}{!}{%
-\begin{tabular}{lccl}
+\begin{tabular}{@{}lcccl@{}}
 \toprule
-Method & SLO-aware & Cache-aware & Score $S$ \\
+Method & L & C & S & Routing score \\
 \midrule
-LOAD (shortest queue) & -- & -- & $4\,N_{\text{wait}} + \BS$ \\
-LMETRIC & -- & \checkmark & $\Pfeat \times \BS$ \\
-PolyServe & \checkmark & -- & latency model per tier \\
-\method{} (ours) & \checkmark & \checkmark & $(\Pfeat+16\Nstr+\Nloose)(\BS+2\Nstr+\Nloose)$ \\
+vLLM-LOAD~\citep{kwon2023vllm} & \checkmark & -- & -- & $4\,N_{\text{wait}} + N_{\text{run}}$ \\
+LMETRIC~\citep{zhang2026lmetric} & \checkmark & \checkmark & -- & $\Pfeat \times \BS$ \\
+PolyServe~\citep{zhu2025polyserve} & \checkmark & -- & \checkmark & fullest replica predicted to meet SLO \\
+\midrule
+\method{} (ours) & \checkmark & \checkmark & \checkmark & searched: $e^\star(\Pfeat,\BS,\Nstr,\Nsame,\Nloose)$ \\
 \bottomrule
 \end{tabular}}
 \end{table}
@@ -245,7 +249,7 @@ PolyServe & \checkmark & -- & latency model per tier \\
   successive halving, and a simulator calibrated to the real cluster. A short validation on
   the real cluster makes the final choice (\cref{sec:gp,sec:fitness}). One search costs
   about 160 CPU-h and 12 GPU-h.
-\item \textbf{Results.} On a 4$\times$A40 cluster serving chat and agentic SWE-bench
+\item \textbf{Results.} On a real GPU cluster serving chat and agentic SWE-bench
   traffic, the discovered policy raises SLO attainment by 7.4--19.0\,pp and goodput by
   18--26\,\% over LMETRIC on held-out workloads (\cref{sec:main}). We analyze which terms
   the search keeps and when tier-aware routing pays off (\cref{sec:analysis}).
@@ -537,11 +541,11 @@ random tree $g$ of depth $\le 3$ over the tier counts and $\BS$ added to the bat
 Because many expressions define the same policy (\cref{sec:space}), we compare candidates
 by their decisions, not their syntax. A fixed bank $\Sigma$ holds 600 synthetic routing
 situations, each an arriving request (random tier, log-uniform prompt length between 32 and
-24k tokens) and four replicas with random numbers of chat and agent requests, queued
+24k tokens) and $M$ replicas with random numbers of chat and agent requests, queued
 prefill and prefix hits. The signature of $e$ is the set of replicas it ranks first in
 every situation,
 \begin{equation}
-\sigma(e)=\Big(\arg\min_{i\in\{1,\dots,4\}} e\big(\mathbf{x}_i(s)\big)\Big)_{s\in\Sigma},
+\sigma(e)=\Big(\arg\min_{i\in\{1,\dots,M\}} e\big(\mathbf{x}_i(s)\big)\Big)_{s\in\Sigma},
 \label{eq:signature}
 \end{equation}
 with ties kept as sets. A candidate is simulated only if its signature is new. Candidates
@@ -576,14 +580,14 @@ arrival seed, at both training shares and both loads. The finalists are compared
 each other, on identical workloads, so no baseline run is needed; we run LMETRIC on the
 same workloads only to report it (\cref{tab:expressions}). The finalist with the
 highest attainment becomes \method{}; when two finalists are within 0.5\,pp, the
-simulator's ranking decides. Validation costs 12 serving runs, about 3 hours of the four-GPU cluster (12 GPU-hours). Test
+simulator's ranking decides. Validation costs 12 serving runs, about 12 GPU-hours in our setup. Test
 workloads are never used for any choice.
 
 \subsection{Fitness on a Calibrated Simulator}
 \label{sec:fitness}
 \paragraph{Simulator.}
 Fitness is measured on LLMServingSim~\citep{cho2024llmservingsim,cho2026llmservingsim2},
-configured as the real cluster: four replicas of the model, one per A40, with the KV-cache
+configured as the real cluster: $M$ replicas of the model, one per GPU, with the KV-cache
 capacity, prefix caching and chunked prefill of the real engines. The simulator's router
 computes the same features and evaluates the same grammar as the real router, and it
 replays the same workload files as the real client: arrival times, prompts as token
@@ -681,6 +685,9 @@ budget refines it to 91.1\,\%. Dashed: LMETRIC and vLLM-LOAD on the same workloa
 
 \subsection{Setup}
 \label{sec:setup}
+Our deployment has $M=4$ replicas, each a vLLM engine on its own NVIDIA A40 (48\,GB). Every
+real-cluster result in the paper is measured on it, and the simulator models the same four
+replicas.
 \status{\textbf{Hardware / serving}: 4$\times$A40, one vLLM (yaullm) engine per GPU,
 three Qwen3 and two Llama-3 models (one per A40; bf16, Qwen3-30B-A3B in FP8), prefix caching + chunked prefill, blitz-router with the policy patch.
 \textbf{Workloads}: the chat (ShareGPT) and agentic (SWE-bench sessions) workloads
@@ -757,7 +764,7 @@ Llama-3.1-8B  & bf16 & 316 / 50 & 500 / 117 & 0.97 / 0.87 / 0.76 \\
 \label{sec:main}
 \begin{table*}[t]
 \caption{SLO attainment (\%, higher is better) of routing policies on the real
-4$\times$A40 cluster (one engine per GPU) for three Qwen3 and two Llama-3 models.
+cluster (one engine per GPU) for three Qwen3 and two Llama-3 models.
 Strict share: fraction of requests in the strict (chat) tier; the rest are agentic
 SWE-bench calls. Held-out seeds and content; mean over x1 and x1.25 of each regime's
 LMETRIC knee. Best per column and strict share in bold. The search trains on 25 and
@@ -868,7 +875,7 @@ figure in the appendix.}}
 \centering
 \includegraphics[width=\columnwidth]{figures/fig_goodput.pdf}
 \caption{Goodput: the highest request rate per GPU at which $\geq$90\,\% of requests meet
-their SLO, per model and strict share, on the real 4$\times$A40 cluster (held-out
+their SLO, per model and strict share, on the real cluster (held-out
 workloads; interpolated between the tested loads, x0.75--x1.5 of each model's LMETRIC
 knee). Hatched: below the lowest tested load.
 \status{Real data: Llama-3.1-8B (job 10707 + stage 1/2 baselines), Qwen3-8B (10715 +
@@ -1163,7 +1170,7 @@ Parsimony $\lambda$ & 0.02\,pp per node \\
  & subtree mutation 12, point mutation 12, tier template 12, hoist 5 \\
 Constant mutation & $c\gets c\,e^{\epsilon}$, $\epsilon\sim\mathcal{N}(0,0.7^2)$ \\
 Subtree mutation & random tree of depth $\le 3$ \\
-Deduplication bank $\Sigma$ & 600 situations, 4 replicas each, fixed seed \\
+Deduplication bank $\Sigma$ & 600 situations, $M=4$ replicas each, fixed seed \\
 \midrule
 \multicolumn{2}{l}{\emph{Budget and selection}} \\
 Time budget $T$ & 330\,min wall clock \\
@@ -1247,7 +1254,7 @@ to one real run of LOAD and LMETRIC (\cref{sec:fitness}).
 
 \begin{table}[h]
 \caption{Calibration knobs, fitted to a real Llama-3.1-8B run of LOAD and LMETRIC on the
-4$\times$A40 cluster and used by every search in the paper.
+real cluster and used by every search in the paper.
 \status{\texttt{configs/calibration/real\_10619.json}, job 10620.}}
 \label{tab:calib-knobs}
 \centering\small
@@ -1438,7 +1445,7 @@ run-to-run noise.}
 \subsection{Limitations}
 \textbf{Scope of the claims.} \method{} is a procedure that finds a routing policy for one
 deployment (\cref{def:deployment}). We test the policy it finds for one deployment
-(4$\times$A40, one replica per GPU, chat and agentic SWE-bench traffic, Poisson arrivals,
+(the cluster of \cref{sec:setup}, one replica per GPU, chat and agentic SWE-bench traffic, Poisson arrivals,
 our SLO rule) on other models, tier mixes and loads within that deployment. We make no
 claim that this expression suits other hardware, cluster sizes, applications or SLO rules;
 for those the search must be run again. The search is calibrated on one model; the transfer

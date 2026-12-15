@@ -11,13 +11,23 @@
 #           (LOAD, LMETRIC, SymRoute #188; seed 3, 3 shares x 4 loads) with the new calibration
 #           and without, against the real CSVs (the DistServe-style accuracy table)
 #
-# The search itself (part 2, same setup as #188's: w600c25 + w600c75, x1 / x1.25, seeds 0-2,
-# then the top 3 validated on seed 5) comes after C, once the calibration looks right.
+# Part 2, once C's calibration looks right: the search itself, with #188's settings
+# (submit_sr_hints.sh) on this model's simulator, workloads and calibration. Three jobs:
+#
+#   S  CPU  scripts/sr_search.py: w600c25 + w600c75, x1 / x1.25, seeds 0-2, 330 min (~6 h)
+#   V  GPU  after S (deploy/real/run_validation.sh): its top 3 + LMETRIC (report only) on
+#           validation seed 5, both shares, x1 / x1.25 (16 runs, ~4 h) -> selected.txt
+#   T  GPU  submitted by hand after V (deploy/real/run_model.sh PART=test): the selected
+#           expression on the test seeds, every share and load (18 runs, ~4.5 h), as label
+#           srnew next to LOAD, LMETRIC, PolyServe and the Llama-found SymRoute (symroute)
 #
 #   bash deploy/sim/submit_sr_model.sh setup [tag]     # login node, once: image, workloads,
 #                                                      # cluster config (needs internet)
 #   bash deploy/sim/submit_sr_model.sh submit [tag]    # P, and C queued after it
 #   bash deploy/sim/submit_sr_model.sh collect [tag]   # paste the output
+#   bash deploy/sim/submit_sr_model.sh search [tag]    # S, and V queued after it
+#   bash deploy/sim/submit_sr_model.sh test [tag]      # T, once V's selection looks right
+#   bash deploy/sim/submit_sr_model.sh collect-search [tag]   # S, V and T; paste the output
 #
 # tag = qwen3-8b (default) | qwen3-14b | llama3.2-3b | qwen3-30b-a3b (as submit_model.sh)
 set -euo pipefail
@@ -163,9 +173,108 @@ collect() {
   fi
 }
 
+job_of() { awk -v n="$1" '$1 == n {print $2}' "$2" 2>/dev/null | tail -1 || true; }
+SJOBS=$OUT/search_jobs.txt
+TRAIN_REGIMES="w600c25 w600c75"
+
+search() {
+  local C cal rg L s k S V
+  if [ -s "$SJOBS" ] && [ "${FORCE:-0}" != 1 ]; then
+    echo "already submitted:"; cat "$SJOBS"; echo "('$0 collect-search $TAG', or FORCE=1 for a new search)"; exit 1
+  fi
+  # the calibration fitted on this model (job C), never Llama's
+  C=$(job_of C "$OUT/jobs.txt"); cal=${CALIBRATION:-outputs/cluster/$C/calib/best.json}
+  [ -s "$cal" ] || { echo "no calibration $cal: job C has not finished" >&2; exit 1; }
+  [ -s "$CLUSTER_CONFIG" ] || { echo "no $CLUSTER_CONFIG: bash $0 setup $TAG" >&2; exit 1; }
+  [ -s "profiler/perf/A40/$MODEL_ID/bf16/meta.yaml" ] || { echo "no kernel profile of $MODEL_ID" >&2; exit 1; }
+  [ -s "$MODEL_DIR/config.json" ] || { echo "no model in $MODEL_DIR" >&2; exit 1; }
+  for f in iso.json knees.json; do [ -s "$MW/$f" ] || { echo "no $MW/$f" >&2; exit 1; }; done
+  for k in lmetric srnew; do
+    [ -x "$WORK/bin/router-$k" ] || { echo "no $WORK/bin/router-$k: bash deploy/real/run_real_eval.sh setup" >&2; exit 1; }
+  done
+  for rg in $TRAIN_REGIMES; do for L in 1 1.25; do
+    for s in 0 1 2 3 4; do
+      [ -s "$SIM_WL_DIR/$rg-L$L-s$s.jsonl" ] || { echo "missing $SIM_WL_DIR/$rg-L$L-s$s.jsonl: bash $0 setup $TAG" >&2; exit 1; }
+    done
+    cmp -s "$SIM_WL_DIR/$rg-L$L-s5.jsonl" "$MW/workloads/$rg-L$L-s5.jsonl" \
+      || { echo "validation workload $rg-L$L-s5.jsonl missing in $MW/workloads or different: bash $0 setup $TAG" >&2; exit 1; }
+  done; done
+  mkdir -p "$OUT"
+  # held-out simulator table (seeds 3-4): report only, with the Llama-found SymRoute (sr188)
+  S=$(STAGES=sr WL_SET=paper PAPER_REGIMES="$TRAIN_REGIMES" PAPER_CHAT_POOL="$(basename "$POOL")" \
+      LOADS="1 1.25" CAL_SEED=3 VAL_SEED=4 CALIBRATION="$cal" CLUSTER_CONFIG="$CLUSTER_CONFIG" \
+      SIM_WL_DIR="$SIM_WL_DIR" SR_SEED_SET=hints SR_BUDGET_MIN="${SR_BUDGET_MIN:-330}" \
+      JOBS="${SR_JOBS:-28}" SR_SEED="${SR_SEED:-0}" HOLDOUT_REFS=sr188 CHAIN_REAL=0 \
+      sbatch --parsable --export=ALL --job-name="$TAG-sr" --time="${TIME_SR:-10:00:00}" deploy/sim/run_sim_sr.sh)
+  printf 'S %s\n' "$S" > "$SJOBS"
+  V=$(SR_DIR="$REPO/outputs/cluster/$S/sr" VAL_REGIMES="$TRAIN_REGIMES" VAL_LOADS="1 1.25" VAL_SEED=5 \
+      VAL_TOP=top VAL_EXTRA=lmetric VAL_REF_JOBS= VAL_REF_LABELS= PAPER_CHAT_POOL="$POOL" \
+      MODEL_ID="$MODEL_ID" MODEL_DIR="$MODEL_DIR" SERVED_NAME="$TAG" MAX_MODEL_LEN="${MAX_MODEL_LEN:-40960}" \
+      CALIBRATE=0 ISO_MODEL="$MW/iso.json" PAPER_KNEES="$MW/knees.json" WL_DIR="$MW/workloads" \
+      SLO_SOURCE="the isolated-latency model of $TAG fitted on the A40s" \
+      sbatch --parsable --export=ALL --job-name="$TAG-val" --dependency=afterok:"$S" deploy/real/run_validation.sh)
+  printf 'V %s\n' "$V" >> "$SJOBS"
+  echo "CPU job $S: SR search for $MODEL_ID (calibration $cal)"
+  echo "GPU job $V (after $S): top 3 + lmetric on seed 5, 16 runs, then the selection"
+  echo "progress: tail -2 outputs/cluster/$S/sr/progress.log; results: bash $0 collect-search $TAG"
+}
+
+test_job() {
+  local S V sr sel rg T
+  S=$(job_of S "$SJOBS"); V=$(job_of V "$SJOBS"); sr=$REPO/outputs/cluster/$S/sr
+  [ -n "$S" ] && [ -n "$V" ] || { echo "no search submitted for $TAG: bash $0 search $TAG" >&2; exit 1; }
+  if [ -n "$(job_of T "$SJOBS")" ] && [ "${FORCE:-0}" != 1 ]; then
+    echo "test already submitted ($(job_of T "$SJOBS")); FORCE=1 submits again and skips finished steps" >&2; exit 1
+  fi
+  [ -s "$sr/selected.txt" ] && [ -s "$sr/selection.json" ] || { echo "no $sr/selected.txt: validation $V has not finished" >&2; exit 1; }
+  grep -q -- "-$V\"" "$sr/selection.json" || { echo "$sr/selection.json is not from validation job $V" >&2; exit 1; }
+  for rg in $REGIMES_ALL; do [ -d "$MW/final-$rg" ] || { echo "no $MW/final-$rg (submit_model.sh b)" >&2; exit 1; }; done
+  sel=$OUT/selected_$S.txt
+  cp "$sr/selected.txt" "$sel"
+  if [ "$(tr -d ' \n' < "$sel")" = "$(tr -d ' \n' < "$SYMROUTE_EXPR_FILE")" ]; then
+    echo "the search found the Llama expression again; its test runs already exist (label symroute)"; exit 0
+  fi
+  T=$(PART="test" MODEL_ID="$MODEL_ID" MODEL_TAG="$TAG" MODEL_DIR="$MODEL_DIR" REGIMES="$REGIMES_ALL" \
+      SYMROUTE_EXPR_FILE="$SYMROUTE_EXPR_FILE" SR_EXPR_FILE="$REPO/$sel" SR_TAG="sr$S" PAPER_CHAT_POOL="$POOL" \
+      sbatch --parsable --export=ALL --job-name="$TAG-test" --time="${TIME_TEST:-08:00:00}" deploy/real/run_model.sh)
+  printf 'T %s\n' "$T" >> "$SJOBS"
+  echo "GPU job $T: $(cat "$sel")"
+  echo "  as srnew on 25 / 50 / 75 %: x1 / x1.25 seeds 3-4, then x0.75 / x1.5 seed 3 (18 runs, ~4.5 h)"
+  echo "  results: bash $0 collect-search $TAG"
+}
+
+collect_search() {
+  [ -s "$SJOBS" ] || { echo "no search submitted for $TAG" >&2; exit 1; }
+  local S V T sr k rg d
+  S=$(job_of S "$SJOBS"); V=$(job_of V "$SJOBS"); T=$(job_of T "$SJOBS"); sr=outputs/cluster/$S/sr
+  echo "# SR search for $TAG ($MODEL_ID), collected $(date '+%F %T')"
+  sacct -X -j "$(awk '{print $2}' "$SJOBS" | paste -sd, -)" --format=JobID,JobName%18,State,Elapsed,ExitCode 2>/dev/null || squeue -u "$USER"
+  echo; echo "## S: search ($sr)"
+  tail -3 "$sr/progress.log" 2>/dev/null || { echo "(not started)"; tail -5 "sr_sim_$S.out" "sr_sim_$S.err" 2>/dev/null || true; }
+  [ -s "$sr/search_stats.json" ] && { tr -d '\n ' < "$sr/search_stats.json"; echo; }
+  for k in 1 2 3; do [ -s "$sr/top$k.txt" ] && echo "top$k: $(head -1 "$sr/top$k.txt")"; done
+  [ -s "$sr/leaderboard.txt" ] && { echo; echo "### leaderboard (top 10)"; head -11 "$sr/leaderboard.txt"; }
+  [ -s "$sr/final.txt" ] && { echo; echo "### simulator, test seeds (report only)"; cat "$sr/final.txt"; }
+  echo; echo "## V: validation on the GPUs (seed 5)"
+  if [ -s "$sr/selection.md" ]; then cat "$sr/selection.md"
+  else tail -5 "sr_val_$V.out" "sr_val_$V.err" 2>/dev/null || echo "(not started)"; fi
+  [ -n "$T" ] || { [ -s "$sr/selection.md" ] && echo && echo "next: bash $0 test $TAG"; return 0; }
+  echo; echo "## T: test (srnew = searched on $TAG, symroute = searched on Llama-3.1-8B)"
+  grep -E '^(==|!!|srnew|test done)' "sr_model_$T.out" 2>/dev/null || echo "(not started)"
+  for rg in $REGIMES_ALL; do
+    d=$MW/final-sr$S-$rg
+    [ -s "$d/report.md" ] || continue
+    echo; echo "### $rg: $d"
+    awk '/^## SLOs from/{f=1; print; next} f && /^## /{exit} f' "$d/report.md"
+  done
+}
+
 case $MODE in
   setup) setup ;;
+  search) search ;;
+  test) test_job ;;
+  collect-search) collect_search ;;
   submit) submit ;;
   collect) collect ;;
-  *) echo "usage: $0 [setup|submit|collect] [tag]" >&2; exit 1 ;;
+  *) echo "usage: $0 [setup|submit|collect|search|test|collect-search] [tag]" >&2; exit 1 ;;
 esac

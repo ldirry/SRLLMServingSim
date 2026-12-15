@@ -21,6 +21,7 @@
 #      VAL_TOP (top; val = scripts/distinct_top.py: top 3 distinct structures),
 #      VAL_EXTRA (e.g. "lmetric srnew": more policies next to c1-c3; report only, never
 #        selected; srnew needs SR_EXPR_FILE),
+#      WL_DIR + MODEL_ID, ISO_MODEL, PAPER_KNEES ... (another model: submit_sr_model.sh search),
 #      VAL_REF_JOBS / VAL_REF_LABELS (earlier jobs on the same workloads whose CSVs of these
 #        labels are shown too, e.g. 10704 / srtier)
 set -euo pipefail
@@ -63,7 +64,7 @@ done
 echo "== selection over: $runs${refruns:+ (references also from$refruns)}"
 # shellcheck disable=SC2086
 "$HOME/sr_real/venv/bin/python" scripts/select_validated.py --sr-dir "$SR_DIR" \
-  --prefix "$VAL_TOP" --run-dirs $runs --workload-dir "$HOME/sr_real/workloads" \
+  --prefix "$VAL_TOP" --run-dirs $runs --workload-dir "${WL_DIR:-$HOME/sr_real/workloads}" \
   --refs $refs ${refruns:+--ref-run-dirs $refruns}
 cat "$SR_DIR/selection.md"
 for r in $runs; do   # per-regime report, incl. VAL_EXTRA

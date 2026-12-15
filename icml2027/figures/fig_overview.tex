@@ -49,7 +49,7 @@
 
 % (3) real validation
 \node[box, text width=1.6cm, minimum height=2.5cm] (val) at (12.55,0.08)
-  {\textbf{Real}\\\textbf{validation}\\[2pt]top 3 on\\4 GPUs,\\seed 5\\[2pt]best $=e^\star$};
+  {\textbf{Real}\\\textbf{validation}\\[2pt]top 3 on the\\cluster,\\seed 5\\[2pt]best $=e^\star$};
 \node[stepno] at (val.north west) {3};
 \draw[->] (11.55,0.08) -- (val.west);
 
@@ -59,9 +59,9 @@
 \node[stepno] at (14.30,2.75) {4};
 
 \node[inp, text width=1.45cm] (req) at (15.25,1.55) {request $r$\\and its tier};
-\node[inp, text width=2.25cm] (feat) at (17.95,1.55) {features of each\\replica $i$: $\mathbf{x}_i$};
+\node[inp, text width=2.25cm] (feat) at (17.95,1.55) {features $\mathbf{x}_i$ of\\replicas $i=1..M$};
 \node[box, draw=srblue, fill=white, text width=4.6cm] (expr) at (16.82,0.12)
-  {score $S_i = e^\star(\mathbf{x}_i)$, e.g.\ \method{}:\\[1pt]
+  {score $S_i = e^\star(\mathbf{x}_i)$, e.g.\ for Llama-3.1-8B:\\[1pt]
    $(\Pfeat+16\Nstr+\Nloose)$\\$\times\,(\BS+2\Nstr+\Nloose)$};
 \node[inp, text width=4.6cm] (route) at (16.82,-1.35)
   {send $r$ to $\arg\min_i S_i$\\[1pt]{\tiny one line in the router, no learned model}};

@@ -27,6 +27,8 @@
 #
 #   PART=prep (deploy/sim/submit_sr_model.sh): simulator profile + calibration runs for a
 #           per-model SR search (see the block after the knees)
+#   PART=test (deploy/sim/submit_sr_model.sh test): the expression searched on THIS model
+#           (label srnew, SR_EXPR_FILE) on the test workloads, next to the finished baselines
 #
 # Every step records its run dir in $WORK/model_eval/<tag>/state.txt and is skipped when
 # resubmitted, so a job that ran out of time continues where it stopped.
@@ -37,7 +39,7 @@ set -uo pipefail
 REPO=${REPO:-$HOME/SRLLMServingSim}
 cd "$REPO" || exit 1
 export WORK=${WORK:-$HOME/sr_real}
-PART=${PART:?PART=a, b or prep}
+PART=${PART:?PART=a, b, prep or test}
 : "${MODEL_ID:?MODEL_ID required}" "${MODEL_TAG:?MODEL_TAG required}"
 : "${SYMROUTE_EXPR_FILE:?SYMROUTE_EXPR_FILE required}"
 REGIMES=${REGIMES:-"w600c25 w600c50 w600c75"}
@@ -145,6 +147,33 @@ if [ "$PART" = prep ]; then
     fi
   fi
   echo "prep done (rc $rc): profile $(dirname "$PROF"), calibration runs $MW/calib-real"
+  exit $rc
+fi
+
+# PART=test: the model's own searched expression (label srnew; symroute stays the Llama-found
+# one) at x1 / x1.25, seeds 3-4, then x0.75 / x1.5, seed 3, every share (18 runs). Baselines
+# are the finished runs in $MW/final-<share>; the full tables go to $MW/final-$SR_TAG-<share>.
+# SR_TAG names the search, so another search's test never reuses these steps.
+if [ "$PART" = test ]; then
+  : "${SR_EXPR_FILE:?SR_EXPR_FILE required}" "${SR_TAG:?SR_TAG required}"
+  export SR_EXPR_FILE
+  echo "srnew = $(head -1 "$SR_EXPR_FILE") ($SR_TAG)"
+  for rg in $REGIMES; do
+    [ -d "$MW/final-$rg" ] || { echo "!! no $MW/final-$rg (submit_model.sh b)"; exit 1; }
+  done
+  for rg in $REGIMES; do
+    step "$SR_TAG-main-$rg" PAPER_REGIME="$rg" POLICIES=srnew LOADS="1 1.25" SEEDS="3 4"
+  done
+  for rg in $REGIMES; do
+    step "$SR_TAG-sweep-$rg" PAPER_REGIME="$rg" POLICIES=srnew LOADS="0.75 1.5" SEEDS=3
+  done
+  for rg in $REGIMES; do
+    m=$(dir_of "$SR_TAG-main-$rg") s=$(dir_of "$SR_TAG-sweep-$rg") f=$MW/final-$SR_TAG-$rg
+    [ -n "$m" ] && [ -n "$s" ] || { echo "!! $rg incomplete, no table"; rc=1; continue; }
+    [ -s "$f/report.md" ] || { rm -rf "$f"; PAPER_REGIME="$rg" bash deploy/real/run_real_eval.sh merge "$f" \
+      "$MW/final-$rg" "$m" "$s" > /dev/null || { echo "!! merge $rg failed"; rc=1; }; }
+  done
+  echo "test done (rc $rc)"
   exit $rc
 fi
 

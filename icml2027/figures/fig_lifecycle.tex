@@ -1,4 +1,4 @@
-% Figure 1(a): request lifecycle. Clients -> router (queue, score, argmin) -> four replicas
+% Figure 1(a): request lifecycle. Clients -> router (queue, score, argmin) -> M replicas
 % (waiting queue, KV cache); below, the life of one request on its replica (wait, prefill
 % of the new tokens, decode steps shared with other requests), with TTFT and TPOT.
 % Colors: agentgray is defined in main.tex; chat = white, agent = gray as in every figure.
@@ -34,9 +34,9 @@
 % ---------------------------------------------------------------- replicas
 \node[font=\tiny, black!60] at (5.55,3.02) {waiting};
 \node[font=\tiny, black!60] at (7.17,3.02) {KV cache (prefixes kept)};
-\foreach \y/\g in {2.55/1, 1.85/2, 1.15/3, 0.45/4} {
+\foreach \y/\g in {2.55/1, 1.85/2, 0.45/$M$} {
   \draw[box, fill=white] (4.35,\y-0.27) rectangle (8.20,\y+0.27);
-  \node[anchor=west, font=\tiny\bfseries] at (4.38,\y) {GPU \g};
+  \node[anchor=west, inner sep=0pt, font=\tiny\bfseries] at (4.42,\y) {GPU \g};
   \draw[black!70, line width=0.4pt] (6.20,\y-0.13) rectangle (8.10,\y+0.13);
   \draw[->, black!55] (3.85,\y) -- (4.35,\y);
 }
@@ -44,13 +44,12 @@
 \draw[chatq] (5.17,2.45) rectangle ++(0.13,0.2); \draw[agentq] (5.34,2.45) rectangle ++(0.28,0.2);
 \draw[agentq] (5.17,1.75) rectangle ++(0.28,0.2); \draw[agentq] (5.49,1.75) rectangle ++(0.28,0.2);
 \draw[agentq] (5.81,1.75) rectangle ++(0.28,0.2);
-\draw[chatq] (5.17,1.05) rectangle ++(0.13,0.2);
-\draw[chatq] (5.17,0.35) rectangle ++(0.13,0.2); \draw[chatq] (5.34,0.35) rectangle ++(0.13,0.2);
-\draw[agentq] (5.51,0.35) rectangle ++(0.28,0.2);
+\node[black!60] at (6.275,1.22) {$\vdots$};
+\draw[chatq] (5.27,0.35) rectangle ++(0.13,0.2); \draw[chatq] (5.44,0.35) rectangle ++(0.13,0.2);
+\draw[agentq] (5.61,0.35) rectangle ++(0.28,0.2);
 % KV cache occupancy: cached contexts of chat (white) and agent sessions (gray)
 \foreach \y/\segs in {2.55/{6.20/0.25/c,6.45/0.70/a,7.15/0.20/c},
                       1.85/{6.20/0.55/a,6.75/0.75/a,7.50/0.45/a},
-                      1.15/{6.20/0.22/c,6.42/0.24/c,6.66/0.40/a},
                       0.45/{6.20/0.62/a,6.82/0.25/c,7.07/0.55/a}} {
   \foreach \x/\w/\k in \segs {
     \if\k c\draw[chatq] (\x,\y-0.13) rectangle ++(\w,0.26);
