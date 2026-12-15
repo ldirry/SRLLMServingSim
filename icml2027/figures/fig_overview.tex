@@ -1,40 +1,73 @@
-% Figure 2: overview of the search (draft). Colors are defined in main.tex.
-\begin{tikzpicture}[font=\footnotesize, >={Stealth[length=2mm]},
-  box/.style={draw, rounded corners, align=center, text width=3.1cm, minimum height=1.5cm,
-              fill=gray!6},
-  io/.style={draw=black!50, dashed, rounded corners, align=center, text width=3.3cm,
-             minimum height=0.9cm},
-  res/.style={draw=srblue, thick, rounded corners, align=center, text width=2.9cm,
-              minimum height=1.0cm}]
+% Figure 2: overview, offline (once per deployment) and online (per request), in the style
+% of ServeCast's workflow figure. Colors srblue / agentgray are defined in main.tex.
+\begin{tikzpicture}[font=\scriptsize, >={Stealth[length=1.7mm]},
+  frame/.style={draw=black!45, dashed, rounded corners=3pt, line width=0.6pt},
+  inp/.style={draw=black!55, rounded corners=1.5pt, fill=white, align=center,
+              text width=2.5cm, minimum height=0.78cm, inner sep=2pt},
+  box/.style={draw=black!75, rounded corners=2pt, fill=black!4, align=center,
+              inner sep=3pt, line width=0.5pt},
+  loopb/.style={draw=black!70, rounded corners=1.5pt, fill=white, align=center,
+                text width=2.0cm, minimum height=0.8cm, inner sep=2pt},
+  stepno/.style={circle, fill=black!80, text=white, font=\tiny\bfseries, inner sep=0.6pt,
+                 minimum size=3.3mm},
+  lab/.style={font=\tiny, black!65, align=center}]
 
-% search loop
-\node[box] (pop) at (0,0) {\textbf{Population}\\expression trees, e.g.\\
-  $\Pfeat\times(\BS+\Nloose)$};
-\node[box] (var) at (4.0,0) {\textbf{Variation}\\subtree crossover,\\node / subtree mutation};
-\node[box] (dedup) at (8.0,0) {\textbf{Semantic dedup}\\same choices on a bank of\\
-  routing situations $\Rightarrow$ skip};
-\node[box, text width=3.7cm] (fit) at (12.3,0) {\textbf{Fitness}: SLO attainment\\
-  on the calibrated simulator\\rung 1 $\to$ 2 $\to$ 3, top $1/\eta$ advance};
-
-\draw[->] (pop) -- (var);
-\draw[->] (var) -- (dedup);
-\draw[->] (dedup) -- (fit);
-\draw[->] (fit.south) -- ++(0,-0.55) -| node[pos=0.25, below] {selection by fitness} (pop.south);
+% ===================================================================== offline
+\draw[frame, fill=black!1.5] (0,-2.55) rectangle (13.45,2.75);
+\node[anchor=west, font=\footnotesize] at (0.12,2.47) {\textbf{Offline}: once per deployment};
 
 % inputs
-\node[io, text width=4.4cm] (feat) at (2.0,2.1) {features $\Pfeat,\BS,\Nstr,\Nsame,\Nloose$\\
-  operators $+,-,\times,\div,\sqrt{\cdot},\log$};
-\draw[->, black!60] (feat.south) -- ++(0,-0.3) -| (pop.north);
-\node[io] (cal) at (10.4,2.1) {\textbf{Calibration}\\one real run of LOAD + LMETRIC};
-\node[io] (wl) at (14.2,2.1) {\textbf{Training workloads}\\chat + agents, seeds 0--2};
-\draw[->, black!60] (cal.south) -- ++(0,-0.3) -| ([xshift=-7mm]fit.north);
-\draw[->, black!60] (wl.south) -- ++(0,-0.3) -| ([xshift=7mm]fit.north);
+\node[inp] (dep)  at (1.45,1.70) {\textbf{Deployment}\\GPUs, model, replicas};
+\node[inp] (wl)   at (1.45,0.62) {\textbf{Workloads}\\chat + agent traces,\\per-request SLOs};
+\node[inp] (prof) at (1.45,-0.46) {\textbf{Kernel profile}\\one GPU, vLLM};
+\node[inp] (cal)  at (1.45,-1.54) {\textbf{Calibration run}\\LOAD and LMETRIC, real};
 
-% after the search
-\node[res] (win) at (17.6,0.85) {\textbf{Top 3}\\by training fitness};
-\node[res] (hold) at (17.6,-0.55) {\textbf{GPU validation}\\best one = SymRoute};
-\node[res] (real) at (17.6,-1.95) {\textbf{Real router}\\one-line expression};
-\draw[->] (fit.east) -- ++(0.35,0) |- (win.west);
-\draw[->] (win) -- (hold);
-\draw[->] (hold) -- (real);
+% (1) calibrated simulator
+\node[box, text width=2.25cm, minimum height=2.5cm] (sim) at (4.55,0.08)
+  {\textbf{Calibrated}\\\textbf{simulator}\\[2pt]LLMServingSim:\\step latency from\\the profile, plus\\5 fitted knobs};
+\node[stepno] at (sim.north west) {1};
+\foreach \n/\dy in {dep/0.75, wl/0.25, prof/-0.25, cal/-0.75}
+  \draw[->, black!60] (\n.east) -- ($(sim.west)+(0,\dy)$);
+
+% (2) symbolic regression
+\draw[box, fill=black!4] (6.65,-2.3) rectangle (11.55,2.35);
+\node[font=\footnotesize\bfseries] at (9.10,2.08) {Symbolic regression (GP)};
+\node[stepno] at (6.65,2.35) {2};
+\node[loopb] (pop) at (7.90,1.18) {\textbf{Population}\\expression trees};
+\node[loopb] (var) at (10.30,1.18) {\textbf{Vary}\\crossover, mutation};
+\node[loopb] (dd)  at (10.30,-0.42) {\textbf{Deduplicate}\\same decisions\\on $\Sigma$};
+\node[loopb] (ev)  at (7.90,-0.42) {\textbf{Simulate}\\successive halving};
+\draw[->] (pop) -- (var);
+\draw[->] (var) -- node[lab, right] {new} (dd);
+\draw[->] (dd) -- (ev);
+\draw[->] (ev) -- node[lab, left] {SLO att.} (pop);
+\node[lab, text width=4.6cm] at (9.10,-1.62)
+  {trees over $\Pfeat, \BS, \Nstr, \Nsame, \Nloose$\\and $+,-,\times,\div_p,\sqrt{|\cdot|},\log,(\cdot)^2$};
+\draw[<->, black!70] (sim.east |- ev) -- (ev.west);
+\node[lab, anchor=south] at (6.27,-0.38) {train};
+\node[lab, anchor=north] at (6.27,-0.46) {s0--2};
+
+% (3) real validation
+\node[box, text width=1.6cm, minimum height=2.5cm] (val) at (12.55,0.08)
+  {\textbf{Real}\\\textbf{validation}\\[2pt]top 3 on\\4 GPUs,\\seed 5\\[2pt]best $=e^\star$};
+\node[stepno] at (val.north west) {3};
+\draw[->] (11.55,0.08) -- (val.west);
+
+% ===================================================================== online
+\draw[frame, draw=srblue!70, fill=srblue!3] (14.30,-2.55) rectangle (19.35,2.75);
+\node[anchor=west, font=\footnotesize] at (14.42,2.47) {\textbf{Online}: per request};
+\node[stepno] at (14.30,2.75) {4};
+
+\node[inp, text width=1.45cm] (req) at (15.25,1.55) {request $r$\\and its tier};
+\node[inp, text width=2.25cm] (feat) at (17.95,1.55) {features of each\\replica $i$: $\mathbf{x}_i$};
+\node[box, draw=srblue, fill=white, text width=4.6cm] (expr) at (16.82,0.12)
+  {score $S_i = e^\star(\mathbf{x}_i)$, e.g.\ \method{}:\\[1pt]
+   $(\Pfeat+16\Nstr+\Nloose)$\\$\times\,(\BS+2\Nstr+\Nloose)$};
+\node[inp, text width=4.6cm] (route) at (16.82,-1.35)
+  {send $r$ to $\arg\min_i S_i$\\[1pt]{\tiny one line in the router, no learned model}};
+\draw[->] (req) -- (feat);
+\draw[->] (feat.south) -- (feat.south |- expr.north);
+\draw[->] (expr) -- (route);
+\draw[->, very thick, srblue] (val.east) -- node[lab, above, text=srblue] {deploy} node[lab, below, text=srblue] {$e^\star$}
+  (expr.west);
 \end{tikzpicture}

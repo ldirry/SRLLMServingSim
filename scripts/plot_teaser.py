@@ -46,6 +46,11 @@ def export(a):
     print(f"wrote {a.out}: {n} requests ({Path(a.workload).name})")
 
 
+def pct(v):
+    """Whole percent, but never round a miss up to 100."""
+    return f"{v:.1f}" if 99.5 <= v < 100 else f"{v:.0f}"
+
+
 def plot(a):
     import matplotlib
     matplotlib.use("Agg")
@@ -56,7 +61,7 @@ def plot(a):
 
     rows = list(csv.DictReader(open(a.data, newline="", encoding="utf-8")))
     pols = [p for p in ("load", "lmetric", "polyserve", "symroute")
-            if any(r["policy"] == p for r in rows)]
+            if any(r["policy"] == p for r in rows) and (not a.policies or p in a.policies)]
     (xlo, xhi), (ylo, yhi) = a.xlim, a.ylim
     clip = lambda v, lo, hi: min(max(float(v), lo * 1.08), hi / 1.08)   # off-scale: on the edge
     ps.apply()
@@ -85,8 +90,12 @@ def plot(a):
             setter([], minor=True)
         ax.axvline(1, color="#6aa86a", lw=0.5, ls=(0, (2, 2)), zorder=1)
         ax.axhline(1, color="#6aa86a", lw=0.5, ls=(0, (2, 2)), zorder=1)
-        ax.set_title(name, color=col, fontweight="bold", pad=3)
-        ax.text(0.05, 0.95, f"chat {att['chat']:.0f} %\nagent {att['agent']:.0f} %",
+        mine = [r for r in rows if r["policy"] == pol]
+        tot = 100 * sum(float(r["ttft_ratio"]) <= 1 and float(r["tpot_ratio"]) <= 1
+                        for r in mine) / len(mine)
+        ax.set_title(f"{name}: {pct(tot)} %", color=col, fontweight="bold", pad=3,
+                     fontsize=6.8 if len(pols) > 2 else 7)
+        ax.text(0.05, 0.95, f"chat {pct(att['chat'])} %\nagent {pct(att['agent'])} %",
                 transform=ax.transAxes, ha="left", va="top",
                 fontsize=6.3 if len(pols) < 3 else 5.6, color=ps.INK,
                 linespacing=1.15, bbox=dict(boxstyle="round,pad=0.25", fc="white",
@@ -118,6 +127,7 @@ def main():
     q.add_argument("--xlim", nargs=2, type=float, default=(0.05, 12))
     q.add_argument("--ylim", nargs=2, type=float, default=(0.1, 4))
     q.add_argument("--note", default="")
+    q.add_argument("--policies", nargs="+", help="panels to draw (default: all in the data)")
     a = p.parse_args()
     export(a) if a.cmd == "export" else plot(a)
 

@@ -118,17 +118,19 @@ calls).}
 \vspace{4pt}
 \begin{subfigure}{\linewidth}\centering
 \includegraphics[width=\linewidth]{figures/fig_teaser_slo.pdf}
-\caption{Every request of one run on the real cluster, as its TTFT and TPOT over its
-SLOs; inside the square it meets both.
-\status{DRAFT from the old mix (job 10616, mix-L1-s3; \method{} panel = earlier tier rule).
-Final: \texttt{scripts/plot\_teaser.py export} on Llama-3.1-8B, w600c50-L1-s3 (job
-10707 and its LOAD / LMETRIC runs); check the caption's claims against it.}}
+\caption{Every request of one run on the real cluster (Llama-3.1-8B, 50\,\% chat, at
+LMETRIC's 90\,\% knee), as its TTFT and TPOT over its SLOs; inside the square it meets
+both. Titles: SLO attainment over all requests.
+\status{Llama-3.1-8B, w600c50-L1-s3 (test content), real runs: \method{} job 10707, LOAD
+from the baseline jobs (\texttt{current/teaser\_requests.csv}; LMETRIC on the same run:
+90.6\,\%, chat 82.1, agents 99.8). \method{} = \cref{tab:main}'s seed-3 run (99.1).}}
 \label{fig:teaser-slo}
 \end{subfigure}
 \caption{(a) Where a request goes decides how much of its prompt is cached and which
-requests share its batch. (b) At the same load, vLLM's load balancer and
-LMETRIC put chat requests next to long agent prefills, and many miss their TPOT SLO;
-\method{} keeps the tiers apart and meets chat's SLOs without hurting the agents.}
+requests share its batch. (b) vLLM's load balancer ignores the cache, so agent calls miss
+their TTFT, and it mixes the tiers, so most chat requests miss their TPOT. \method{} keeps
+the agents' prefixes and separates the tiers: it meets 99.7\,\% of chat and 98.4\,\% of
+agent SLOs.}
 \label{fig:teaser}
 \end{figure}
 
@@ -322,12 +324,13 @@ serving time. A longer comparison is in \cref{app:related}.
 \begin{figure*}[t]
 \centering
 \resizebox{\textwidth}{!}{\input{figures/fig_overview}}
-\caption{Overview of \method{}. Expression trees over replica and tier features are varied,
-deduplicated by their routing decisions, and scored by SLO attainment on a calibrated
-simulator with successive halving. The top 3 run once on the real cluster on validation
-workloads; the best one is \method{}, a one-line expression in the real router.
-\status{DRAFT (TikZ, figures/fig\_overview.tex); compare with the SymRoute slides for
-style. Rung sizes and operator set: take from the paper search.}}
+\caption{Overview of \method{}. \emph{Offline}, once per deployment: (1) LLMServingSim is
+configured as the cluster, with step latencies from a kernel profile and five knobs fitted
+to one real run of two baselines; (2) genetic programming evolves routing expressions,
+skips those that route like an earlier one, and scores the rest by SLO attainment in the
+simulator with successive halving; (3) the three best run once on the real cluster and the
+best becomes $e^\star$. \emph{Online}, for every request: (4) the router evaluates $e^\star$
+on each replica's features and sends the request to the lowest score.}
 \label{fig:overview}
 \end{figure*}
 
@@ -477,39 +480,32 @@ expressions, which the search exploits with semantic deduplication (\cref{sec:gp
 \label{sec:gp}
 \begin{algorithm}[!t]
 \small
-\caption{\method{} search (asynchronous GP with semantic deduplication and successive halving)}
+\caption{Evolution Search for \method{}}
 \label{alg:search}
 \begin{algorithmic}[1]
-\REQUIRE features $\mathcal{V}=\{\Pfeat,\BS,\Nstr,\Nsame,\Nloose\}$, operators $\mathcal{O}$,
-  constants $\mathcal{C}$; training workload rungs $W_0,\dots,W_{R-1}$; promotion rate $\eta$;
-  $J$ parallel workers; time budget $T$; bank $\Sigma$ of synthetic routing situations;
-  parsimony weight $\lambda$; validation workloads $W_{\text{val}}$ on the real cluster
-\ENSURE routing expression $e^\star$ (lower score wins)
-\STATE $\mathcal{P}\gets\emptyset$; \quad $\mathcal{S}\gets\emptyset$ \COMMENT{candidates, seen signatures}
-\STATE $Q_{\text{init}}\gets$ LMETRIC and $n$ random trees of depth 3--5
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+\renewcommand{\algorithmiccomment}[1]{\hfill$\triangleright$~#1}
+\REQUIRE Features $\mathcal{V}$, operators $\mathcal{O}$, constants $\mathcal{C}$, training
+  rungs $W_0,\dots,W_{R-1}$, promotion rate $\eta$, workers $J$, time budget $T$, situation
+  bank $\Sigma$, validation workloads $W_{\text{val}}$.
+\ENSURE Routing expression $e^\star$ (lower score wins).
+\STATE $\mathcal{P}\gets\textsc{RandomTrees}(J)$
+\STATE \textsc{Simulate}$(\mathcal{P}, W_0)$
 \WHILE{elapsed $<T$}
-  \STATE wait until one of the $J$ workers is free
-  \IF{some $c\in\mathcal{P}$ finished rung $r<R-1$ and is in the top $\lceil n_r/\eta\rceil$ of the
-      $n_r$ candidates that finished rung $r$}
-    \STATE simulate $c$ on $W_{r+1}$ \COMMENT{promotion}
+  \STATE wait until a worker is free
+  \IF{$c\gets\textsc{Promotable}(\mathcal{P},\eta)$ exists}
+    \STATE \textsc{Simulate}$(c, W_{r(c)+1})$ \COMMENT{successive halving}
   \ELSE
     \REPEAT
-      \IF{$Q_{\text{init}}\neq\emptyset$}
-        \STATE $e\gets$ pop($Q_{\text{init}}$)
-      \ELSE
-        \STATE $a,b\gets$ two tournaments ($k{=}3$) over the best candidates by $F_r-\lambda\,|e|$
-        \STATE $e\gets$ \textsc{Vary}$(a,b)$ \COMMENT{generic GP operators, tier insert, tier template}
-      \ENDIF
-      \STATE $\sigma(e)\gets\big(\arg\min_i e(\mathbf{x}_i(s))\big)_{s\in\Sigma}$ \COMMENT{semantic signature}
-    \UNTIL{$|e|\le 19$, depth $\le 7$, $\sigma(e)$ valid and $\sigma(e)\notin\mathcal{S}$}
-    \STATE $\mathcal{P}\gets\mathcal{P}\cup\{e\}$; \quad $\mathcal{S}\gets\mathcal{S}\cup\{\sigma(e)\}$
-    \STATE simulate $e$ on $W_0$
+      \STATE $a,b\gets\textsc{Tournament}(\textsc{TopK}(\mathcal{P}))$
+      \STATE $e\gets\textsc{Vary}(a,b)$
+    \UNTIL{\textsc{Valid}$(e)$ \AND $\sigma_\Sigma(e)$ is new} \COMMENT{semantic dedup}
+    \STATE $\mathcal{P}\gets\mathcal{P}\cup\{e\}$; \textsc{Simulate}$(e, W_0)$
   \ENDIF
-  \STATE on each finished simulation: $F_r(c)\gets$ mean SLO attainment of $c$ over $W_0\cup\dots\cup W_r$
 \ENDWHILE
-\STATE $E\gets$ best 3 structures at the deepest rung reached, by $F_r(c)-\lambda\,|c|$
-\STATE $e^\star\gets\arg\max_{e\in E}$ SLO attainment of $e$ on $W_{\text{val}}$ (real cluster)
-\COMMENT{selection}
+\STATE $E\gets\textsc{Top3Structures}(\mathcal{P})$ by $F_r-\lambda|e|$
+\STATE $e^\star\gets\arg\max_{e\in E}\textsc{SLO}(e,W_{\text{val}})$ \COMMENT{real cluster}
 \STATE \textbf{return} $e^\star$
 \end{algorithmic}
 \end{algorithm}
@@ -520,10 +516,9 @@ A task either promotes an existing candidate to the next set of workloads or sim
 new one.
 
 \paragraph{Initialization and variation.}
-The initial population holds LMETRIC, the one existing score that is a point of the
-space, and $n=J$ random trees of depth 3--5, one per worker. It holds no hand-written
-tier rule: LMETRIC is tier-unaware, so every tier term in the result is found by the
-search. A new candidate comes from two
+The initial population holds $n=J$ random trees of depth 3--5, one per worker, and no
+hand-written tier rule, so every tier term in the result is found by the search. A new
+candidate comes from two
 parents, each the winner of a size-3 tournament among the ten candidates with the highest
 penalized fitness $F_r(c)-\lambda|c|$ after rung 1, with $\lambda=0.02$\,pp per node. One of
 seven operators is applied, with weights in parentheses. Five are generic: subtree
@@ -625,9 +620,10 @@ $J=28$ simulations in parallel on one node for $T=5.5$\,h (\cref{tab:cost}).
 
 \subsection{Discovered Policy}
 \label{sec:discovered}
-The first candidate to pass every rung, the random tree $\Pfeat+\Nsame+\Nloose$, already
-beats LMETRIC on the full training set (86.9 against 80.2\,\%, after 132 simulations); the
-best reaches 91.0\,\% after 888 of 1028 simulations (\cref{fig:convergence}). The three
+On rung 0, the search passes LMETRIC (75.4\,\%) within 20 simulations and reaches
+89.8\,\% within 35; the remaining budget of 1028 simulations refines the best to 91.1\,\%
+(\cref{fig:convergence}). On the full training set, the best reaches 91.0\,\% against
+LMETRIC's 80.2\,\%. The three
 best structures lie within 0.9\,pp of each other in the simulator, and the validation run
 on the real cluster orders them differently: the second, 0.9\,pp ahead of the first,
 becomes \method{} (\cref{tab:expressions} in \cref{app:selection} lists the finalists).
@@ -668,13 +664,14 @@ where their TPOT budget is lost (\cref{sec:main}).
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/fig_convergence_hints.pdf}
-\caption{Search progress of \method{} on the calibrated simulator, from LMETRIC and 28
-random trees (5.6\,h, 28 simulations in parallel): SLO attainment of every candidate on
-rung 0 (light; x1.25 of seed 0 at both strict shares, hence lower) and on the full training
-set after passing every rung (dark), and the best on the full training set so far. Dashed:
-LMETRIC and vLLM-LOAD on the full training set.
-\status{Job 10703 (\texttt{results/paper\_hints\_convergence.csv}). NEEDS: a random-search curve with the same simulation budget (evolution vs.\
-random, like Pruner-Zero).}}
+\caption{Search progress of \method{} on the calibrated simulator (5.6\,h, 28 simulations
+in parallel, log scale): SLO attainment on rung 0 (x1.25 of seed 0 at both strict shares)
+of every candidate, dark if it later passed every rung, and the best so far. The search
+passes LMETRIC within 20 simulations and reaches 89.8\,\% within 35; the rest of the
+budget refines it to 91.1\,\%. Dashed: LMETRIC and vLLM-LOAD on the same workloads.
+\status{Job 10703 (\texttt{results/paper\_hints\_convergence.csv}; references from its
+\texttt{candidates.json}). NEEDS: a random-search curve with the same simulation budget
+(evolution vs.\ random, like Pruner-Zero).}}
 \label{fig:convergence}
 \end{figure}
 
@@ -932,7 +929,6 @@ w/o successive halving                   & & & \\
 features $\{\Pfeat,\BS\}$ only           & & & \\
 features $\{\Pfeat,\BS,\Nloose\}$         & & & \\
 w/o structural operators                 & & & \\
-w/o LMETRIC in the population            & & & \\
 uncalibrated simulator                   & & & \\
 \midrule
 LMETRIC (reference)                      & & & -- \\
@@ -1158,7 +1154,7 @@ Fitness at rung $r$ & mean attainment over $W_0\cup\dots\cup W_r$ \\
 Promotion rate $\eta$ & 3 (top $\lceil n_r/3\rceil$ of rung $r$) \\
 \midrule
 \multicolumn{2}{l}{\emph{Genetic programming}} \\
-Initial candidates & LMETRIC $+$ $J=28$ random trees of depth 3--5 \\
+Initial candidates & $J=28$ random trees of depth 3--5 \\
 Max.\ size / depth & 19 nodes / 7 \\
 Parent pool & top 10 after rung 1 by $F_r-\lambda|e|$ (filled to 6 from rung 0) \\
 Selection & tournament, $k=3$, two parents \\
