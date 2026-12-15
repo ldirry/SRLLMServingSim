@@ -250,14 +250,14 @@ collect_search() {
   echo "# SR search for $TAG ($MODEL_ID), collected $(date '+%F %T')"
   sacct -X -j "$(awk '{print $2}' "$SJOBS" | paste -sd, -)" --format=JobID,JobName%18,State,Elapsed,ExitCode 2>/dev/null || squeue -u "$USER"
   echo; echo "## S: search ($sr)"
-  tail -3 "$sr/progress.log" 2>/dev/null || { echo "(not started)"; tail -5 "sr_sim_$S.out" "sr_sim_$S.err" 2>/dev/null || true; }
+  tail -3 "$sr/progress.log" 2>/dev/null || { echo "(not started)"; tail -n 5 "sr_sim_$S.out" "sr_sim_$S.err" 2>/dev/null || true; }
   [ -s "$sr/search_stats.json" ] && { tr -d '\n ' < "$sr/search_stats.json"; echo; }
   for k in 1 2 3; do [ -s "$sr/top$k.txt" ] && echo "top$k: $(head -1 "$sr/top$k.txt")"; done
   [ -s "$sr/leaderboard.txt" ] && { echo; echo "### leaderboard (top 10)"; head -11 "$sr/leaderboard.txt"; }
   [ -s "$sr/final.txt" ] && { echo; echo "### simulator, test seeds (report only)"; cat "$sr/final.txt"; }
   echo; echo "## V: validation on the GPUs (seed 5)"
   if [ -s "$sr/selection.md" ]; then cat "$sr/selection.md"
-  else tail -5 "sr_val_$V.out" "sr_val_$V.err" 2>/dev/null || echo "(not started)"; fi
+  else tail -n 5 "sr_val_$V.out" "sr_val_$V.err" 2>/dev/null || echo "(not started)"; fi
   [ -n "$T" ] || { [ -s "$sr/selection.md" ] && echo && echo "next: bash $0 test $TAG"; return 0; }
   echo; echo "## T: test (srnew = searched on $TAG, symroute = searched on Llama-3.1-8B)"
   grep -E '^(==|!!|srnew|test done)' "sr_model_$T.out" 2>/dev/null || echo "(not started)"

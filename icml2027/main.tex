@@ -45,7 +45,7 @@
 % ---------------------------------------------------------------- macros
 \newcommand{\method}{SymRoute}                      % working name (old slides)
 \newcommand{\status}[1]{{\color{gray}\small [#1]}}  % planning notes, remove before submission
-% figure colors, same as scripts/plot_paper_mockups.py
+% figure colors, same as scripts/paper_style.py
 \definecolor{srblue}{HTML}{257DE0}
 \definecolor{lmorange}{HTML}{F47230}
 \definecolor{agentgray}{HTML}{9C9C9C}
@@ -95,7 +95,7 @@ batch, so chat requests avoid agent-heavy replicas and agent calls yield to chat
 a real GPU cluster (Llama-3.1-8B) it raises SLO attainment by 7.4--19.0\,pp (mean 14.7) over
 LMETRIC and goodput by 18--26\,\% (23--46\,\% when every tier must meet the target), on
 held-out conversations and sessions.
-(5) Searched once, it transfers to a tier mix it never saw (50\,\%: +19.0\,pp) [and to four
+(5) Searched once, it transfers to a tier mix it never saw (50\,\%: +19.0\,pp) [and to three
 other models: TODO]; a new deployment needs a new search, which costs $\approx$160 CPU-h
 and 12 GPU-h. Do NOT claim a universal routing formula.}
 \end{abstract}
@@ -197,7 +197,7 @@ replicas, the applications, the arrival process and the SLO rule (\cref{def:depl
 LMETRIC ships one formula for every deployment; \method{} ships a search that is cheap
 enough to rerun for each one. Within its deployment, we test how far a single result
 carries: we search once, on one model and two tier mixes, and deploy the winner unchanged
-on five models, a tier mix it never saw and a range of loads (\cref{sec:transfer}). Other
+on four models, a tier mix it never saw and a range of loads (\cref{sec:transfer}). Other
 recent work evolves systems policies with LLM-guided program
 search~\citep{romeraparedes2024funsearch,novikov2025alphaevolve,cheng2025barbarians};
 \method{} instead searches a small typed grammar without a language model in the loop,
@@ -213,7 +213,7 @@ and agent calls, whose budgets are loose, give way to chats (\cref{sec:discovere
 costs about 160 CPU-hours on one node and 12 GPU-hours of validation (\cref{tab:cost}).
 \status{Numbers: Llama-3.1-8B, real cluster, test seeds, mean over x1 / x1.25 (search
 10703, validation 10706, test 10707 with the baselines of 10675--10682). Update with the
-other four models.}
+other three models.}
 
 \begin{table}[t]
 \caption{Existing routing scores (lower score wins). ``L'' denotes load-aware, ``C''
@@ -254,7 +254,7 @@ PolyServe~\citep{zhu2025polyserve} & \checkmark & -- & \checkmark & fullest repl
   18--26\,\% over LMETRIC on held-out workloads (\cref{sec:main}). We analyze which terms
   the search keeps and when tier-aware routing pays off (\cref{sec:analysis}).
 \item \textbf{Transfer, with a stated scope.} Searched once, on one model, the policy
-  carries over within its deployment to four other models and to a tier mix it never saw
+  carries over within its deployment to three other models and to a tier mix it never saw
   (\cref{sec:transfer}). We report where the gain shrinks, and treat a change of deployment
   as a reason to search again, not as a transfer target (\cref{app:limitations}).
 \end{itemize}
@@ -710,13 +710,13 @@ trace, so every policy serves the same tokens. Each workload lasts 600\,s and ha
 train/test split and replay are described in \cref{app:workloads,app:replay}.
 
 \status{\textbf{Hardware / serving}: 4$\times$A40, one vLLM (yaullm) engine per GPU,
-three Qwen3 and two Llama-3 models (one per A40; bf16, Qwen3-30B-A3B in FP8), prefix caching + chunked prefill, blitz-router with the policy patch.
+two Qwen3 and two Llama-3 models (one per A40; bf16), prefix caching + chunked prefill, blitz-router with the policy patch.
 \textbf{Deployment vs.\ conditions} (\cref{sec:problem}): fixed $\mathcal{D}$ = 4$\times$A40,
 one replica per GPU, chat + SWE-bench agents, Poisson arrivals over 600\,s windows, the SLO
-rule below. Varied conditions $\theta$: five models, strict share 25 / 50 / 75\,\%, load
+rule below. Varied conditions $\theta$: four models, strict share 25 / 50 / 75\,\%, load
 x0.75--x1.5 of the knee. \textbf{One search for $\mathcal{D}$}: simulator calibrated once,
 on $m_0$ = Llama-3.1-8B; $\mathcal{T}$ = 25 and 75\,\% (training seeds); the winner is
-deployed unchanged on all conditions. Transfer conditions: 50\,\% (never seen) and four
+deployed unchanged on all conditions. Transfer conditions: 50\,\% (never seen) and three
 models never simulated. Per model we only fit the isolated-latency model (it defines the
 SLOs, part of the condition) and measure the knees (the load axis); neither touches the
 policy.
@@ -780,7 +780,6 @@ Model & Weights & Chat (strict) & Agents (loose) & 25 / 50 / 75\,\% \\
 \midrule
 Qwen3-8B      & bf16 & & & 1.16 / 0.91 / 0.78 \\
 Qwen3-14B     & bf16 & 778 / 97 & 1190 / 226 & 0.83 / 0.70 / 0.65 \\
-Qwen3-30B-A3B & FP8  & & & \\
 Llama-3.2-3B  & bf16 & 250 / 26 & 583 / 62 & 1.70 / 1.47 / 1.24 \\
 Llama-3.1-8B  & bf16 & 316 / 50 & 500 / 117 & 0.97 / 0.87 / 0.76 \\
 \bottomrule
@@ -791,11 +790,11 @@ Llama-3.1-8B  & bf16 & 316 / 50 & 500 / 117 & 0.97 / 0.87 / 0.76 \\
 \label{sec:main}
 \begin{table*}[t]
 \caption{SLO attainment (\%, higher is better) of routing policies on the real
-cluster (one engine per GPU) for three Qwen3 and two Llama-3 models.
+cluster (one engine per GPU) for two Qwen3 and two Llama-3 models.
 Strict share: fraction of requests in the strict (chat) tier; the rest are agentic
 SWE-bench calls. Held-out seeds and content; mean over x1 and x1.25 of each regime's
 LMETRIC knee. Best per column and strict share in bold. The search trains on 25 and
-75\,\% only (on the Llama-3.1-8B simulator); 50\,\% and the other four models are unseen.
+75\,\% only (on the Llama-3.1-8B simulator); 50\,\% and the other three models are unseen.
 \status{Llama-3.1-8B DONE: baselines at 25 / 50\,\% (stage 1, jobs 10675--10678), 75\,\%
 baselines (10681/10682), \method{} = \#188 (job 10707); seeds 3--4 at x1 / x1.25, knees
 (x 8 req/s) 25\,\% x0.484, 50\,\% x0.434, 75\,\% x0.381 (job 10669). Qwen3-8B DONE: jobs
@@ -806,33 +805,31 @@ jobs 10718 + 10719 (LMETRIC + \method{}); vLLM-LOAD and PolyServe missing (PolyS
 profiling failed, fixed since); \method{} trails LMETRIC at 25 / 50\,\%. Still needed per model:
 isolated-latency SLO model, knees of each regime, G and N jobs (no calibration: the
 simulator is only used for the search).
-Every model must fit one A40 (48\,GB) with room for KV cache. Qwen3-30B-A3B (the model
-that recorded the SWE-bench sessions) only in FP8 ($\approx$31\,GB); check that vLLM
-runs its FP8 MoE on Ampere. Goodput and TTFT/TPOT for the same runs:
+Goodput and TTFT/TPOT for the same runs:
 \cref{app:results}. Per-tier curves: \cref{fig:main-curves}.}}
 \label{tab:main}
 \centering\small
-\begin{tabular}{llccccc}
+\begin{tabular}{llcccc}
 \toprule
 \multirow{2}{*}{Method} & \multirow{2}{*}{Strict share}
-  & \multicolumn{3}{c}{Qwen3} & \multicolumn{2}{c}{Llama-3} \\
-\cmidrule(lr){3-5}\cmidrule(lr){6-7}
- & & 8B & 14B & 30B-A3B & 3.2-3B & 3.1-8B \\
+  & \multicolumn{2}{c}{Qwen3} & \multicolumn{2}{c}{Llama-3} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+ & & 8B & 14B & 3.2-3B & 3.1-8B \\
 \midrule
-vLLM-LOAD   & 25\,\% & 38.4 & & & & 58.2 \\
-LMETRIC     & 25\,\% & \textbf{79.9} & 46.6 & & 81.1 & 85.5 \\
-PolyServe   & 25\,\% & 62.0 & & & & 77.2 \\
-\method{}   & 25\,\% & 76.2 & 41.4 & & 74.8 & \textbf{92.9} \\
+vLLM-LOAD   & 25\,\% & 38.4 & & & 58.2 \\
+LMETRIC     & 25\,\% & \textbf{79.9} & 46.6 & 81.1 & 85.5 \\
+PolyServe   & 25\,\% & 62.0 & & & 77.2 \\
+\method{}   & 25\,\% & 76.2 & 41.4 & 74.8 & \textbf{92.9} \\
 \midrule
-vLLM-LOAD   & 50\,\% & 47.8 & & & & 52.1 \\
-LMETRIC     & 50\,\% & 67.5 & 70.0 & & 64.8 & 73.4 \\
-PolyServe   & 50\,\% & 81.1 & & & & 83.7 \\
-\method{}   & 50\,\% & \textbf{87.4} & 63.9 & & 73.5 & \textbf{92.4} \\
+vLLM-LOAD   & 50\,\% & 47.8 & & & 52.1 \\
+LMETRIC     & 50\,\% & 67.5 & 70.0 & 64.8 & 73.4 \\
+PolyServe   & 50\,\% & 81.1 & & & 83.7 \\
+\method{}   & 50\,\% & \textbf{87.4} & 63.9 & 73.5 & \textbf{92.4} \\
 \midrule
-vLLM-LOAD   & 75\,\% & 49.9 & & & & 51.6 \\
-LMETRIC     & 75\,\% & 66.3 & 62.3 & & 64.8 & 71.9 \\
-PolyServe   & 75\,\% & 67.1 & & & & 70.3 \\
-\method{}   & 75\,\% & \textbf{86.3} & 66.6 & & 85.0 & \textbf{89.6} \\
+vLLM-LOAD   & 75\,\% & 49.9 & & & 51.6 \\
+LMETRIC     & 75\,\% & 66.3 & 62.3 & 64.8 & 71.9 \\
+PolyServe   & 75\,\% & 67.1 & & & 70.3 \\
+\method{}   & 75\,\% & \textbf{86.3} & 66.6 & 85.0 & \textbf{89.6} \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -885,16 +882,16 @@ between x0.75 and x1 here, below the load where \method{} falls behind.
 \begin{figure*}[t]
 \centering
 \includegraphics[width=\textwidth]{figures/fig_main_curves.pdf}
-\caption{End-to-end SLO attainment of the tight tier (chat, top) and the loose tier
-(agents, bottom) against request rate per GPU, for five models (columns), at 50\,\%
-strict share, a share the search never saw, on held-out workloads. All-request attainment and goodput:
-\cref{tab:main} and \cref{fig:goodput}.
-\status{DRAFT, layout after SOLA Fig.~7. Only the Llama-3.1-8B column has data, from the
-simulator regime grid (w600c50, jobs 10665/10666, seeds 3--4; chat tier only from the
-knee up), \method{} = sr\#351 stand-in. NEEDS per model: real-cluster load sweep
-(x0.75--x1.5 of the knee; both seeds at x1 / x1.25, one seed elsewhere) with per-tier
-attainment, the paper winner, PolyServe. 25\,\% and 75\,\% strict share: same
-figure in the appendix.}}
+\caption{SLO attainment of the strict tier (chat, top) and the loose tier (agents, bottom)
+against request rate per GPU on the real cluster, at 50\,\% strict share, a share the search
+never saw, on held-out workloads. The four loads are x0.75--x1.5 of each model's LMETRIC
+knee; dashed: 90\,\%. \method{} is the expression searched on Llama-3.1-8B for every model.
+All-request attainment and goodput: \cref{tab:main} and \cref{fig:goodput}.
+\status{Real data, \texttt{results/paper\_loads.csv} via
+\texttt{scripts/plot\_paper\_results.py}; x1 / x1.25 mean of seeds 3--4, x0.75 / x1.5 seed 3.
+COMPLETE: Llama-3.1-8B, Qwen3-8B. Llama-3.2-3B and Qwen3-14B: vLLM-LOAD and PolyServe
+missing. Qwen3-8B's own searched
+policy: in validation (job 10729), then test.}}
 \label{fig:main-curves}
 \end{figure*}
 
@@ -905,21 +902,48 @@ figure in the appendix.}}
 their SLO, per model and strict share, on the real cluster (held-out
 workloads; interpolated between the tested loads, x0.75--x1.5 of each model's LMETRIC
 knee). Hatched: below the lowest tested load.
-\status{Real data: Llama-3.1-8B (job 10707 + stage 1/2 baselines), Qwen3-8B (10715 +
-10717), Llama-3.2-3B (10720; vLLM-LOAD and PolyServe pending, job B), Qwen3-14B (10718 /
-10719, parked; vLLM-LOAD and PolyServe missing). Qwen3-30B-A3B not run. Values in
-\texttt{scripts/plot\_paper\_mockups.py} (\texttt{GOODPUT\_RPS}). 99\,\% dropped for now:
-bracketing every policy's 99\,\% point needs loads below x0.75.}}
+\method{} is the expression searched on Llama-3.1-8B for every model.
+\status{Real data, same file and script as \cref{fig:main-curves}. Llama-3.2-3B (10720) and
+Qwen3-14B (10718 / 10719, parked): vLLM-LOAD and PolyServe missing.
+99\,\% dropped for now: bracketing every policy's 99\,\% point needs loads below x0.75.}}
 \label{fig:goodput}
 \end{figure}
 
 \subsection{Transfer Within a Deployment}
 \label{sec:transfer}\label{sec:regimes}
+\begin{table}[t]
+\caption{Policy transfer between models: SLO attainment on the model in the row with a policy
+searched on the model in the column, minus the attainment with the row model's own policy
+(pp; negative: reusing the policy costs attainment). Own: attainment (\%) with the own policy.
+Real cluster, test seeds, mean over the three strict shares at x1 and
+x1.25.
+\status{Pending cells: \emph{s} = needs a search on that model, \emph{r} = needs only a test
+run of a searched policy. Known attainment, not yet relative because the own policy is
+missing (Llama-3.1-8B's policy / LMETRIC): Llama-3.2-3B 77.8 / 70.2, Qwen3-8B 83.3 / 71.2,
+Qwen3-14B 57.3 / 59.6. Next: the Qwen3-8B search, then its test run.}}
+\label{tab:transfer}
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccccc}
+\toprule
+ & & \multicolumn{4}{c}{Policy searched on} \\
+\cmidrule(lr){3-6}
+ & & \multicolumn{2}{c}{Llama} & \multicolumn{2}{c}{Qwen3} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Runs on & Own & 3.1-8B & 3.2-3B & 8B & 14B \\
+\midrule
+Llama-3.1-8B & 91.6 & \textbf{0} & \emph{s} & \emph{r} & \emph{s} \\
+Llama-3.2-3B & \emph{s} & \emph{s} & \textbf{0} & \emph{r} & \emph{s} \\
+Qwen3-8B     & \emph{r} & \emph{r} & \emph{s} & \textbf{0} & \emph{s} \\
+Qwen3-14B    & \emph{s} & \emph{s} & \emph{s} & \emph{r} & \textbf{0} \\
+\bottomrule
+\end{tabular}
+\end{table}
 \status{Measures the transfer gap (\cref{sec:problem}, gap 3), relative to the in-distribution
 condition (Llama-3.1-8B, 25 / 75\,\%, real cluster, test seeds). Three axes, no new runs
 beyond \cref{tab:main} and \cref{fig:main-curves}:
 (a) \emph{unseen tier mix}: 50\,\% on Llama-3.1-8B vs.\ 25 / 75\,\%;
-(b) \emph{other models}: gain over LMETRIC per model; check whether it shrinks with the
+(b) \emph{other models}: loss against the model's own searched policy (\cref{tab:transfer}); check whether it shrinks with the
 model's speed (the expression trades $\Pfeat$ in tokens against $\BS$ in requests with fixed
 constants). If one model loses, report it; a cheap fix is to redo only the selection step
 (top 3 on that model's GPUs, validation seed), which needs no simulator profile;
