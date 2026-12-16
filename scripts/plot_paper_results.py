@@ -10,9 +10,9 @@ fig_goodput: highest request rate per GPU with >= 90 % of all requests within th
 
 Only models with runs get a column, and only policies with all four loads are drawn, so a
 model's column fills up as its jobs finish. Data file: one row per model, strict share, policy
-and load (x1 / x1.25: mean of seeds 3-4; x0.75 / x1.5: seed 3). "other tier derived": the
-report gave all-request attainment and the lower tier; the other tier follows from the
-workload's request counts (checked against reported runs: within 0.4 pp).
+and load (x1 / x1.25: mean of seeds 3-4; x0.75 / x1.5: seed 3). Policy symroute =
+the expression searched on the row's own model; symroute_llama8b = Llama-3.1-8B's expression
+on another model, only for the transfer table, never drawn here.
 """
 from __future__ import annotations
 
@@ -116,7 +116,7 @@ def fig_goodput(data: dict, out: Path):
         ax.tick_params(axis="x", length=0)
     handles = [Patch(color=c) for _, c, _ in POLICY.values()]
     handles.append(Patch(facecolor="white", edgecolor=INK2, hatch="/////", lw=0.6))
-    fig.legend(handles, [p[0] for p in POLICY.values()] + ["below lowest load"],
+    fig.legend(handles, [p[0] for p in POLICY.values()] + ["< lowest tested load"],
                loc="upper center", ncol=5, fontsize=5.6, handlelength=1.0, columnspacing=0.7,
                handletextpad=0.35, bbox_to_anchor=(0.53, 1.0))
     fig.tight_layout(rect=(0, 0, 1, 0.955), h_pad=0.3)

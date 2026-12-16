@@ -2,10 +2,10 @@
 # Per-model SR search, part 1: everything the search needs for a model that already has its
 # evaluation (deploy/real/submit_model.sh a + b: SLO model, knees, test runs). Two jobs:
 #
-#   P  GPU  deploy/real/run_model.sh PART=prep (~5-7 h):
+#   P  GPU  deploy/real/run_model.sh PART=prep (~14 h; the skew profile alone took 9 h on Qwen3-8B):
 #           the simulator's kernel profile of the model on one A40 (vLLM 0.19 image, like
-#           Llama-3.1-8B's), then LOAD + LMETRIC on training seed 0 at x0.75 / x1 / x1.25 of
-#           w600c25 + w600c75 (12 runs), merged into ~/sr_real/model_eval/<tag>/calib-real
+#           Llama-3.1-8B's), then LOAD, LMETRIC and Llama's SymRoute on training seed 0 at
+#           x0.75 / x1 / x1.25 of w600c25 + w600c75 (18 runs), merged into ~/sr_real/model_eval/<tag>/calib-real
 #   C  CPU  after P (deploy/sim/run_sim_sr.sh STAGES="calibrate fidelity", ~6-9 h):
 #           fits the five calibration knobs to P's runs, then simulates the model's TEST runs
 #           (LOAD, LMETRIC, SymRoute #188; seed 3, 3 shares x 4 loads) with the new calibration
@@ -24,6 +24,8 @@
 #   bash deploy/sim/submit_sr_model.sh setup [tag]     # login node, once: image, workloads,
 #                                                      # cluster config (needs internet)
 #   bash deploy/sim/submit_sr_model.sh submit [tag]    # P, and C queued after it
+#   AFTER=<job id> bash deploy/sim/submit_sr_model.sh submit [tag]   # P starts when that job
+#                                                      # (submit_model.sh b) has ended
 #   bash deploy/sim/submit_sr_model.sh collect [tag]   # paste the output
 #   bash deploy/sim/submit_sr_model.sh search [tag]    # S, and V queued after it
 #   bash deploy/sim/submit_sr_model.sh test [tag]      # T, once V's selection looks right
@@ -65,6 +67,14 @@ kv_tokens() {  # vLLM's KV cache size per GPU, from the engine logs of the model
     [ -d "$d/logs" ] && find "$d/logs" -name engine0.log 2>/dev/null
   done | head -20 | xargs -r grep -ohE "GPU KV cache size: [0-9,]+ tokens" 2>/dev/null \
     | tr -cd '0-9\n' | sort | uniq -c | sort -rn | awk 'NR==1 {print $2}'
+}
+
+secs() {  # slurm time [d-]hh:mm:ss -> seconds (infinite -> huge)
+  local t=$1 d=0 h m s
+  case $t in infinite|UNLIMITED) echo 999999999; return ;; esac
+  [[ $t == *-* ]] && { d=${t%%-*}; t=${t#*-}; }
+  IFS=: read -r h m s <<< "$t"
+  echo $(( d * 86400 + 10#$h * 3600 + 10#${m:-0} * 60 + 10#${s:-0} ))
 }
 
 setup() {
@@ -130,23 +140,37 @@ submit() {
   [ -s "$CLUSTER_CONFIG" ] && [ -s "$SIM_WL_DIR/w600c25-L1-s0.jsonl" ] && [ -s "$VLLM_TAR" ] \
     || { echo "run 'bash $0 setup $TAG' first" >&2; exit 1; }
   [ -s "$SYMROUTE_EXPR_FILE" ] || { echo "missing $SYMROUTE_EXPR_FILE" >&2; exit 1; }
-  local rg fid=""
+  # sim vs real on the test runs needs the baselines of submit_model.sh b for every share
+  # (with AFTER they will exist by the time C runs)
+  local rg fid="" stages="calibrate fidelity" dep=() calpol=""
   for rg in $REGIMES_ALL; do
-    [ -d "$MW/final-$rg" ] && fid="$fid $MW/final-$rg" || echo "note: no $MW/final-$rg (fidelity skips it)"
+    if [ -d "$MW/final-$rg" ] || [ -n "${AFTER:-}" ]; then fid="$fid $MW/final-$rg"
+    else echo "note: no $MW/final-$rg (submit_model.sh b): C only calibrates, no fidelity table"; stages=calibrate; fi
   done
+  [ -n "${AFTER:-}" ] && dep=(--dependency=afterany:"$AFTER")
+  # the calibration is fitted to the same policies P runs (symroute = sr188 in run_sim_sr.sh)
+  local runpol=${CAL_RUN_POLICIES:-"load lmetric symroute"}
+  for rg in $runpol; do [ "$rg" = symroute ] && rg=sr188; calpol="$calpol $rg"; done
+  # a limit above the partition's would leave P pending forever
+  local tprep=${TIME_PREP:-20:00:00} lim
+  lim=$(sinfo -h -p nvidiaA40 -o %l 2>/dev/null | head -1 || true)
+  if [ -n "$lim" ] && [ "$(secs "$lim")" -lt "$(secs "$tprep")" ]; then
+    echo "partition nvidiaA40 allows $lim per job, P asks for $tprep: set TIME_PREP=$lim" >&2
+    echo "(finished steps are kept, so P can be resubmitted with FORCE=1 if it runs out of time)" >&2; exit 1
+  fi
   mkdir -p "$OUT"
   local P C
   P=$(PART=prep MODEL_ID="$MODEL_ID" MODEL_TAG="$TAG" SYMROUTE_EXPR_FILE="$SYMROUTE_EXPR_FILE" \
-      SIMWORK="$SIMWORK" sbatch --parsable --export=ALL --job-name="$TAG-prep" \
-      --time="${TIME_PREP:-10:00:00}" deploy/real/run_model.sh)
-  C=$(STAGES="calibrate fidelity" WL_SET=paper PAPER_REGIMES="w600c25 w600c75" LOADS="0.75 1 1.25" \
+      SIMWORK="$SIMWORK" CAL_RUN_POLICIES="$runpol" sbatch --parsable --export=ALL --job-name="$TAG-prep" \
+      ${dep[@]+"${dep[@]}"} --time="$tprep" deploy/real/run_model.sh)
+  C=$(STAGES="$stages" CAL_POLICIES="${calpol# }" WL_SET=paper PAPER_REGIMES="w600c25 w600c75" LOADS="0.75 1 1.25" \
       CAL_SEED=0 VAL_SEED=4 REAL_RUN="$MW/calib-real" CLUSTER_CONFIG="$CLUSTER_CONFIG" \
       SIM_WL_DIR="$SIM_WL_DIR" CAL_ROUNDS="${CAL_ROUNDS:-3}" JOBS="${SIM_JOBS:-24}" \
       FID_REAL_RUNS="${fid# }" FID_REAL_WL="$MW/workloads" FID_JOBS="${SIM_JOBS:-24}" \
       sbatch --parsable --export=ALL --job-name="$TAG-calib" --time="${TIME_CALIB:-12:00:00}" \
       --dependency=afterok:"$P" deploy/sim/run_sim_sr.sh)
   printf 'P %s\nC %s\n' "$P" "$C" > "$OUT/jobs.txt"
-  echo "GPU job $P: profile $MODEL_ID on one A40, then LOAD + LMETRIC on seed 0 (12 runs)"
+  echo "GPU job $P: profile $MODEL_ID on one A40, then $runpol on seed 0 (6 runs each)${AFTER:+; starts after job $AFTER}"
   echo "CPU job $C (after $P): calibration fit, then sim vs real on the test runs"
   echo "progress: bash $0 collect $TAG"
 }

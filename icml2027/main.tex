@@ -95,8 +95,8 @@ batch, so chat requests avoid agent-heavy replicas and agent calls yield to chat
 a real GPU cluster (Llama-3.1-8B) it raises SLO attainment by 7.4--19.0\,pp (mean 14.7) over
 LMETRIC and goodput by 18--26\,\% (23--46\,\% when every tier must meet the target), on
 held-out conversations and sessions.
-(5) Searched once, it transfers to a tier mix it never saw (50\,\%: +19.0\,pp) [and to three
-other models: TODO]; a new deployment needs a new search, which costs $\approx$160 CPU-h
+(5) It also holds on a tier mix it never saw (50\,\%: +19.0\,pp); a second search, on
+Qwen3-8B, beats LMETRIC by 7.8\,pp [other models: TODO]; a new deployment needs a new search, which costs $\approx$160 CPU-h
 and 12 GPU-h. Do NOT claim a universal routing formula.}
 \end{abstract}
 
@@ -195,9 +195,9 @@ We do not search for a universal routing formula. A score encodes trade-offs, e.
 prefill tokens and queued requests, that depend on the deployment: the GPUs, the number of
 replicas, the applications, the arrival process and the SLO rule (\cref{def:deployment}).
 LMETRIC ships one formula for every deployment; \method{} ships a search that is cheap
-enough to rerun for each one. Within its deployment, we test how far a single result
-carries: we search once, on one model and two tier mixes, and deploy the winner unchanged
-on four models, a tier mix it never saw and a range of loads (\cref{sec:transfer}). Other
+enough to rerun for each one. We also test how far a single result carries: every policy runs
+on a tier mix its search never saw and over a range of loads, and we deploy policies
+unchanged on models they were not searched on (\cref{sec:transfer}). Other
 recent work evolves systems policies with LLM-guided program
 search~\citep{romeraparedes2024funsearch,novikov2025alphaevolve,cheng2025barbarians};
 \method{} instead searches a small typed grammar without a language model in the loop,
@@ -253,10 +253,10 @@ PolyServe~\citep{zhu2025polyserve} & \checkmark & -- & \checkmark & fullest repl
   traffic, the discovered policy raises SLO attainment by 7.4--19.0\,pp and goodput by
   18--26\,\% over LMETRIC on held-out workloads (\cref{sec:main}). We analyze which terms
   the search keeps and when tier-aware routing pays off (\cref{sec:analysis}).
-\item \textbf{Transfer, with a stated scope.} Searched once, on one model, the policy
-  carries over within its deployment to three other models and to a tier mix it never saw
-  (\cref{sec:transfer}). We report where the gain shrinks, and treat a change of deployment
-  as a reason to search again, not as a transfer target (\cref{app:limitations}).
+\item \textbf{Transfer, with a stated scope.} We measure how a searched policy does on a tier
+  mix it never saw and on models it was not searched on, against a policy searched on that
+  model (\cref{sec:transfer}), and report where the gain shrinks or is lost. A change of
+  hardware, replicas or applications is a reason to search again (\cref{app:limitations}).
 \end{itemize}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -714,15 +714,13 @@ two Qwen3 and two Llama-3 models (one per A40; bf16), prefix caching + chunked p
 \textbf{Deployment vs.\ conditions} (\cref{sec:problem}): fixed $\mathcal{D}$ = 4$\times$A40,
 one replica per GPU, chat + SWE-bench agents, Poisson arrivals over 600\,s windows, the SLO
 rule below. Varied conditions $\theta$: four models, strict share 25 / 50 / 75\,\%, load
-x0.75--x1.5 of the knee. \textbf{One search for $\mathcal{D}$}: simulator calibrated once,
-on $m_0$ = Llama-3.1-8B; $\mathcal{T}$ = 25 and 75\,\% (training seeds); the winner is
-deployed unchanged on all conditions. Transfer conditions: 50\,\% (never seen) and three
-models never simulated. Per model we only fit the isolated-latency model (it defines the
-SLOs, part of the condition) and measure the knees (the load axis); neither touches the
-policy.
+x0.75--x1.5 of the knee. \textbf{One search per model}: own kernel profile, calibration
+and $\mathcal{T}$ = 25 and 75\,\% (training seeds); done for Llama-3.1-8B and Qwen3-8B.
+Transfer conditions: 50\,\% (never seen) and policies moved between models
+(\cref{tab:transfer}).
 Train/test split by conversation and session (30\,\% held out). Three disjoint uses:
 search (seeds 0--2, train content, simulator), selection (seed 5, train content, real
-cluster, Llama-3.1-8B, 25 and 75\,\%), test (seeds 3--4, held-out content, real cluster,
+cluster, 25 and 75\,\%), test (seeds 3--4, held-out content, real cluster,
 all models and shares).
 \textbf{SLOs}: chat TTFT $3\times$ / TPOT $1.75\times$ isolated latency (floor 250\,ms),
 agents $6\times$ / $4\times$ (floor 500\,ms).
@@ -793,19 +791,17 @@ Llama-3.1-8B  & bf16 & 316 / 50 & 500 / 117 & 0.97 / 0.87 / 0.76 \\
 cluster (one engine per GPU) for two Qwen3 and two Llama-3 models.
 Strict share: fraction of requests in the strict (chat) tier; the rest are agentic
 SWE-bench calls. Held-out seeds and content; mean over x1 and x1.25 of each regime's
-LMETRIC knee. Best per column and strict share in bold. The search trains on 25 and
-75\,\% only (on the Llama-3.1-8B simulator); 50\,\% and the other three models are unseen.
+LMETRIC knee. Best per column and strict share in bold. Every search trains on 25 and
+75\,\% only; 50\,\% is unseen. \method{} is the expression searched on the column's own
+model; policies moved between models: \cref{tab:transfer}.
 \status{Llama-3.1-8B DONE: baselines at 25 / 50\,\% (stage 1, jobs 10675--10678), 75\,\%
 baselines (10681/10682), \method{} = \#188 (job 10707); seeds 3--4 at x1 / x1.25, knees
 (x 8 req/s) 25\,\% x0.484, 50\,\% x0.434, 75\,\% x0.381 (job 10669). Qwen3-8B DONE: jobs
-10715 (SLO model, knees, LMETRIC + \method{}) and 10717 (vLLM-LOAD, PolyServe). Llama-3.2-3B
-PARTIAL: job 10720 (LMETRIC + \method{}); vLLM-LOAD and PolyServe from job B, bold only after
-that (\method{} leads LMETRIC at 50 / 75\,\%, trails at 25\,\%). Qwen3-14B PARTIAL (parked):
-jobs 10718 + 10719 (LMETRIC + \method{}); vLLM-LOAD and PolyServe missing (PolyServe
-profiling failed, fixed since); \method{} trails LMETRIC at 25 / 50\,\%. Still needed per model:
-isolated-latency SLO model, knees of each regime, G and N jobs (no calibration: the
-simulator is only used for the search).
-Goodput and TTFT/TPOT for the same runs:
+10715 (SLO model, knees, LMETRIC), 10717 (vLLM-LOAD, PolyServe) and 10728--10730
+(own search, validation, test). Llama-3.2-3B
+PARTIAL: job 10720 (LMETRIC); vLLM-LOAD and PolyServe from job B, own search missing. Qwen3-14B PARTIAL (parked):
+jobs 10718 + 10719 (LMETRIC); vLLM-LOAD, PolyServe (profiling failed, fixed since) and own
+search missing. Goodput and TTFT/TPOT for the same runs:
 \cref{app:results}. Per-tier curves: \cref{fig:main-curves}.}}
 \label{tab:main}
 \centering\small
@@ -817,19 +813,19 @@ Goodput and TTFT/TPOT for the same runs:
  & & 8B & 14B & 3.2-3B & 3.1-8B \\
 \midrule
 vLLM-LOAD   & 25\,\% & 38.4 & & & 58.2 \\
-LMETRIC     & 25\,\% & \textbf{79.9} & 46.6 & 81.1 & 85.5 \\
+LMETRIC     & 25\,\% & 79.9 & 46.6 & 81.1 & 85.5 \\
 PolyServe   & 25\,\% & 62.0 & & & 77.2 \\
-\method{}   & 25\,\% & 76.2 & 41.4 & 74.8 & \textbf{92.9} \\
+\method{}   & 25\,\% & \textbf{83.3} & & & \textbf{92.9} \\
 \midrule
 vLLM-LOAD   & 50\,\% & 47.8 & & & 52.1 \\
 LMETRIC     & 50\,\% & 67.5 & 70.0 & 64.8 & 73.4 \\
-PolyServe   & 50\,\% & 81.1 & & & 83.7 \\
-\method{}   & 50\,\% & \textbf{87.4} & 63.9 & 73.5 & \textbf{92.4} \\
+PolyServe   & 50\,\% & \textbf{81.1} & & & 83.7 \\
+\method{}   & 50\,\% & 74.3 & & & \textbf{92.4} \\
 \midrule
 vLLM-LOAD   & 75\,\% & 49.9 & & & 51.6 \\
 LMETRIC     & 75\,\% & 66.3 & 62.3 & 64.8 & 71.9 \\
 PolyServe   & 75\,\% & 67.1 & & & 70.3 \\
-\method{}   & 75\,\% & \textbf{86.3} & 66.6 & 85.0 & \textbf{89.6} \\
+\method{}   & 75\,\% & \textbf{79.7} & & & \textbf{89.6} \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -848,16 +844,14 @@ requests with tight budgets to requests with loose ones. PolyServe, which routes
 model per tier, is strong at 50\,\% (83.7\,\%) but loses both tiers at 25\,\% and the chat tier
 at x1.25 of 75\,\%.
 
-On Qwen3-8B, a model the search never simulated, the frozen expression keeps its gains at
-50 and 75\,\% strict share (+19.9 and +20.0\,pp over LMETRIC, +6.3 and +19.2\,pp over
-PolyServe) but loses 3.7\,pp to LMETRIC at 25\,\% (76.2 vs.\ 79.9\,\%); averaged over the
-three shares it leads LMETRIC by 12.0\,pp (83.3 vs.\ 71.3\,\%) and PolyServe by 13.2\,pp. The
-loss at 25\,\% comes from x1.25 of the knee: \method{} still wins at x1 (+6.6\,pp), but at
-x1.25 its agent tier, three quarters of the traffic, falls to 69\,\% (TPOT P99 about 207\,ms
-against LMETRIC's 113\,ms), and the 30\,pp it gains on chat do not make up for it. This is
-the failure we see on Llama-3.1-8B only at x1.5: Qwen3-8B's 25\,\% knee lies 20\,\% higher
-than Llama's, so the same relative load puts more agent calls on each replica, and the
-constants of \cref{eq:symroute} were found on Llama's latencies.
+For Qwen3-8B we repeat the whole pipeline: kernel profile, calibration, search and
+validation. It selects
+$\Pfeat + \BS + 2.06\,\Nloose + \Nsame\,(1 + 0.141\,\Nloose)$,
+which beats LMETRIC at every strict share (+3.4, +6.7 and +13.4\,pp at 25 / 50 / 75\,\%, mean
++7.8\,pp) and in each of the 12 test runs at x1 and x1.25. The gain again comes from the chat
+tier, which rises from 39.2 to 53.6\,\% on average, here at no cost for the agents
+(99.8\,\%). Against PolyServe it gains 21.3 and 12.6\,pp at 25 and 75\,\% but loses 6.8\,pp at
+50\,\%, where PolyServe is strongest; on average it leads by 9.0\,pp.
 
 \paragraph{Goodput.}
 Interpolating attainment over x0.75--x1.5 of the knee, \method{} sustains 90\,\%
@@ -871,11 +865,9 @@ above it at 50 and 75\,\%. At x0.75 all policies but vLLM-LOAD exceed 94\,\%. At
 policy is overloaded (23--76\,\%); \method{} still leads at 50 and 75\,\% (+9.4 and +5.2\,pp)
 but falls 6.3\,pp behind LMETRIC at 25\,\%, where its agent tier, three quarters of the
 traffic, drops to 74\,\% (\cref{app:results}).
-On Qwen3-8B, \method{} has the highest goodput at every share: 90\,\% attainment up to
-1.14 / 0.99 / 0.84 req/s per GPU against LMETRIC's 1.01 / 0.78 / 0.70 (+12.6, +28.2 and
-+20.0\,\%) and PolyServe's 0.92 / 0.97 / 0.78. At 25\,\% it wins on goodput while losing on
-mean attainment because goodput is set by the load at which attainment crosses 90\,\%,
-between x0.75 and x1 here, below the load where \method{} falls behind.
+On Qwen3-8B, \method{} sustains 90\,\% attainment up to 1.08 / 0.83 / 0.80 req/s per GPU
+against LMETRIC's 1.01 / 0.78 / 0.70 (+6.4, +7.7 and +14.9\,\%). It also leads PolyServe at 25
+and 75\,\% (0.92 and 0.78), but not at 50\,\% (0.96).
 \status{Goodput: x1 / x1.25 mean of seeds 3--4, x0.75 / x1.5 seed 3 only (job 10707 for
 \method{}, baselines from 10675--10682). req/s per GPU = knee $\times$ 8 / 4.}
 
@@ -885,13 +877,12 @@ between x0.75 and x1 here, below the load where \method{} falls behind.
 \caption{SLO attainment of the strict tier (chat, top) and the loose tier (agents, bottom)
 against request rate per GPU on the real cluster, at 50\,\% strict share, a share the search
 never saw, on held-out workloads. The four loads are x0.75--x1.5 of each model's LMETRIC
-knee; dashed: 90\,\%. \method{} is the expression searched on Llama-3.1-8B for every model.
+knee; dashed: 90\,\%. \method{} is the expression searched on the same model.
 All-request attainment and goodput: \cref{tab:main} and \cref{fig:goodput}.
 \status{Real data, \texttt{results/paper\_loads.csv} via
 \texttt{scripts/plot\_paper\_results.py}; x1 / x1.25 mean of seeds 3--4, x0.75 / x1.5 seed 3.
-COMPLETE: Llama-3.1-8B, Qwen3-8B. Llama-3.2-3B and Qwen3-14B: vLLM-LOAD and PolyServe
-missing. Qwen3-8B's own searched
-policy: in validation (job 10729), then test.}}
+COMPLETE: Llama-3.1-8B, Qwen3-8B. Llama-3.2-3B and Qwen3-14B: only LMETRIC so far;
+vLLM-LOAD, PolyServe and the own search missing.}}
 \label{fig:main-curves}
 \end{figure*}
 
@@ -901,10 +892,11 @@ policy: in validation (job 10729), then test.}}
 \caption{Goodput: the highest request rate per GPU at which $\geq$90\,\% of requests meet
 their SLO, per model and strict share, on the real cluster (held-out
 workloads; interpolated between the tested loads, x0.75--x1.5 of each model's LMETRIC
-knee). Hatched: below the lowest tested load.
-\method{} is the expression searched on Llama-3.1-8B for every model.
+knee). Hatched: attainment is below 90\,\% already at the lowest tested load, so the goodput
+is lower than the bar.
+\method{} is the expression searched on the same model.
 \status{Real data, same file and script as \cref{fig:main-curves}. Llama-3.2-3B (10720) and
-Qwen3-14B (10718 / 10719, parked): vLLM-LOAD and PolyServe missing.
+Qwen3-14B (10718 / 10719, parked): vLLM-LOAD, PolyServe and the own search missing.
 99\,\% dropped for now: bracketing every policy's 99\,\% point needs loads below x0.75.}}
 \label{fig:goodput}
 \end{figure}
@@ -914,13 +906,14 @@ Qwen3-14B (10718 / 10719, parked): vLLM-LOAD and PolyServe missing.
 \begin{table}[t]
 \caption{Policy transfer between models: SLO attainment on the model in the row with a policy
 searched on the model in the column, minus the attainment with the row model's own policy
-(pp; negative: reusing the policy costs attainment). Own: attainment (\%) with the own policy.
+(pp; negative: reusing the policy costs attainment, positive: it does better than the own
+policy). Own: attainment (\%) with the own policy.
 Real cluster, test seeds, mean over the three strict shares at x1 and
 x1.25.
 \status{Pending cells: \emph{s} = needs a search on that model, \emph{r} = needs only a test
 run of a searched policy. Known attainment, not yet relative because the own policy is
-missing (Llama-3.1-8B's policy / LMETRIC): Llama-3.2-3B 77.8 / 70.2, Qwen3-8B 83.3 / 71.2,
-Qwen3-14B 57.3 / 59.6. Next: the Qwen3-8B search, then its test run.}}
+missing (Llama-3.1-8B's policy / LMETRIC): Llama-3.2-3B 77.8 / 70.2, Qwen3-14B 57.3 / 59.6.
+Qwen3-8B row: jobs 10728--10730.}}
 \label{tab:transfer}
 \centering\small
 \setlength{\tabcolsep}{3.5pt}
@@ -934,11 +927,28 @@ Runs on & Own & 3.1-8B & 3.2-3B & 8B & 14B \\
 \midrule
 Llama-3.1-8B & 91.6 & \textbf{0} & \emph{s} & \emph{r} & \emph{s} \\
 Llama-3.2-3B & \emph{s} & \emph{s} & \textbf{0} & \emph{r} & \emph{s} \\
-Qwen3-8B     & \emph{r} & \emph{r} & \emph{s} & \textbf{0} & \emph{s} \\
+Qwen3-8B     & 79.1 & $+$4.2 & \emph{s} & \textbf{0} & \emph{s} \\
 Qwen3-14B    & \emph{s} & \emph{s} & \emph{s} & \emph{r} & \textbf{0} \\
 \bottomrule
 \end{tabular}
 \end{table}
+\paragraph{Other models.}
+\cref{tab:transfer} deploys a policy searched on one model on another, unchanged. On Qwen3-8B,
+the expression searched on Llama-3.1-8B (\cref{eq:symroute}) reaches 83.3\,\%: 12.0\,pp more
+than LMETRIC, and 4.2\,pp more than Qwen3-8B's own policy. The own policy wins by 7.1\,pp at
+25\,\%, where the Llama policy overloads the agents (69\,\% attainment at x1.25) and falls
+3.7\,pp behind LMETRIC, but loses 13.1 and 6.6\,pp at 50 and 75\,\%, because it protects chats
+less (chat attainment 53.6 vs.\ 75.7\,\%). Reuse is not always safe: on Qwen3-14B the same
+expression ends 2.3\,pp below LMETRIC (57.3 vs.\ 59.6\,\%).
+
+That Qwen3-8B's own search finds a weaker policy is likely due to the simulator. On Qwen3-8B's 25 and 75\,\% test runs it predicts LMETRIC and the
+own policy well (74.0 vs.\ 73.1\,\% real, 79.7 vs.\ 81.5\,\%) but underrates the Llama policy
+by 9.6\,pp (71.6 vs.\ 81.2\,\%). That policy packs the agents onto few replicas, and the
+simulator makes such replicas too slow: at 25\,\% and x1.25 the mean agent TPOT is 131\,ms
+instead of 104\,ms. The calibration runs, vLLM-LOAD and LMETRIC, never produce this state.
+In the simulator, policies that separate the tiers this strongly therefore score below what
+they reach on the GPUs, and the search has no reason to keep them: its result is only as good
+as the simulator is on the policies it explores.
 \status{Measures the transfer gap (\cref{sec:problem}, gap 3), relative to the in-distribution
 condition (Llama-3.1-8B, 25 / 75\,\%, real cluster, test seeds). Three axes, no new runs
 beyond \cref{tab:main} and \cref{fig:main-curves}:
@@ -1237,34 +1247,40 @@ Search seed & 0 \\
 
 \subsection{Validation and Selection}
 \label{app:selection}
-For each model searched, \cref{tab:expressions} lists the finalists of the search, their
-simulated fitness and their attainment on the real cluster's validation workloads. Only
+\cref{tab:expressions} lists the ten best expressions of the Llama-3.1-8B search with their
+simulated fitness. Ranks 2--4 repeat the structure of rank 1 with other constants, so the
+finalists, at most one per structure, are ranks 1, 5 and 6; only they run on the real
+cluster's validation workloads. Only
 the validation column chooses the deployed expression; test workloads are never used for
 any choice (\cref{sec:gp}).
 
 \begin{table}[h]
-\caption{Selection of \method{}: the three best structures of the search (lower score
-wins), next to LMETRIC in the same grammar. Fitness: mean SLO attainment over the training
-workloads (simulator); $\Delta$: fitness gain over LMETRIC, simulated on the same
-workloads. Val.: mean SLO attainment on the real cluster, validation workloads (seed 5,
-25 and 75\,\% at x1 and x1.25); the best becomes \method{}. Size: tree nodes.
-\status{Llama-3.1-8B: search 10703 (\texttt{--seed-set hints}), validation 10706 (per
-workload 98.7 / 94.9 / 95.9 / 81.0 for \method{}). The top 3 distinct structures are ranks
-1, 5 and 6 by penalized fitness; ranks 2--4 repeat structure 1 with other constants.
-TODO: one block per model searched (Qwen3-8B: \texttt{deploy/sim/submit\_sr\_model.sh},
-part 2), each with its own LMETRIC row.}}
+\caption{The ten best expressions of the Llama-3.1-8B search (lower score wins), ranked by
+fitness minus the size penalty, next to LMETRIC in the same grammar. Fitness: mean SLO
+attainment (\%) over the training workloads (simulator); $\Delta$: fitness gain over LMETRIC,
+simulated on the same workloads. Val.: mean SLO attainment (\%) of the three finalists on the
+real cluster, validation workloads (seed 5, 25 and 75\,\% at x1 and x1.25); --: not
+validated. The best finalist becomes \method{}. Size: tree nodes.
+\status{Search 10703 (\texttt{--seed-set hints}), validation 10706 (per workload 98.7 / 94.9 /
+95.9 / 81.0 for \method{}). Ranks 7--10 have identical attainment on all 12 workloads.}}
 \label{tab:expressions}
 \centering\small
-\begin{tabular}{lcccc}
+\begin{tabular}{clcccc}
 \toprule
-Expression & Size & Fitness & $\Delta$ (pp) & Val. \\
+Rank & Expression & Size & Fitness & $\Delta$ (pp) & Val. \\
 \midrule
-\multicolumn{5}{l}{\emph{Llama-3.1-8B}}\\
-LMETRIC: $\Pfeat\times\BS$ & 3 & 80.2 & -- & 76.2 \\
+ & LMETRIC: $\Pfeat\times\BS$ & 3 & 80.2 & -- & 76.2 \\
 \midrule
-1: $(\Pfeat+\Nloose)(\BS+1.31\,\Nstr+\Nloose)$ & 11 & 91.0 & +10.8 & 91.7 \\
-2: $(\Pfeat+16\,\Nstr+\Nloose)(\BS+2\,\Nstr+\Nloose)$ (\method{}) & 15 & 90.7 & +10.5 & \textbf{92.6} \\
-3: $(\Pfeat+\Nloose)\big(\BS+\frac{\BS-\Nsame}{\Pfeat}\Nstr+\Nloose\big)$ & 15 & 90.2 & +10.0 & 88.0 \\
+1 & $(\Pfeat+\Nloose)(\BS+1.31\,\Nstr+\Nloose)$ & 11 & 91.0 & +10.8 & 91.7 \\
+2 & $(\Pfeat+\Nloose)(\BS+1.51\,\Nstr+\Nloose)$ & 11 & 91.0 & +10.8 & -- \\
+3 & $(\Pfeat+\Nloose)(\BS+1.74\,\Nstr+\Nloose)$ & 11 & 90.9 & +10.7 & -- \\
+4 & $(\Pfeat+\Nloose)(\BS+2\,\Nstr+\Nloose)$ & 11 & 90.9 & +10.7 & -- \\
+5 & $(\Pfeat+16\,\Nstr+\Nloose)(\BS+2\,\Nstr+\Nloose)$ (\method{}) & 15 & 90.7 & +10.5 & \textbf{92.6} \\
+6 & $(\Pfeat+\Nloose)(\BS+\Nstr(\BS-\Nsame)/\Pfeat+\Nloose)$ & 15 & 90.2 & +10.0 & 88.0 \\
+7 & $(\Pfeat+0.25\,\Nloose)(\BS+\Nloose)$ & 9 & 90.0 & +9.8 & -- \\
+8 & $(\Pfeat+0.379\,\Nloose)(\BS+\Nloose)$ & 9 & 90.0 & +9.8 & -- \\
+9 & $(\Pfeat+0.299\,\Nloose)(\BS+\Nloose)$ & 9 & 90.0 & +9.8 & -- \\
+10 & $\Pfeat\,(\BS+\Nloose)+8\,\Nloose$ & 9 & 90.0 & +9.8 & -- \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -1305,7 +1321,7 @@ to one real run of vLLM-LOAD and LMETRIC (\cref{sec:fitness}).
 
 \begin{table}[h]
 \caption{Calibration knobs, fitted to a real Llama-3.1-8B run of vLLM-LOAD and LMETRIC on the
-real cluster and used by every search in the paper.
+real cluster and used by the Llama-3.1-8B search.
 \status{\texttt{configs/calibration/real\_10619.json}, job 10620.}}
 \label{tab:calib-knobs}
 \centering\small

@@ -9,7 +9,8 @@ configs/cluster/A40_4_instances_realkv.json for Llama-3.1-8B (202,752 tokens, 0.
 
 Weights are counted like MemoryModel.get_weight for a dense decoder at TP 1 and bf16:
 embedding + per layer (q, k, v, o, q/k norms for qwen3, gated MLP, two norms) + final norm
-+ LM head (untied).
++ LM head. The simulator counts the LM head also when it is tied to the embedding (Llama-3.2-3B),
+so it is counted here too: mem_util is only a way to reach vLLM's KV capacity in the simulator.
 
   python scripts/make_cluster_config.py --model Qwen/Qwen3-8B --kv-tokens 170000 \\
       --out configs/cluster/A40_4_instances_qwen3-8b_realkv.json
@@ -35,8 +36,7 @@ def weight_bytes(cfg: dict, fp: int = 2) -> int:
     if cfg.get("model_type", "").startswith("qwen3"):
         attn += 2 * hd                      # q_norm, k_norm
     per_layer = attn + 3 * h * inter + 2 * h
-    lm_head = 0 if cfg.get("tie_word_embeddings") else v * h
-    return fp * (v * h + L * per_layer + h + lm_head)
+    return fp * (v * h + L * per_layer + h + v * h)
 
 
 def kv_bytes_per_token(cfg: dict, fp: int = 2) -> int:

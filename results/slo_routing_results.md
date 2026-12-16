@@ -1643,6 +1643,47 @@ Reading:
   - Hypothesis: the weight 16 is tuned to Llama-3.1-8B's headroom. The KV explanation for Qwen3-14B is therefore at most part of the story.
   - This is an argument for searching per model (the planned transfer matrix): the expected re-search change is a smaller agent-avoidance weight at low strict shares.
 
+## SR search on Qwen3-8B itself (jobs 10728 search, 10729 validation, 10730 test, 2026-12-15/16)
+
+Setup: #188's search settings (hints seed set, w600c25 + w600c75, seeds 0-2) on Qwen3-8B's own profile, workloads and calibration (10727). 253 candidates, 1,054 simulations, 337 min. 0 failed requests in the test.
+
+Validation (seed 5, real GPUs, mean of 25 / 75 % at x1 / x1.25):
+
+| candidate | expression | SLO % | vs LMETRIC |
+|---|---|---|---|
+| #4 (sim rank 1) | `P + N_same + N_looser` | 75.1 | +2.2 |
+| **#176 (chosen)** | `P + BS + 2.06 N_looser + N_same (1 + 0.141 N_looser)` | **76.9** | **+4.1** |
+| #218 (sim rank 3) | `P + N_looser + N_same (1 + 0.096 N_looser)` | 73.7 | +0.9 |
+| LMETRIC | `P BS` | 72.8 | |
+
+Llama's #188 was not validated on seed 5 for Qwen3-8B.
+
+Test (seeds 3-4, mean of x1 / x1.25), SLO %:
+
+| policy | 25 % | 50 % | 75 % | mean | chat | agents | goodput req/s |
+|---|---|---|---|---|---|---|---|
+| LMETRIC | 79.9 | 67.5 | 66.3 | 71.2 | 39.2 | 99.9 | 2.361 |
+| PolyServe | 62.0 | 81.1 | 67.1 | 70.1 | 52.9 | 88.8 | 2.084 |
+| **own search (#176)** | **83.3** | 74.3 | 79.7 | 79.1 | 53.6 | 99.8 | 2.589 |
+| Llama's #188 | 76.2 | **87.4** | **86.3** | **83.3** | 75.7 | 91.0 | 2.593 |
+
+- Own vs LMETRIC: +3.4 / +6.7 / +13.4 pp, mean +7.8; positive in all 12 runs.
+- Own vs Llama's #188: +7.1 / -13.1 / -6.6 pp, mean -4.2 (transfer table cell: +4.2).
+- At x1.5 the own policy is the best of all (mean 45.7 vs LMETRIC 42.4, #188 37.5).
+- Max load at >= 90 %: own 1.08 / 0.83 / 0.80 req/s/GPU, #188 1.14 / 0.99 / 0.84, LMETRIC 1.01 / 0.78 / 0.70.
+
+Simulator vs real on the 8 test runs at 25 / 75 %, x1 / x1.25:
+
+| policy | sim | real | bias |
+|---|---|---|---|
+| LMETRIC | 74.0 | 73.1 | +0.9 |
+| own (#176) | 79.7 | 81.5 | -1.8 |
+| Llama's #188 | 71.6 | 81.2 | **-9.6** |
+
+- Where the bias comes from (10727 fidelity report, 25 % x1.25 s3, #188): agent TPOT 130.7 sim vs 104.2 ms real, agent TTFT p90 8.8 s vs 1.2 s. The simulator makes replicas packed with agents too slow, so they saturate too early.
+- The calibration fits LOAD + LMETRIC only, which never pack agents. Llama's calibration has the same gap, but the bias there is smaller (-1.8 pp over 36 runs).
+- Possible fix: add #188's runs on training seed 0 to the calibration fit. Not certain to help: the knobs only add time, and the two context knobs are already at 0.
+
 ## Simulator fidelity on the paper workloads (CPU job 10721, 2026-12-14)
 
 - `STAGES=fidelity deploy/sim/run_sim_sr.sh`: the simulator replays the exact workload files of the real Llama-3.1-8B final run (job 10707): 25 / 50 / 75 % share, x0.75 / x1 / x1.25 / x1.5, seed 3 (test content).

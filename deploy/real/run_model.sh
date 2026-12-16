@@ -92,8 +92,11 @@ export PAPER_KNEES=$MW/knees.json WL_DIR=$MW/workloads
 # PART=prep (deploy/sim/submit_sr_model.sh): what a per-model SR search needs on the GPUs.
 #   P1) the simulator's kernel profile of the model on one A40, in the official vLLM 0.19
 #       image (as Llama-3.1-8B's), via Apptainer from $SIMWORK/vllm-0.19.0.tar
-#   P2) the calibration's real runs: LOAD + LMETRIC on training seed 0 (train content, never
-#       the test seeds) at x0.75 / x1 / x1.25 of CAL_REGIMES, merged into $MW/calib-real
+#   P2) the calibration's real runs: CAL_RUN_POLICIES on training seed 0 (train content, never
+#       the test seeds) at x0.75 / x1 / x1.25 of CAL_REGIMES, merged into $MW/calib-real.
+#       symroute (Llama-3.1-8B's expression) is one of them because LOAD and LMETRIC never pack
+#       agents onto few replicas: Qwen3-8B's simulator, fitted without it, underrated such
+#       policies by 9.6 pp (results/slo_routing_results.md)
 if [ "$PART" = prep ]; then
   SIMWORK=${SIMWORK:-$HOME/sr_sim}
   PROF=$REPO/profiler/perf/A40/$MODEL_ID/bf16/meta.yaml
@@ -134,8 +137,9 @@ if [ "$PART" = prep ]; then
     echo "   wrote $(dirname "$PROF")"
   fi
   CAL_REGIMES=${CAL_REGIMES:-"w600c25 w600c75"}
+  CAL_RUN_POLICIES=${CAL_RUN_POLICIES:-"load lmetric symroute"}
   for rg in $CAL_REGIMES; do
-    step "calib-$rg" PAPER_REGIME="$rg" POLICIES="load lmetric" LOADS="0.75 1 1.25" SEEDS=0
+    step "calib-$rg" PAPER_REGIME="$rg" POLICIES="$CAL_RUN_POLICIES" LOADS="0.75 1 1.25" SEEDS=0
   done
   if [ ! -e "$MW/calib-real" ]; then
     dirs=(); for rg in $CAL_REGIMES; do d=$(dir_of "calib-$rg"); [ -n "$d" ] && dirs+=("$d"); done
