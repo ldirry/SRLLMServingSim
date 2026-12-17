@@ -1755,3 +1755,33 @@ Reading:
 3. Chat TPOT SLO = 1.5x iso is infeasible above about x1.5; consider k_TPOT 2-2.5, or
    SLO-scale sweep (k x {0.75, 1, 1.5}).
 4. Longer search budget once 1-3 are fixed.
+
+## Llama-3.2-3B, job B (job 10731, 2026-12-16/17, 10 h 51 min): baselines complete
+
+SLO attainment %, mean of x1 / x1.25, seeds 3-4 (72 runs in the final tables, 0 failed):
+
+| policy | 25 % | 50 % | 75 % | mean | goodput req/s | chat (25 / 50 / 75 %) | agents (25 / 50 / 75 %) |
+|---|---|---|---|---|---|---|---|
+| vLLM-LOAD | 51.6 | 50.5 | 56.6 | 52.9 | 2.854 | 11.3 / 16.2 / 45.2 | 66.6 / 85.7 / 95.1 |
+| LMETRIC | 81.1 | 64.8 | 64.8 | 70.2 | 3.973 | 30.8 / 30.7 / 54.4 | 99.9 / 100.0 / 99.9 |
+| PolyServe | 79.2 | 71.5 | 67.6 | 72.8 | 3.946 | 39.1 / 44.7 / 58.1 | 94.2 / 98.8 / 99.9 |
+| Llama-3.1-8B's #188 | 74.7 | 73.5 | 85.1 | 77.8 | 4.190 | 88.8 / 76.9 / 80.7 | 69.4 / 69.9 / 100.0 |
+
+- PolyServe is 2.5 pp above LMETRIC on average (-1.9 / +6.6 / +2.8), with the same goodput in req/s (-0.7 %).
+- Max load with >= 90 % (req/s per GPU, 25 / 50 / 75 %): LMETRIC 1.55 / 1.24 / 1.24, PolyServe 1.62 / 1.32 / 1.26, #188 1.77 / 1.43 / 1.34.
+- Bar for the model's own search: LMETRIC 70.2 (baseline), 77.8 (#188). The gap to #188 at 25 % is in the agent tier at x1.25 (40-43 %).
+
+## Llama-3.2-3B, simulator prep (jobs 10732 profile + calibration runs 13 h 46 min, 10733 fit + fidelity 6 h 54 min, 2026-12-17)
+
+- Fit on seed 0 with LOAD, LMETRIC and #188: no neighbour beat the starting point (score 0.295), so best.json = configs/calibration/iso_init.json (16 ms, 4.4 ms/ktok, 1.2 ms, 0.10 ms/seq, context knobs 0). Adding #188 to the fit therefore changed no knob; the better fidelity than on Qwen3-8B cannot be credited to it.
+- Fidelity on the test runs (seed 3, 3 shares x 4 loads x 3 policies = 36 runs): mean |sim - real| 2.2 pp calibrated, 16.8 pp uncalibrated.
+
+| policy | mean error (sim - real) | mean abs. error | 25 + 75 %, x1 / x1.25: sim / real |
+|---|---|---|---|
+| LOAD | +0.6 | 1.6 | 55.1 / 53.0 |
+| LMETRIC | -0.6 | 1.8 | 71.8 / 70.9 |
+| #188 | -2.5 | 3.1 | 74.6 / 79.0 |
+
+- Order of the three policies per workload: 34 of 36 pairs as on the GPUs; the two wrong pairs differ by < 1 pp in reality.
+- One large miss: #188 at 75 % x1.25, 50.1 sim vs 70.1 real (chat 35 vs 61 %). The chat TPOT is only 0.9 ms too high there (26.5 vs 25.6 ms), but it sits at the median chat SLO of 26 ms. Agent-packed replicas are not badly off as on Qwen3-8B (25 % x1.25: agent TPOT 64.6 vs 62.5 ms, TTFT p90 406 vs 384 ms).
+- Remaining bias for the search: #188 is underrated by 4.4 pp on the search-type workloads (Qwen3-8B: 9.6 pp, over seeds 3-4), all from that one run.

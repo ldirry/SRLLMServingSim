@@ -161,6 +161,15 @@ fi
 if [ "$PART" = test ]; then
   : "${SR_EXPR_FILE:?SR_EXPR_FILE required}" "${SR_TAG:?SR_TAG required}"
   export SR_EXPR_FILE
+  # submitted before the validation had finished: the selection must exist and be that job's
+  [ -s "$SR_EXPR_FILE" ] || { echo "!! no expression in $SR_EXPR_FILE"; exit 1; }
+  if [ -n "${SR_VAL_JOB:-}" ]; then
+    grep -q -- "-$SR_VAL_JOB\"" "$(dirname "$SR_EXPR_FILE")/selection.json" \
+      || { echo "!! $(dirname "$SR_EXPR_FILE")/selection.json is not from validation job $SR_VAL_JOB"; exit 1; }
+  fi
+  if [ "$(tr -d ' \n' < "$SR_EXPR_FILE")" = "$(tr -d ' \n' < "$SYMROUTE_EXPR_FILE")" ]; then
+    echo "test done (nothing to run): the search found the Llama expression again, label symroute"; exit 0
+  fi
   echo "srnew = $(head -1 "$SR_EXPR_FILE") ($SR_TAG)"
   for rg in $REGIMES; do
     [ -d "$MW/final-$rg" ] || { echo "!! no $MW/final-$rg (submit_model.sh b)"; exit 1; }
