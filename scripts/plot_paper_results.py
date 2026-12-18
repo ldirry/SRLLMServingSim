@@ -31,7 +31,7 @@ from matplotlib.ticker import MaxNLocator  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from paper_style import INK2, POLICY, apply, plot_policy, save, top_legend  # noqa: E402
 
-MODELS = ["Qwen3-8B", "Qwen3-14B", "Llama-3.2-3B", "Llama-3.1-8B"]  # as Table 3
+MODELS = ["Llama-3.2-3B", "Llama-3.1-8B", "Qwen3-8B", "Qwen3-14B"]  # as Table 3
 LOADS = [0.75, 1.0, 1.25, 1.5]
 TARGET = 90
 

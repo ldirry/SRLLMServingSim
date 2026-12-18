@@ -12,9 +12,7 @@
   (chat) at (0.72,2.30) {\textbf{Chat users}\\[-1pt]{\tiny strict SLO}};
 \node[box, fill=agentgray!30, align=center, minimum width=1.45cm, minimum height=0.72cm]
   (agent) at (0.72,1.00) {\textbf{Agents}\\[-1pt]{\tiny loose SLO}};
-\draw[->, black!60] ([xshift=2.5mm]agent.south) .. controls +(0.1,-0.38) and +(-0.1,-0.38)
-  .. ([xshift=-2.5mm]agent.south);
-\node[black!60, font=\tiny, align=center] at (0.72,0.08) {tool, then next call};
+\node[black!70] at (0.72,1.72) {$\vdots$};
 
 % ---------------------------------------------------------------- router
 \draw[box, fill=black!4] (1.95,0.35) rectangle (3.85,2.85);

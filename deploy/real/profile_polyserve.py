@@ -119,6 +119,8 @@ async def profile_tpot(eng, rows):
 
 async def profile_ttft(eng, rows):
     for bg in TTFT_BG:
+        if bg * 1100 + min(TTFT_N) > MAX_KV_TOKENS:
+            continue                        # the background alone would overflow the KV cache
         stop = asyncio.Event()
         bg_tasks = [asyncio.create_task(eng.request(1024, 8000, stop)) for _ in range(bg)]
         await asyncio.sleep(2 + bg * 0.05)          # background prefill done, decoding

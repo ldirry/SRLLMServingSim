@@ -17,16 +17,15 @@
 \node[anchor=west, font=\footnotesize] at (0.12,2.47) {\textbf{Offline}: once per deployment};
 
 % inputs
-\node[inp] (dep)  at (1.45,1.70) {\textbf{Deployment}\\GPUs, model, replicas};
-\node[inp] (wl)   at (1.45,0.62) {\textbf{Workloads}\\chat + agent traces,\\per-request SLOs};
-\node[inp] (prof) at (1.45,-0.46) {\textbf{Kernel profile}\\one GPU, vLLM};
-\node[inp] (cal)  at (1.45,-1.54) {\textbf{Calibration run}\\vLLM-LOAD, LMETRIC};
+\node[inp] (dep)  at (1.45,1.30) {\textbf{Deployment}\\GPUs, model, replicas};
+\node[inp] (wl)   at (1.45,0.08) {\textbf{Workloads}\\chat + agent traces,\\per-request SLOs};
+\node[inp] (prof) at (1.45,-1.14) {\textbf{Kernel profile}\\one GPU, vLLM};
 
 % (1) calibrated simulator
 \node[box, text width=2.25cm, minimum height=2.5cm] (sim) at (4.55,0.08)
-  {\textbf{Calibrated}\\\textbf{simulator}\\[2pt]LLMServingSim:\\step latency from\\the profile, plus\\5 fitted knobs};
+  {\textbf{Calibrated}\\\textbf{simulator}};
 \node[stepno] at (sim.north west) {1};
-\foreach \n/\dy in {dep/0.75, wl/0.25, prof/-0.25, cal/-0.75}
+\foreach \n/\dy in {dep/0.6, wl/0, prof/-0.6}
   \draw[->, black!60] (\n.east) -- ($(sim.west)+(0,\dy)$);
 
 % (2) symbolic regression
@@ -49,7 +48,7 @@
 
 % (3) real validation
 \node[box, text width=1.6cm, minimum height=2.5cm] (val) at (12.55,0.08)
-  {\textbf{Real}\\\textbf{validation}\\[2pt]top 3 on the\\cluster,\\seed 5\\[2pt]best $=e^\star$};
+  {\textbf{Real}\\\textbf{validation}\\[2pt]top $K$ on the\\cluster\\[2pt]best $=e^\star$};
 \node[stepno] at (val.north west) {3};
 \draw[->] (11.55,0.08) -- (val.west);
 
@@ -60,9 +59,8 @@
 
 \node[inp, text width=1.45cm] (req) at (15.25,1.55) {request $r$\\and its tier};
 \node[inp, text width=2.25cm] (feat) at (17.95,1.55) {features $\mathbf{x}_i$ of\\replicas $i=1..M$};
-\node[box, draw=srblue, fill=white, text width=4.6cm] (expr) at (16.82,0.12)
-  {score $S_i = e^\star(\mathbf{x}_i)$, e.g.\ for Llama-3.1-8B:\\[1pt]
-   $(\Pfeat+16\Nstr+\Nloose)$\\$\times\,(\BS+2\Nstr+\Nloose)$};
+\node[box, draw=srblue, fill=white, minimum width=4.6cm, minimum height=0.9cm, font=\small] (expr) at (16.82,0.12)
+  {score $S_i = e^\star(\mathbf{x}_i)$};
 \node[inp, text width=4.6cm] (route) at (16.82,-1.35)
   {send $r$ to $\arg\min_i S_i$\\[1pt]{\tiny one line in the router, no learned model}};
 \draw[->] (req) -- (feat);

@@ -95,8 +95,8 @@ batch, so chat requests avoid agent-heavy replicas and agent calls yield to chat
 a real GPU cluster (Llama-3.1-8B) it raises SLO attainment by 7.4--19.0\,pp (mean 14.7) over
 LMETRIC and goodput by 18--26\,\% (23--46\,\% when every tier must meet the target), on
 held-out conversations and sessions.
-(5) It also holds on a tier mix it never saw (50\,\%: +19.0\,pp); a second search, on
-Qwen3-8B, beats LMETRIC by 7.8\,pp [other models: TODO]; a new deployment needs a new search, which costs $\approx$160 CPU-h
+(5) It also holds on a tier mix it never saw (50\,\%: +19.0\,pp); searches on
+Qwen3-8B and Llama-3.2-3B beat LMETRIC by 7.8 and 8.7\,pp [Qwen3-14B: TODO]; a new deployment needs a new search, which costs $\approx$160 CPU-h
 and 12 GPU-h. Do NOT claim a universal routing formula.}
 \end{abstract}
 
@@ -215,7 +215,7 @@ costs about 160 CPU-hours on one node and 12 GPU-hours of validation (\cref{tab:
 10703, validation 10706, test 10707 with the baselines of 10675--10682). Update with the
 other three models.}
 
-\begin{table}[t]
+\begin{table*}[t]
 \caption{Existing routing scores (lower score wins). ``L'' denotes load-aware, ``C''
 prefix-cache-aware and ``S'' SLO-aware. PolyServe is not a single expression: it predicts
 each replica's TTFT and TPOT with a profiled latency model. It does not use prefix hits; the
@@ -224,7 +224,6 @@ fixed score: it searches an expression $e^\star$ for each deployment
 (\cref{sec:discovered} shows one).}
 \label{tab:existing}
 \centering\small
-\resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}lcccl@{}}
 \toprule
 Method & L & C & S & Routing score \\
@@ -235,8 +234,8 @@ PolyServe~\citep{zhu2025polyserve} & \checkmark & -- & \checkmark & fullest repl
 \midrule
 \method{} (ours) & \checkmark & \checkmark & \checkmark & searched: $e^\star(\Pfeat,\BS,\Nstr,\Nsame,\Nloose)$ \\
 \bottomrule
-\end{tabular}}
-\end{table}
+\end{tabular}
+\end{table*}
 
 \paragraph{Contributions.}
 \begin{itemize}
@@ -332,7 +331,7 @@ serving time. A longer comparison is in \cref{app:related}.
 configured as the cluster, with step latencies from a kernel profile and five knobs fitted
 to one real run of two baselines; (2) genetic programming evolves routing expressions,
 skips those that route like an earlier one, and scores the rest by SLO attainment in the
-simulator with successive halving; (3) the three best run once on the real cluster and the
+simulator with successive halving; (3) the $K$ best run once on the real cluster and the
 best becomes $e^\star$. \emph{Online}, for every request: (4) the router evaluates $e^\star$
 on each replica's features and sends the request to the lowest score.}
 \label{fig:overview}
@@ -492,7 +491,7 @@ expressions, which the search exploits with semantic deduplication (\cref{sec:gp
 \renewcommand{\algorithmiccomment}[1]{\hfill$\triangleright$~#1}
 \REQUIRE Features $\mathcal{V}$, operators $\mathcal{O}$, constants $\mathcal{C}$, training
   rungs $W_0,\dots,W_{R-1}$, promotion rate $\eta$, workers $J$, time budget $T$, situation
-  bank $\Sigma$, validation workloads $W_{\text{val}}$.
+  bank $\Sigma$, finalists $K$, validation workloads $W_{\text{val}}$.
 \ENSURE Routing expression $e^\star$ (lower score wins).
 \STATE $\mathcal{P}\gets\textsc{RandomTrees}(J)$
 \STATE \textsc{Simulate}$(\mathcal{P}, W_0)$
@@ -508,7 +507,7 @@ expressions, which the search exploits with semantic deduplication (\cref{sec:gp
     \STATE $\mathcal{P}\gets\mathcal{P}\cup\{e\}$; \textsc{Simulate}$(e, W_0)$
   \ENDIF
 \ENDWHILE
-\STATE $E\gets\textsc{Top3Structures}(\mathcal{P})$ by $F_r-\lambda|e|$
+\STATE $E\gets\textsc{TopStructures}(\mathcal{P},K)$ by $F_r-\lambda|e|$
 \STATE $e^\star\gets\arg\max_{e\in E}\textsc{SLO}(e,W_{\text{val}})$ \COMMENT{real cluster}
 \STATE \textbf{return} $e^\star$
 \end{algorithmic}
@@ -568,7 +567,7 @@ as 0\,\% attainment. LMETRIC and vLLM-LOAD are simulated on every rung as
 references; they are never bred or ranked.
 
 \paragraph{Selection on the real cluster.}
-After the time budget $T$, the finalists are the three best candidates by penalized
+After the time budget $T$, the finalists are the $K$ ($=3$) best candidates by penalized
 fitness among those that reached the deepest rung, at most one per structure: two
 expressions that differ only in their constants count as one structure, since the
 constant mutation fills the top of the ranking with near-copies of the leader. The
@@ -710,12 +709,12 @@ trace, so every policy serves the same tokens. Each workload lasts 600\,s and ha
 train/test split and replay are described in \cref{app:workloads,app:replay}.
 
 \status{\textbf{Hardware / serving}: 4$\times$A40, one vLLM (yaullm) engine per GPU,
-two Qwen3 and two Llama-3 models (one per A40; bf16), prefix caching + chunked prefill, blitz-router with the policy patch.
+two Llama-3 and two Qwen3 models (one per A40; bf16), prefix caching + chunked prefill, blitz-router with the policy patch.
 \textbf{Deployment vs.\ conditions} (\cref{sec:problem}): fixed $\mathcal{D}$ = 4$\times$A40,
 one replica per GPU, chat + SWE-bench agents, Poisson arrivals over 600\,s windows, the SLO
 rule below. Varied conditions $\theta$: four models, strict share 25 / 50 / 75\,\%, load
 x0.75--x1.5 of the knee. \textbf{One search per model}: own kernel profile, calibration
-and $\mathcal{T}$ = 25 and 75\,\% (training seeds); done for Llama-3.1-8B and Qwen3-8B.
+and $\mathcal{T}$ = 25 and 75\,\% (training seeds); done for all but Qwen3-14B.
 Transfer conditions: 50\,\% (never seen) and policies moved between models
 (\cref{tab:transfer}).
 Train/test split by conversation and session (30\,\% held out). Three disjoint uses:
@@ -756,17 +755,11 @@ agent calls from SWE-bench sessions. A request's SLO is $k\times$ its isolated l
 (chat: TTFT $3\times$, TPOT $1.75\times$, TTFT $\geq$250\,ms; agents: $6\times$,
 $4\times$, $\geq$500\,ms); the table gives the median per request. Knee: LMETRIC's
 90\,\% load at 25 / 50 / 75\,\% strict share.
-\status{Llama-3.1-8B from the existing isolated-latency fit and regime grid (SLO medians
-from an old-mix workload with the same rules). Qwen3-8B: isolated-latency fit on the A40s
-(TTFT $a$ = 50.1\,ms, $b$ = 0.125\,ms/token; TPOT $d$ = 30.6\,ms, $e$ = 0.26\,ms/kctx; mean
-TTFT error 5\,\%), knees by adaptive search with LMETRIC on training seed 0 (x1.20 / x1.05 /
-x1.02 of Llama's), job 10715; its SLO medians still to read from the workload files.
-Llama-3.2-3B: TTFT $a$ = 31.9\,ms, $b$ = 0.051\,ms/token; TPOT $d$ = 14.4\,ms, $e$ =
-0.19\,ms/kctx (mean TTFT error 4.8\,\%); knees x1.76 / 1.70 / 1.63 of Llama-3.1-8B's, job
-10720. Qwen3-14B: TTFT $a$ = 65.7\,ms, $b$ = 0.216\,ms/token; TPOT $d$ = 54.9\,ms, $e$ =
-0.29\,ms/kctx (mean TTFT error 6.5\,\%); knees x0.86 / 0.81 / 0.86 of Llama-3.1-8B's, jobs
-10718/10719. NEEDS
-for the other models: isolated-latency fit, knee search.}}
+\status{Medians over the test workloads at x1 (seeds 3--4, all three shares; 12--21k
+requests per model). Llama-3.2-3B and Qwen3-14B as reported by the cluster (jobs 10720,
+10718/10719); Qwen3-8B and Llama-3.1-8B regenerated locally with the same generator, pool and
+knees (check: the regenerated Llama-3.2-3B files give the cluster's medians and request counts
+exactly; Qwen3-8B from its coefficients rounded to 3 digits). Coefficients: \cref{tab:iso}.}}
 \label{tab:models}
 \centering\small
 \resizebox{\columnwidth}{!}{%
@@ -776,10 +769,10 @@ for the other models: isolated-latency fit, knee search.}}
 \cmidrule(lr){3-4}
 Model & Weights & Chat (strict) & Agents (loose) & 25 / 50 / 75\,\% \\
 \midrule
-Qwen3-8B      & bf16 & & & 1.16 / 0.91 / 0.78 \\
-Qwen3-14B     & bf16 & 778 / 97 & 1190 / 226 & 0.83 / 0.70 / 0.65 \\
 Llama-3.2-3B  & bf16 & 250 / 26 & 583 / 62 & 1.70 / 1.47 / 1.24 \\
-Llama-3.1-8B  & bf16 & 316 / 50 & 500 / 117 & 0.97 / 0.87 / 0.76 \\
+Llama-3.1-8B  & bf16 & 364 / 50 & 500 / 118 & 0.97 / 0.87 / 0.76 \\
+Qwen3-8B      & bf16 & 499 / 54 & 877 / 128 & 1.16 / 0.91 / 0.78 \\
+Qwen3-14B     & bf16 & 778 / 97 & 1190 / 226 & 0.83 / 0.70 / 0.65 \\
 \bottomrule
 \end{tabular}}
 \end{table}
@@ -788,7 +781,7 @@ Llama-3.1-8B  & bf16 & 316 / 50 & 500 / 117 & 0.97 / 0.87 / 0.76 \\
 \label{sec:main}
 \begin{table*}[t]
 \caption{SLO attainment (\%, higher is better) of routing policies on the real
-cluster (one engine per GPU) for two Qwen3 and two Llama-3 models.
+cluster (one engine per GPU) for two Llama-3 and two Qwen3 models.
 Strict share: fraction of requests in the strict (chat) tier; the rest are agentic
 SWE-bench calls. Held-out seeds and content; mean over x1 and x1.25 of each regime's
 LMETRIC knee. Best per column and strict share in bold. Every search trains on 25 and
@@ -798,9 +791,9 @@ model; policies moved between models: \cref{tab:transfer}.
 baselines (10681/10682), \method{} = \#188 (job 10707); seeds 3--4 at x1 / x1.25, knees
 (x 8 req/s) 25\,\% x0.484, 50\,\% x0.434, 75\,\% x0.381 (job 10669). Qwen3-8B DONE: jobs
 10715 (SLO model, knees, LMETRIC), 10717 (vLLM-LOAD, PolyServe) and 10728--10730
-(own search, validation, test). Llama-3.2-3B
-PARTIAL: baselines done, jobs 10720 (LMETRIC) and 10731 (vLLM-LOAD, PolyServe); own search
-missing. Qwen3-14B PARTIAL (parked):
+(own search, validation, test). Llama-3.2-3B DONE: jobs
+10720 (LMETRIC), 10731 (vLLM-LOAD, PolyServe) and 10734--10736 (own search, validation,
+test). Qwen3-14B PARTIAL (parked):
 jobs 10718 + 10719 (LMETRIC); vLLM-LOAD, PolyServe (profiling failed, fixed since) and own
 search missing. Goodput and TTFT/TPOT for the same runs:
 \cref{app:results}. Per-tier curves: \cref{fig:main-curves}.}}
@@ -809,24 +802,24 @@ search missing. Goodput and TTFT/TPOT for the same runs:
 \begin{tabular}{llcccc}
 \toprule
 \multirow{2}{*}{Method} & \multirow{2}{*}{Strict share}
-  & \multicolumn{2}{c}{Qwen3} & \multicolumn{2}{c}{Llama-3} \\
+  & \multicolumn{2}{c}{Llama-3} & \multicolumn{2}{c}{Qwen3} \\
 \cmidrule(lr){3-4}\cmidrule(lr){5-6}
- & & 8B & 14B & 3.2-3B & 3.1-8B \\
+ & & 3.2-3B & 3.1-8B & 8B & 14B \\
 \midrule
-vLLM-LOAD   & 25\,\% & 38.4 & & 51.6 & 58.2 \\
-LMETRIC     & 25\,\% & 79.9 & 46.6 & 81.1 & 85.5 \\
-PolyServe   & 25\,\% & 62.0 & & 79.2 & 77.2 \\
-\method{}   & 25\,\% & \textbf{83.3} & & & \textbf{92.9} \\
+vLLM-LOAD   & 25\,\% & 51.6 & 58.2 & 38.4 & \\
+LMETRIC     & 25\,\% & 81.1 & 85.5 & 79.9 & 46.6 \\
+PolyServe   & 25\,\% & 79.2 & 77.2 & 62.0 & \\
+\method{}   & 25\,\% & \textbf{85.6} & \textbf{92.9} & \textbf{83.3} & \\
 \midrule
-vLLM-LOAD   & 50\,\% & 47.8 & & 50.5 & 52.1 \\
-LMETRIC     & 50\,\% & 67.5 & 70.0 & 64.8 & 73.4 \\
-PolyServe   & 50\,\% & \textbf{81.1} & & 71.5 & 83.7 \\
-\method{}   & 50\,\% & 74.3 & & & \textbf{92.4} \\
+vLLM-LOAD   & 50\,\% & 50.5 & 52.1 & 47.8 & \\
+LMETRIC     & 50\,\% & 64.8 & 73.4 & 67.5 & 70.0 \\
+PolyServe   & 50\,\% & 71.5 & 83.7 & \textbf{81.1} & \\
+\method{}   & 50\,\% & \textbf{75.3} & \textbf{92.4} & 74.3 & \\
 \midrule
-vLLM-LOAD   & 75\,\% & 49.9 & & 56.6 & 51.6 \\
-LMETRIC     & 75\,\% & 66.3 & 62.3 & 64.8 & 71.9 \\
-PolyServe   & 75\,\% & 67.1 & & 67.6 & 70.3 \\
-\method{}   & 75\,\% & \textbf{79.7} & & & \textbf{89.6} \\
+vLLM-LOAD   & 75\,\% & 56.6 & 51.6 & 49.9 & \\
+LMETRIC     & 75\,\% & 64.8 & 71.9 & 66.3 & 62.3 \\
+PolyServe   & 75\,\% & 67.6 & 70.3 & 67.1 & \\
+\method{}   & 75\,\% & \textbf{75.9} & \textbf{89.6} & \textbf{79.7} & \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -854,6 +847,13 @@ tier, which rises from 39.2 to 53.6\,\% on average, here at no cost for the agen
 (99.8\,\%). Against PolyServe it gains 21.3 and 12.6\,pp at 25 and 75\,\% but loses 6.8\,pp at
 50\,\%, where PolyServe is strongest; on average it leads by 9.0\,pp.
 
+On Llama-3.2-3B the same pipeline selects
+$\Pfeat + \Nloose + \BS^2\,(0.718 + 0.25\,\Nloose)$,
+the best policy at every strict share: +4.5, +10.5 and +11.1\,pp over LMETRIC at 25 / 50 /
+75\,\% (mean +8.7\,pp) and +6.4, +3.8 and +8.3\,pp over PolyServe. It beats LMETRIC in 11 of
+the 12 test runs at x1 and x1.25; at x1.25 of 25\,\% the two are level. Chat attainment rises
+from 38.6 to 57.0\,\% on average, and the agents stay at 99.5\,\%.
+
 \paragraph{Goodput.}
 Interpolating attainment over x0.75--x1.5 of the knee, \method{} sustains 90\,\%
 attainment up to 1.15 / 1.02 / 0.85 req/s per GPU at 25 / 50 / 75\,\% strict share, against
@@ -869,6 +869,9 @@ traffic, drops to 74\,\% (\cref{app:results}).
 On Qwen3-8B, \method{} sustains 90\,\% attainment up to 1.08 / 0.83 / 0.80 req/s per GPU
 against LMETRIC's 1.01 / 0.78 / 0.70 (+6.4, +7.7 and +14.9\,\%). It also leads PolyServe at 25
 and 75\,\% (0.92 and 0.78), but not at 50\,\% (0.96).
+On Llama-3.2-3B it sustains 1.82 / 1.46 / 1.30 req/s per GPU against LMETRIC's 1.55 / 1.24 /
+1.24 (+17.0, +17.1 and +4.3\,\%) and PolyServe's 1.62 / 1.32 / 1.26. At x1.5 it no longer
+helps there: it is 0.9 and 5.3\,pp below LMETRIC at 25 and 50\,\%.
 \status{Goodput: x1 / x1.25 mean of seeds 3--4, x0.75 / x1.5 seed 3 only (job 10707 for
 \method{}, baselines from 10675--10682). req/s per GPU = knee $\times$ 8 / 4.}
 
@@ -882,7 +885,7 @@ knee; dashed: 90\,\%. \method{} is the expression searched on the same model.
 All-request attainment and goodput: \cref{tab:main} and \cref{fig:goodput}.
 \status{Real data, \texttt{results/paper\_loads.csv} via
 \texttt{scripts/plot\_paper\_results.py}; x1 / x1.25 mean of seeds 3--4, x0.75 / x1.5 seed 3.
-COMPLETE: Llama-3.1-8B, Qwen3-8B. Llama-3.2-3B: baselines done, own search missing.
+COMPLETE: Llama-3.1-8B, Qwen3-8B, Llama-3.2-3B.
 Qwen3-14B: only LMETRIC so far.}}
 \label{fig:main-curves}
 \end{figure*}
@@ -896,8 +899,7 @@ workloads; interpolated between the tested loads, x0.75--x1.5 of each model's LM
 knee). Hatched: attainment is below 90\,\% already at the lowest tested load, so the goodput
 is lower than the bar.
 \method{} is the expression searched on the same model.
-\status{Real data, same file and script as \cref{fig:main-curves}. Llama-3.2-3B (10720,
-10731): own search missing. Qwen3-14B (10718 / 10719, parked): vLLM-LOAD, PolyServe and the
+\status{Real data, same file and script as \cref{fig:main-curves}. Qwen3-14B (10718 / 10719, parked): vLLM-LOAD, PolyServe and the
 own search missing.
 99\,\% dropped for now: bracketing every policy's 99\,\% point needs loads below x0.75.}}
 \label{fig:goodput}
@@ -914,8 +916,8 @@ Real cluster, test seeds, mean over the three strict shares at x1 and
 x1.25.
 \status{Pending cells: \emph{s} = needs a search on that model, \emph{r} = needs only a test
 run of a searched policy. Known attainment, not yet relative because the own policy is
-missing (Llama-3.1-8B's policy / LMETRIC): Llama-3.2-3B 77.8 / 70.2, Qwen3-14B 57.3 / 59.6.
-Qwen3-8B row: jobs 10728--10730.}}
+missing (Llama-3.1-8B's policy / LMETRIC): Qwen3-14B 57.3 / 59.6.
+Qwen3-8B row: jobs 10728--10730; Llama-3.2-3B row: jobs 10734--10736.}}
 \label{tab:transfer}
 \centering\small
 \setlength{\tabcolsep}{3.5pt}
@@ -925,12 +927,12 @@ Qwen3-8B row: jobs 10728--10730.}}
 \cmidrule(lr){3-6}
  & & \multicolumn{2}{c}{Llama} & \multicolumn{2}{c}{Qwen3} \\
 \cmidrule(lr){3-4}\cmidrule(lr){5-6}
-Runs on & Own & 3.1-8B & 3.2-3B & 8B & 14B \\
+Runs on & Own & 3.2-3B & 3.1-8B & 8B & 14B \\
 \midrule
-Llama-3.1-8B & 91.6 & \textbf{0} & \emph{s} & \emph{r} & \emph{s} \\
-Llama-3.2-3B & \emph{s} & \emph{s} & \textbf{0} & \emph{r} & \emph{s} \\
-Qwen3-8B     & 79.1 & $+$4.2 & \emph{s} & \textbf{0} & \emph{s} \\
-Qwen3-14B    & \emph{s} & \emph{s} & \emph{s} & \emph{r} & \textbf{0} \\
+Llama-3.2-3B & 78.9 & \textbf{0} & $-$1.1 & \emph{r} & \emph{s} \\
+Llama-3.1-8B & 91.6 & \emph{r} & \textbf{0} & \emph{r} & \emph{s} \\
+Qwen3-8B     & 79.1 & \emph{r} & $+$4.2 & \textbf{0} & \emph{s} \\
+Qwen3-14B    & \emph{s} & \emph{r} & \emph{s} & \emph{r} & \textbf{0} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -940,7 +942,9 @@ the expression searched on Llama-3.1-8B (\cref{eq:symroute}) reaches 83.3\,\%: 1
 than LMETRIC, and 4.2\,pp more than Qwen3-8B's own policy. The own policy wins by 7.1\,pp at
 25\,\%, where the Llama policy overloads the agents (69\,\% attainment at x1.25) and falls
 3.7\,pp behind LMETRIC, but loses 13.1 and 6.6\,pp at 50 and 75\,\%, because it protects chats
-less (chat attainment 53.6 vs.\ 75.7\,\%). Reuse is not always safe: on Qwen3-14B the same
+less (chat attainment 53.6 vs.\ 75.7\,\%). On Llama-3.2-3B the two are close on average (own
+78.9\,\%, Llama-3.1-8B's 77.8\,\%) with the same pattern: the own policy wins by 10.9 and
+1.8\,pp at 25 and 50\,\% and loses 9.2\,pp at 75\,\%. Reuse is not always safe: on Qwen3-14B the same
 expression ends 2.3\,pp below LMETRIC (57.3 vs.\ 59.6\,\%).
 
 That Qwen3-8B's own search finds a weaker policy is likely due to the simulator. On Qwen3-8B's 25 and 75\,\% test runs it predicts LMETRIC and the
@@ -950,7 +954,10 @@ simulator makes such replicas too slow: at 25\,\% and x1.25 the mean agent TPOT 
 instead of 104\,ms. The calibration runs, vLLM-LOAD and LMETRIC, never produce this state.
 In the simulator, policies that separate the tiers this strongly therefore score below what
 they reach on the GPUs, and the search has no reason to keep them: its result is only as good
-as the simulator is on the policies it explores.
+as the simulator is on the policies it explores. Llama-3.2-3B shows the same bias, more
+narrowly: the simulator predicts LMETRIC (73.6 vs.\ 73.0\,\% real) and the own policy (79.6
+vs.\ 80.7\,\%) well, but at 75\,\% and x1.25 it puts the Llama-3.1-8B policy at 52.5 instead of
+72.3\,\%, the workload where that policy wins most.
 \status{Measures the transfer gap (\cref{sec:problem}, gap 3), relative to the in-distribution
 condition (Llama-3.1-8B, 25 / 75\,\%, real cluster, test seeds). Three axes, no new runs
 beyond \cref{tab:main} and \cref{fig:main-curves}:
@@ -1239,7 +1246,7 @@ Deduplication bank $\Sigma$ & 600 situations, $M=4$ replicas each, fixed seed \\
 Time budget $T$ & 330\,min wall clock \\
 Parallel simulations $J$ & 28 on one CPU node \\
 Limits per simulation & 3600\,s, 6\,GB \\
-Finalists & 3, at most one per structure \\
+Finalists $K$ & 3, at most one per structure \\
 Validation & seed 5, $\rho=25,75\,\%$, x1 and x1.25; 12 real runs \\
 Tie-break & simulator rank if finalists are within 0.5\,pp \\
 Search seed & 0 \\
@@ -1483,8 +1490,83 @@ per-regime LMETRIC knee (bisection); loads x1 / x1.25.}
 
 \section{SLO Definition and Sensitivity}
 \label{app:slo}
-\status{Isolated-latency model (fit, accuracy), tier specs, floors; $k$ sweep table:
-per $k$ the LMETRIC knee and the gains at x1 / x1.25.}
+Each request gets its own TTFT and TPOT deadline, set from its \emph{isolated latency}: the
+latency it would see alone on an idle replica of the deployment, with the prefix reuse it
+naturally has (an agent call reuses the KV cache of its session's previous call). The
+deadline depends only on the request's prompt, not on its output length; the output length
+is fixed to the recorded one (\cref{app:workloads}), so every policy serves the same decode
+work.
+
+\paragraph{Isolated-latency model.}
+For a request with $c$ prompt tokens, $n$ of which are not covered by a cached prefix,
+\begin{align}
+\ell^{\text{TTFT}}(n,c) &= a + b\,n + \gamma\,n\,\tfrac{c}{1000} + g\,\tfrac{c}{1000},\\
+\ell^{\text{TPOT}}(c) &= d + e\,\tfrac{c}{1000}\quad\text{[ms]}.
+\end{align}
+$b$ is the prefill cost per new token, $\gamma$ its growth with the context it attends to,
+$g$ the cost of a long cached context, and $d + e\,c/1000$ a decode step whose attention
+grows with the KV it reads. For an agent call, $n$ is the part of the prompt not cached from
+the session's previous call, assuming the cache is reused perfectly; for a chat request
+$n=c$.
+The coefficients are fitted per model on a probe trace that never runs two requests on one
+replica: single requests of 32 to 32{,}000 prompt tokens, and two-call sessions with 1k--16k
+tokens of context and 64--2{,}048 new tokens in the second call, each with 64 output
+tokens. LMETRIC routes the probes, so each one lands on an idle replica and the second call
+of a session finds its predecessor's cache. The fit minimizes the relative error, since the
+deadline is a multiple of the prediction, with non-negative coefficients, so the deadline
+never shrinks as $n$ or $c$ grows; one round of outlier rejection ($>$50\,\% error)
+removes probes slowed by a long neighbour. \cref{tab:iso} gives the coefficients.
+
+\begin{table}[h]
+\caption{Isolated-latency coefficients per model on the A40s (ms; per token or per 1k
+tokens of context) and the fit's mean relative TTFT error over the probes.}
+\label{tab:iso}
+\centering\small
+\begin{tabular}{lccccccc}
+\toprule
+Model & $a$ & $b$ & $\gamma$ & $g$ & $d$ & $e$ & TTFT err. \\
+\midrule
+Llama-3.2-3B & 31.9 & 0.051 & 0.0024 & 6.19 & 14.4 & 0.190 & 4.8\,\% \\
+Llama-3.1-8B & 22.5 & 0.112 & 0.0036 & 1.19 & 28.2 & 0.230 & 5.0\,\% \\
+Qwen3-8B     & 50.1 & 0.125 & 0.0043 & 6.94 & 30.6 & 0.262 & 5.0\,\% \\
+Qwen3-14B    & 65.7 & 0.216 & & & 54.9 & 0.288 & 6.5\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+\status{Qwen3-14B $\gamma$, $g$: read from \texttt{\textasciitilde/sr\_real/model\_eval/qwen3-14b/iso.json}.
+Llama-3.1-8B's coefficients (configs/slo/A40\_llama3.1-8b\_iso.json) were fitted on the
+simulator's replay of the probe trace (A40 kernel profile), the other three on the A40s
+(deploy/real/run\_real\_eval.sh iso). The GPU fit for Llama-3.1-8B (jobs 10615/10616) gave
+$a$ = 35--42, $b$ = 0.113--0.140, $g$ = 5.6--5.8, $d$ = 29.4, $e$ = 0.226; with those SLOs
+both policies gain 2--4\,pp, same ranking (job 10651). Decide: state this, or regenerate
+Llama-3.1-8B's workloads from a GPU fit.}
+
+\paragraph{Deadlines per tier.}
+A request of tier $t$ gets
+$d^{\text{TTFT}}_r=\max\big(k^{\text{TTFT}}_t\,\ell^{\text{TTFT}}(n_r,c_r),\,f_t\big)$ and
+$d^{\text{TPOT}}_r=k^{\text{TPOT}}_t\,\ell^{\text{TPOT}}(c_r)$:
+
+\begin{center}\small
+\begin{tabular}{lccc}
+\toprule
+Tier & $k^{\text{TTFT}}$ & $k^{\text{TPOT}}$ & TTFT floor $f_t$ \\
+\midrule
+Chat (strict)  & 3   & 1.75 & 250\,ms \\
+Agents (loose) & 6   & 4    & 500\,ms \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A chat reader sees the first token and then the stream, so both deadlines are tight; an
+agent's next step waits for the whole output, so its deadlines are loose. The floors keep
+short prompts from getting deadlines below the network and API overhead of a real request.
+Because the deadline scales with the isolated latency, a long prompt gets a proportionally
+longer deadline, and every request meets its SLO on an idle cluster: misses come from
+queueing and interference, which is what routing controls. The resulting median deadlines
+per model are in \cref{tab:models}.
+
+\status{$k$ sweep table still to add: per $k$ the LMETRIC knee and the gains at x1 / x1.25
+(the reports' ``tightest SLO scale'' tables scale both deadlines of every request).}
 
 \section{Real Deployment Details}
 \label{app:deployment}

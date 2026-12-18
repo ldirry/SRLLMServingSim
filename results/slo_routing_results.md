@@ -1785,3 +1785,24 @@ SLO attainment %, mean of x1 / x1.25, seeds 3-4 (72 runs in the final tables, 0 
 - Order of the three policies per workload: 34 of 36 pairs as on the GPUs; the two wrong pairs differ by < 1 pp in reality.
 - One large miss: #188 at 75 % x1.25, 50.1 sim vs 70.1 real (chat 35 vs 61 %). The chat TPOT is only 0.9 ms too high there (26.5 vs 25.6 ms), but it sits at the median chat SLO of 26 ms. Agent-packed replicas are not badly off as on Qwen3-8B (25 % x1.25: agent TPOT 64.6 vs 62.5 ms, TTFT p90 406 vs 384 ms).
 - Remaining bias for the search: #188 is underrated by 4.4 pp on the search-type workloads (Qwen3-8B: 9.6 pp, over seeds 3-4), all from that one run.
+
+## SR search on Llama-3.2-3B itself (jobs 10734 search 6 h 29 min, 10735 validation 2 h 39 min, 10736 test 3 h 55 min, 2026-12-17/18)
+
+- Search: 595 simulations, 117 candidates, 0 failed, 342 min (Llama-3.1-8B: 1028 simulations in 337 min).
+- Validation on seed 5 (GPU, 25 + 75 %, x1 / x1.25): #98 83.3, **#87 84.2 (chosen)**, #76 `P*(BS+N_looser)` 83.4.
+- Selected (#87): `add(add(N_looser, mul(mul(BS, BS), add(0.718, mul(0.25, N_looser)))), P)` = P + N_looser + BS^2 (0.718 + 0.25 N_looser).
+
+SLO attainment %, mean of x1 / x1.25, seeds 3-4 (0 failed requests):
+
+| policy | 25 % | 50 % | 75 % | mean | chat | agents | goodput req/s |
+|---|---|---|---|---|---|---|---|
+| vLLM-LOAD | 51.6 | 50.5 | 56.6 | 52.9 | 24.2 | 82.5 | 2.854 |
+| LMETRIC | 81.1 | 64.8 | 64.8 | 70.2 | 38.6 | 99.9 | 3.973 |
+| PolyServe | 79.2 | 71.5 | 67.6 | 72.8 | 47.3 | 97.6 | 3.946 |
+| Llama-3.1-8B's #188 | 74.7 | 73.5 | 85.1 | 77.8 | 82.1 | 79.8 | 4.190 |
+| **own search (#87)** | **85.6** | **75.3** | 75.9 | **78.9** | 57.0 | 99.5 | **4.379** |
+
+- vs LMETRIC: +4.5 / +10.5 / +11.1 pp (mean +8.7), better in 11 of 12 runs (25 % x1.25 seed 4: -1.4). By load: x1 +9.4 / +14.9 / +7.6, x1.25 -0.4 / +5.9 / +14.6, x1.5 (seed 3) -0.9 / -5.3 / +0.4.
+- vs #188: +10.9 / +1.8 / -9.2 pp (mean +1.1).
+- Max load with >= 90 % (req/s per GPU): 1.82 / 1.46 / 1.30 (LMETRIC 1.55 / 1.24 / 1.24, #188 1.77 / 1.43 / 1.33).
+- Simulator vs real, test seeds, 25 + 75 %, x1 / x1.25: LMETRIC 73.6 / 73.0, own 79.6 / 80.7, #188 74.6 / 79.9. The #188 error is almost all at 75 % x1.25 (52.5 vs 72.3).
