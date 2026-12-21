@@ -1806,3 +1806,55 @@ SLO attainment %, mean of x1 / x1.25, seeds 3-4 (0 failed requests):
 - vs #188: +10.9 / +1.8 / -9.2 pp (mean +1.1).
 - Max load with >= 90 % (req/s per GPU): 1.82 / 1.46 / 1.30 (LMETRIC 1.55 / 1.24 / 1.24, #188 1.77 / 1.43 / 1.33).
 - Simulator vs real, test seeds, 25 + 75 %, x1 / x1.25: LMETRIC 73.6 / 73.0, own 79.6 / 80.7, #188 74.6 / 79.9. The #188 error is almost all at 75 % x1.25 (52.5 vs 72.3).
+
+## Qwen3-14B, job B (job 10757, 2026-12-18/19, 15 h 15 min): baselines complete
+
+SLO attainment %, mean of x1 / x1.25, seeds 3-4 (72 runs in the final tables, 0 failed requests):
+
+| policy | 25 % | 50 % | 75 % | mean | goodput req/s | max load @90 % (req/s/GPU) |
+|---|---|---|---|---|---|---|
+| vLLM-LOAD | 26.7 | 40.1 | 38.4 | 35.1 | 0.644 | < 0.62 / < 0.53 / 0.51 |
+| LMETRIC | 46.6 | 70.0 | 62.3 | 59.6 | 1.166 | 0.68 / 0.71 / 0.66 |
+| PolyServe | 33.6 | 58.3 | 57.0 | 49.6 | 0.949 | < 0.62 / 0.58 / 0.65 |
+| Llama-3.1-8B's #188 | 41.4 | 63.8 | 66.6 | 57.3 | 1.103 | 0.65 / 0.61 / 0.67 |
+
+- LMETRIC is the strongest baseline here; PolyServe is 10 pp below it (other models: +2.6 Llama-3.2-3B, level Llama-3.1-8B, -1.2 Qwen3-8B). Bar for the own search: 59.6.
+- At x1.25 no policy exceeds 52 % and mean TTFT is 1.4-20 s: the cluster is past its capacity, so x1 is where the policies can differ.
+- At 25 % even x1 is past the cliff on the test seeds (LMETRIC 62.0 vs 90 on seed 0).
+- PolyServe's tuned SLO scale is 0.6 at 50 and 75 %, the lowest value tested (0.6 / 0.8 / 1.0).
+- The profiling that failed in 10719 worked with batches limited to the KV cache.
+
+## Qwen3-14B, simulator prep (jobs 10761 profile + calibration runs 15 h 26 min, 10762 fit + fidelity 2 h 59 min, collected 2026-12-20)
+
+- Fit on seed 0 (LOAD, LMETRIC, #188; score 5.49): the per-step delay drops to 0.2 ms, the other knobs stay at 16 ms, 4.4 ms/ktok, 0.10 ms/seq, context knobs 0.
+- Fidelity on the test runs (seed 3, 3 shares x 4 loads x 3 policies = 36 runs): mean |sim - real| 4.1 pp calibrated (largest 18.5), 7.3 pp uncalibrated (25.3). Worse than Llama-3.1-8B (2.0) and Llama-3.2-3B (2.2).
+
+| policy | mean error (sim - real) | mean abs. error | 25 + 75 %, x1 / x1.25: sim / real |
+|---|---|---|---|
+| LOAD | +2.4 | 2.7 | 37.6 / 33.8 |
+| LMETRIC | +3.5 | 3.6 | 62.0 / 56.4 |
+| #188 | -3.4 | 6.0 | 51.2 / 55.7 |
+
+- Order of the three policies per workload: 33 of 36 pairs as on the GPUs; all three wrong pairs are LMETRIC vs #188.
+- Bias for the search: LMETRIC is overrated by 5.7 pp and #188 underrated by 4.4 pp on the search-type workloads, so a real gap of 0.7 pp looks like 10.8 pp. Most of it is the agent tier at 25 % (x1: 30 % sim vs 60 % real for #188, TTFT p50 9.5 vs 0.6 s).
+
+## SR search on Qwen3-14B itself (jobs 10763 search 5 h 58 min, 10764 validation 3 h 51 min, 10765 test 5 h 39 min, 2026-12-20/21)
+
+- Search: 1303 simulations, 284 candidates, 0 failed, 159 duplicates skipped, 336 min. The top 10 are one structure with different constants.
+- Validation on seed 5 (GPU, 25 + 75 %, x1 / x1.25): **#109 60.8 (chosen)**, #126 58.4, #201 57.8.
+- Selected (#109): `mul(P, add(BS, sub(mul(add(N_same, N_looser), add(mul(BS, N_stricter), mul(15.7, N_stricter))), logabs(N_stricter))))` = P (BS + (N_same + N_looser) N_stricter (BS + 15.7) - log(1 + N_stricter)). Chats (N_stricter = 0) are routed exactly as by LMETRIC; an agent call pays a penalty proportional to agents x chats on the replica.
+
+SLO attainment %, mean of x1 / x1.25, seeds 3-4 (90 runs, 0 failed requests):
+
+| policy | 25 % | 50 % | 75 % | mean | chat | agents | goodput req/s | max load @90 % (req/s/GPU) |
+|---|---|---|---|---|---|---|---|---|
+| vLLM-LOAD | 26.7 | 40.1 | 38.4 | 35.1 | 29.0 | 47.5 | 0.644 | < 0.62 / < 0.53 / 0.51 |
+| LMETRIC | 46.6 | 70.0 | **62.3** | 59.6 | 53.6 | 71.7 | 1.166 | 0.68 / 0.71 / 0.66 |
+| PolyServe | 33.6 | 58.3 | 57.0 | 49.6 | 43.0 | 62.2 | 0.949 | < 0.62 / 0.58 / 0.65 |
+| Llama-3.1-8B's #188 | 41.4 | 63.8 | 66.6 | 57.3 | 52.5 | 65.1 | 1.103 | 0.65 / 0.61 / 0.67 |
+| **own search (#109)** | **68.5** | **77.8** | 60.5 | **68.9** | 66.3 | 80.0 | **1.357** | 0.70 / 0.74 / 0.66 |
+
+- vs LMETRIC: +21.9 / +7.8 / -1.8 pp (mean +9.3), better in 9 of 12 runs (all losses at 75 %: -0.6, -1.2, -6.2). By load: x1 +19.5 / +5.8 / -0.9, x1.25 +24.4 / +9.7 / -2.7, x1.5 (seed 3) +17.9 / +2.2 / -1.1, x0.75 -4.7 / -0.1 / -0.9.
+- Goodput (req/s within SLO, x1 / x1.25): +16.4 %. The 90 % point barely moves (+3 / +4 / 0 %): the gain is above the knee.
+- vs PolyServe +19.3, vs #188 +11.6 pp on average. Transfer table: Llama-3.1-8B's policy on Qwen3-14B = -11.6 pp vs own.
+- Simulator (held-out seeds 3-4, 25 + 75 %, x1 / x1.25): own 63.9 (real 64.5), LMETRIC 60.7 (real 54.4). The simulator understates the gain (+3.2 vs +10.1 pp).
