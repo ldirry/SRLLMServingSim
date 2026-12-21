@@ -25,6 +25,8 @@
 #             winner of the search scored on the high loads only (deploy/sim/submit_recal_highload.sh)
 #   srnocal = same router build, a second expression (SRNOCAL_EXPR / SRNOCAL_EXPR_FILE):
 #             the winner of the search on the uncalibrated simulator (calibration ablation)
+#   l3b / q8b / q14b = same router build, the expression searched on Llama-3.2-3B / Qwen3-8B /
+#             Qwen3-14B (L3B_EXPR_FILE ...), run on another model (deploy/real/submit_transfer.sh)
 #   polyserve = blitz-router polyserve-q (patched in): PolyServe as re-implemented by LMETRIC.
 #             Before its runs the job profiles its latency model on GPU 0
 #             (deploy/real/profile_polyserve.py) and tunes its SLO scale on training
@@ -131,9 +133,10 @@ declare -A FEATURE=([load]=join-shortest-weight-q [lmetric]=lmetric-q [srtier]=s
                    [srnew]=sr-expr-q [symroute]=sr-expr-q [srhigh]=sr-expr-q [srnocal]=sr-expr-q [polyserve]=polyserve-q
                    [c1]=sr-expr-q [c2]=sr-expr-q [c3]=sr-expr-q [c4]=sr-expr-q
                    [c5]=sr-expr-q [c6]=sr-expr-q [hand]=sr-expr-q
-                   [pbs]=sr-expr-q [avoid]=sr-expr-q [sr351]=sr-expr-q)
-ALL_POLICIES="load lmetric pbs polyserve srtier avoid sr351 srnew symroute srhigh srnocal hand c1 c2 c3 c4 c5 c6"   # report order
-SR_LABELS="pbs avoid sr351 srnew symroute srhigh srnocal hand c1 c2 c3 c4 c5 c6"  # sr-expr-q labels: one binary, expression per label
+                   [pbs]=sr-expr-q [avoid]=sr-expr-q [sr351]=sr-expr-q
+                   [l3b]=sr-expr-q [q8b]=sr-expr-q [q14b]=sr-expr-q)
+ALL_POLICIES="load lmetric pbs polyserve srtier avoid sr351 srnew symroute l3b q8b q14b srhigh srnocal hand c1 c2 c3 c4 c5 c6"   # report order
+SR_LABELS="pbs avoid sr351 srnew symroute l3b q8b q14b srhigh srnocal hand c1 c2 c3 c4 c5 c6"  # sr-expr-q labels: one binary, expression per label
 # fixed expressions of the regime grid (= deploy/sim/run_sim_sr.sh SIM_POL)
 PBS_EXPR=${PBS_EXPR:-"add(P, BS)"}                                              # tier-unaware control
 AVOID_EXPR=${AVOID_EXPR:-"mul(P, add(BS, mul(4, N_looser)))"}
