@@ -18,7 +18,7 @@
 #
 # env: TARGET (tag), XPOLICIES ("l3b q14b" ...), BASE_w600c25 / _w600c50 / _w600c75 (run dirs),
 #      the <LABEL>_EXPR_FILE of every label, REGIMES (default all three)
-# Each share's run dir is recorded in $WORK/transfer/$TARGET/state.txt; a resubmitted job
+# Each share's run dir is recorded in $STATE_DIR/state.txt (default $WORK/transfer/$TARGET); a resubmitted job
 # skips the shares that are done.
 set -uo pipefail
 REPO=${REPO:-$HOME/SRLLMServingSim}
@@ -26,10 +26,10 @@ cd "$REPO" || exit 1
 export WORK=${WORK:-$HOME/sr_real}
 : "${TARGET:?TARGET required}" "${XPOLICIES:?XPOLICIES required}"
 REGIMES=${REGIMES:-"w600c25 w600c50 w600c75"}
-TW=$WORK/transfer/$TARGET
+TW=${STATE_DIR:-$WORK/transfer/$TARGET}   # submit_bottleneck.sh: its own state dir
 STATE=$TW/state.txt
 mkdir -p "$TW"; touch "$STATE"
-echo "transfer on $TARGET ($(hostname), $(date)): ${MODEL_ID:-meta-llama/Llama-3.1-8B}"
+echo "${JOB_KIND:-transfer} on $TARGET ($(hostname), $(date)): ${MODEL_ID:-meta-llama/Llama-3.1-8B}"
 for p in $XPOLICIES; do v=${p^^}_EXPR_FILE; echo "   $p = $(head -1 "${!v:?$v required}")"; done
 
 rc=0
@@ -48,5 +48,5 @@ for rg in $REGIMES; do
     echo "!! $rg failed (partial run dir: $(newest_run))"; rc=1
   fi
 done
-echo "transfer $TARGET done (rc $rc)"; cat "$STATE"
+echo "${JOB_KIND:-transfer} $TARGET done (rc $rc)"; cat "$STATE"
 exit $rc

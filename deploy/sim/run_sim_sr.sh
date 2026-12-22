@@ -162,6 +162,16 @@ FID_JOBS=${FID_JOBS:-24}                          # 600 s workloads: ~6 GB per s
 CAL_INIT=${CAL_INIT:-configs/calibration/iso_init.json}   # starting point of the fit
 PREV_CALIBRATION=${PREV_CALIBRATION:-}            # also validate this older calibration (before/after)
 HOLDOUT_REFS=${HOLDOUT_REFS:-}                    # extra held-out references in the SR stage, e.g. sr351
+# 'eval' stage (no real run, no fit): EVAL_WORKLOADS (names) x EVAL_POLICIES under each of
+# EVAL_CONDITIONS. Lists are ';'-separated, since expressions contain spaces:
+#   EVAL_POLICIES   "label=LMETRIC; label=CUSTOM:<expr>; ..."
+#   EVAL_CONDITIONS "name|cluster config|calibration|workload dir; ..." (repo-relative; an
+#                   empty calibration = uncalibrated), e.g. the KV-capacity swap of
+#                   deploy/real/submit_bottleneck.sh
+EVAL_CONDITIONS=${EVAL_CONDITIONS:-}
+EVAL_WORKLOADS=${EVAL_WORKLOADS:-}
+EVAL_POLICIES=${EVAL_POLICIES:-}
+EVAL_JOBS=${EVAL_JOBS:-24}
 
 OUT_REL=outputs/cluster/${SLURM_JOB_ID:-local-$(date +%Y%m%d-%H%M%S)}   # repo-relative
 OUT=$REPO/$OUT_REL
@@ -484,6 +494,36 @@ stage_regime() {
   cat "$REPO/$rout/report.txt"
 }
 
+stage_eval() {
+  [ -n "$EVAL_CONDITIONS" ] && [ -n "$EVAL_WORKLOADS" ] && [ -n "$EVAL_POLICIES" ] \
+    || die "eval: set EVAL_CONDITIONS, EVAL_WORKLOADS and EVAL_POLICIES"
+  local conds pspecs p cond name cc cal wd wl pols=() wls=()
+  IFS=';' read -ra pspecs <<< "$EVAL_POLICIES"
+  for p in "${pspecs[@]}"; do
+    p=$(echo "$p" | sed 's/^ *//; s/ *$//')
+    [ -n "$p" ] && pols+=(--policy "$p")
+  done
+  IFS=';' read -ra conds <<< "$EVAL_CONDITIONS"
+  for cond in "${conds[@]}"; do
+    cond=$(echo "$cond" | sed 's/^ *//; s/ *$//')
+    [ -n "$cond" ] || continue
+    IFS='|' read -r name cc cal wd <<< "$cond"
+    [ -s "$REPO/$cc" ] || die "eval $name: no cluster config $cc"
+    [ -z "$cal" ] || [ -s "$REPO/$cal" ] || die "eval $name: no calibration $cal"
+    wls=()
+    for wl in $EVAL_WORKLOADS; do
+      [ -s "$REPO/$wd/$wl.jsonl" ] || die "eval $name: missing $wd/$wl.jsonl"
+      wls+=("$wd/$wl.jsonl")
+    done
+    log "eval $name: ${#wls[@]} workloads x $(( ${#pols[@]} / 2 )) policies, cluster $cc, calibration ${cal:-none}"
+    SIM_CALIBRATION=$cal SIM_WL_DIR=$wd cexec python3 scripts/slo_sweep.py --out-dir "$OUT_REL/eval/$name" \
+      --workloads "${wls[@]}" "${pols[@]}" --jobs "$EVAL_JOBS" --cluster-config "$cc" \
+      > "$OUT/eval_${name}_sims.txt" 2>&1 || log "   some $name sims failed (see eval_${name}_sims.txt)"
+  done
+  cexec python3 scripts/eval_table.py "$OUT_REL/eval" > "$OUT/eval.txt" 2>&1 || true
+  cat "$OUT/eval.txt"
+}
+
 stage_fidelity() {
   # Real CSVs and workloads are linked/copied into the job dir, so the simulator replays
   # exactly the files the real client replayed (same request ids and SLOs).
@@ -582,6 +622,7 @@ run() {
       sweep)     stage_sweep ;;
       regime)    stage_regime ;;
       fidelity)  stage_fidelity ;;
+      eval)      stage_eval ;;
       *)         die "unknown stage $st" ;;
     esac
   done
