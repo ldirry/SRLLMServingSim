@@ -1073,8 +1073,7 @@ workloads) stays the model's; Qwen3-14B with 203k tokens is a GPU with more memo
 \status{Job 10770 (\texttt{submit\_bottleneck.sh}, stage \texttt{eval}). At its own capacity the
 simulator reproduces the real Llama-3.1-8B result (own 90.8 vs.\ 91.6\,\% real, LMETRIC 77.4
 vs.\ 76.9\,\%). Qwen3-14B with 203k: job 10772 (simulated GPU memory 60\,GiB, same bandwidth and step
-latencies). NEXT: the Llama 80k column on the real cluster (vLLM
-\texttt{--num-gpu-blocks-override}).}}
+latencies). Llama 80k on the GPUs: \cref{tab:kvcap}.}}
 \label{tab:kvswap}
 \centering\small
 \setlength{\tabcolsep}{4pt}
@@ -1093,18 +1092,49 @@ Qwen3-14B's             & 77.1 & 72.6 & \textbf{66.3} & 81.6 \\
 \end{tabular}
 \end{table}
 
-\paragraph{The cache size alone sets the ranking.}
-To test whether memory is the cause, we change only the KV capacity, in the simulator
-(\cref{tab:kvswap}): Llama-3.1-8B keeps its step latencies, calibration and
-workloads and gets Qwen3-14B's 80k tokens per GPU. Its own policy falls from the best to the
-worst (90.8 to 61.9\,\%, $-$28.9\,pp), far more than LMETRIC ($-$5.9\,pp) and far beyond the
-simulator's error on this model (\cref{tab:fidelity}). Qwen3-14B's policy, 13.7\,pp behind it
-with the large cache, ends 10.7\,pp ahead with the small one; it loses only 4.5\,pp. The reverse holds as
-well: given Llama-3.1-8B's 203k tokens, Qwen3-14B ranks the policies almost exactly as
-Llama-3.1-8B does, with the packing policy first (90.5\,\%, $+$36.9\,pp) and its own policy
-last (81.6\,\%), 1.8\,pp below LMETRIC. Qwen3-14B's slower steps do not change the ranking;
-the cache size does. With 80k tokens the packing policy is last on both models, with 203k
-first on both.
+\begin{table}[t]
+\caption{Llama-3.1-8B on the real cluster with its own KV cache (203k tokens per GPU) and
+capped at Qwen3-14B's (80k, vLLM \texttt{--num-gpu-blocks-override}); nothing else changes.
+SLO attainment (\%, mean over x1 and x1.25, seeds 3--4) per strict share. Preempt.:
+preemptions in the 6 capped runs at x1.25.
+\status{203k: \cref{tab:main} and the transfer runs (jobs 10707, 10769); 80k: job 10773
+(\texttt{submit\_bottleneck.sh kvcap}), cap verified on every engine.}}
+\label{tab:kvcap}
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccccccc}
+\toprule
+ & \multicolumn{3}{c}{203k} & \multicolumn{3}{c}{80k} & & \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Policy & 25\,\% & 50\,\% & 75\,\% & 25\,\% & 50\,\% & 75\,\% & Mean 80k & Preempt. \\
+\midrule
+LMETRIC          & 85.5 & 73.4 & 71.9 & 65.9 & 70.4 & 71.5 & 69.3 & 1{,}598 \\
+Own (packs)      & \textbf{92.9} & \textbf{92.4} & \textbf{89.6} & 59.8 & \textbf{71.7} & \textbf{90.1} & \textbf{73.9} & 1{,}940 \\
+Qwen3-14B's      & 85.2 & 71.2 & 63.8 & \textbf{72.0} & 69.5 & 63.3 & 68.3 & \textbf{700} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\paragraph{Memory decides where packing pays off.}
+To test whether memory is the cause, we change only the KV capacity. On the real cluster we
+cap Llama-3.1-8B's cache at Qwen3-14B's 80k tokens per GPU (\cref{tab:kvcap}). Where agents
+are the majority (25\,\% strict share), the own policy, which packs them, loses 33.1\,pp and
+falls 6.1\,pp below LMETRIC, and Qwen3-14B's policy becomes the best, 12.2\,pp ahead of it.
+At 50\,\% its lead over LMETRIC shrinks from 19.0 to 1.3\,pp. At 75\,\%, where only a quarter
+of the requests are agents, the cap changes nothing (89.6 vs.\ 90.1\,\%): 80k tokens suffice
+for few agents. The preemptions follow: with the cap, the own policy preempts most (1,940 at
+x1.25) and Qwen3-14B's policy least (700). On average the own policy keeps a lead of 4.6\,pp
+instead of 14.7. This matches Qwen3-14B itself, where its own policy gains most at 25\,\%
+(+21.9\,pp over LMETRIC) and loses at 75\,\% ($-$1.8\,pp).
+
+The simulator lets us change the capacity in both directions (\cref{tab:kvswap}). It
+reproduces the GPUs' ranking at 25 and 75\,\% but overstates the loss of the packing policy
+(61.9\,\% on average vs.\ 73.9\,\% on the GPUs), the bias against packed replicas noted in
+\cref{sec:transfer}. In the reverse direction, given Llama-3.1-8B's 203k tokens, Qwen3-14B
+ranks the policies almost exactly as Llama-3.1-8B does: the packing policy first (90.5\,\%,
+$+$36.9\,pp over its result with 80k) and Qwen3-14B's own policy last (81.6\,\%), 1.8\,pp below
+LMETRIC. Qwen3-14B's slower steps do not change the ranking; the capacity does.
 
 \paragraph{On Llama-3.2-3B, the batch term carries the gain.}
 We run two variants of Llama-3.2-3B's policy on the real cluster (x1 and x1.25, seeds 3--4,
@@ -1121,8 +1151,8 @@ Qwen3-14B), so each running request adds a large share of it, and 3B runs the la
 kernel profiles (appendix figure, no runs).}
 
 \paragraph{What this means.}
-The searched expressions are not arbitrary fits: each names the resource that limits its model,
-and the GPUs confirm it. This also explains the transfer results (\cref{tab:transfer}):
+The searched expressions are not arbitrary fits: each reflects the resource that limits its
+model, and the GPUs confirm it, for memory down to the workloads where it binds. This also explains the transfer results (\cref{tab:transfer}):
 policies move with small losses among the three models on which memory does not bind, and fail
 in both directions between them and Qwen3-14B. Because the policy is a formula rather than a
 learned network, an operator can read it, check what it reacts to on their own deployment, and

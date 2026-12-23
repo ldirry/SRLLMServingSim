@@ -1885,3 +1885,9 @@ SLO attainment minus the row model's own policy (pp); in brackets: vs LMETRIC on
   - Qwen3-14B 80k: 65.8 / 53.6 / 57.2 / 59.8 / 66.3; with 203k (job 10772, 60 GiB simulated GPU): 83.4 / 90.5 / 89.6 / 87.1 / 81.6.
   - The ranking follows the cache size, not the model.
 - Check 3 (real, Llama-3.2-3B, job 10771): own 78.9, BS^2 -> 16*BS 77.6, P + N_looser 57.2, LMETRIC 70.2.
+- Check 2 on the GPUs (job 10773, Llama-3.1-8B capped at 79,792 KV tokens/GPU via --num-gpu-blocks-override, x1/x1.25 seeds 3-4; 25 / 50 / 75 % / mean):
+  - LMETRIC 65.9 / 70.4 / 71.5 / 69.3 (full KV 85.5 / 73.4 / 71.9 / 76.9)
+  - own #188 59.8 / 71.7 / 90.1 / 73.9 (full 92.9 / 92.4 / 89.6 / 91.6)
+  - q14b 72.0 / 69.5 / 63.3 / 68.3 (full 85.2 / 71.2 / 63.8 / 73.4)
+  - Preemptions x1 / x1.25: LMETRIC 22 / 1598, own 196 / 1940, q14b 249 / 700.
+  - The cap removes the packing policy's lead where agents dominate (25 %: below LMETRIC, q14b best) and leaves it at 75 %. The simulator ranked 25 / 75 % the same but overstated the collapse (own 61.9 vs 73.9 real).
