@@ -1143,12 +1143,31 @@ three strict shares). Replacing $\BS^2$ by $16\,\BS$ (16 is the policy's mean ba
 batch term altogether, leaving $\Pfeat+\Nloose$, costs 21.7\,pp and ends 13.0\,pp below
 LMETRIC (57.2 vs.\ 70.2\,\%). Balancing the batch is what this policy does; that the search
 wrote it as a square adds little.
+
+Why the batch matters most on the smallest model shows in the kernel profiles
+(\cref{fig:steptime}). Every running request adds about the same time to a decode step on all
+four models (3.2--4.4\,ms at 16k tokens of context), but the step it adds to is shortest on
+Llama-3.2-3B (16\,ms alone, against 32--34\,ms on the 8B models and 59\,ms on Qwen3-14B). At
+the batches the models run at, a 3B step is therefore 3.4 times as long as alone, a Qwen3-14B
+step 2.4 times. Since each SLO is a multiple of the request's isolated latency, it is this
+relative growth that costs attainment, and it is largest where the search put $\BS^2$.
 \status{Job 10771 (\texttt{abl1} / \texttt{abl2}). Per share, x1/x1.25 mean: own 85.6 / 75.3 /
 75.9, $16\,\BS$ 84.9 / 73.9 / 74.1, $\Pfeat+\Nloose$ 62.3 / 62.0 / 47.4, LMETRIC 81.1 / 64.9 /
-64.8. Why batch size: a 3B decode step has a low fixed cost (isolated TPOT 14\,ms, vs.\ 55 on
-Qwen3-14B), so each running request adds a large share of it, and 3B runs the largest batches
-(knee 1.70 req/s/GPU). NEEDS: step time vs.\ batch per model, normalised to batch 1, from the
-kernel profiles (appendix figure, no runs).}
+64.8.}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_step_time.pdf}
+\caption{Decode step time against the number of running requests, relative to one request
+alone (in brackets: its time at 2k tokens), from the A40 kernel profiles the simulator uses.
+Every request has a context of 2k (left) or 16k tokens (right). Rings: the mean batch of each
+model under LMETRIC at x1 (engine logs). The smaller the model, the more each request slows
+the step relative to its isolated latency, which sets the SLO.
+\status{\texttt{scripts/plot\_step\_time.py} (\texttt{results/paper\_step\_time.csv}); kernel
+time only, no calibration knobs or prefill chunks. Batch 16 / batch 1 at 16k: 3.90, 2.76,
+2.82, 2.13.}}
+\label{fig:steptime}
+\end{figure}
 
 \paragraph{What this means.}
 The searched expressions are not arbitrary fits: each reflects the resource that limits its
