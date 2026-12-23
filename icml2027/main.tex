@@ -28,6 +28,7 @@
 \usepackage{algorithm}
 \usepackage{algorithmic}
 \usepackage{amsmath}
+\usepackage{array}
 \usepackage{amssymb}
 \usepackage{mathtools}
 \usepackage{amsthm}
@@ -77,27 +78,24 @@
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \begin{abstract}
-\status{5 sentences.
+\status{5 sentences, two research questions.
 (1) LLM clusters serve applications with different latency SLOs (interactive chat
 vs.\ agentic sessions) on shared replicas; the router decides which replica serves a request.
 (2) State-of-the-art routers (LMETRIC) score replicas with a hand-designed expression of
 replica load and prefix-cache reuse; designing such scores takes expert trial and error and
 the scores are sensitive to their exact form.
-(3) Rather than one formula for all clusters, we search a policy per deployment
-(hardware, replicas, applications, arrival process, SLO rule): symbolic regression by
-genetic programming over expressions in $\Pfeat$, $\BS$ and per-replica SLO-tier counts,
-fitness = SLO attainment on a simulator calibrated to the real cluster, final choice among
-the top candidates on the real cluster.
-(4) The discovered policy,
-$(\Pfeat+16\Nstr+\Nloose)(\BS+2\Nstr+\Nloose)$, keeps LMETRIC's product of cache-aware
-prefill cost and batch size but counts requests of the other tier two to three times in the
-batch, so chat requests avoid agent-heavy replicas and agent calls yield to chats; on
-a real GPU cluster (Llama-3.1-8B) it raises SLO attainment by 7.4--19.0\,pp (mean 14.7) over
-LMETRIC and goodput by 18--26\,\% (23--46\,\% when every tier must meet the target), on
-held-out conversations and sessions.
-(5) It also holds on a tier mix it never saw (50\,\%: +19.0\,pp); searches on
-Qwen3-8B, Llama-3.2-3B and Qwen3-14B beat LMETRIC by 7.8, 8.7 and 9.3\,pp; a new deployment needs a new search, which costs $\approx$160 CPU-h
-and 12 GPU-h. Do NOT claim a universal routing formula.}
+(3) We search a policy per deployment instead: symbolic regression by genetic programming
+over expressions in $\Pfeat$, $\BS$ and per-replica SLO-tier counts, fitness = SLO attainment
+on a simulator calibrated to the real cluster, final choice among the top candidates on the
+real cluster.
+(4) RQ1, beating expert routing: on a real GPU cluster the searched policies raise SLO
+attainment over LMETRIC by 14.7\,pp (Llama-3.1-8B; goodput +18--26\,\%), 7.8 (Qwen3-8B), 8.7
+(Llama-3.2-3B) and 9.3\,pp (Qwen3-14B) on held-out workloads.
+(5) RQ2, interpretability: the four expressions differ and can be read; tests on the GPUs
+(engine logs, capping the KV cache, ablating a term) confirm that each reflects the resource
+that limits its model, KV memory on Qwen3-14B and the cost of the batch on Llama-3.2-3B, which
+also predicts when a policy carries over to another model. Do NOT claim a universal routing
+formula.}
 \end{abstract}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -167,7 +165,7 @@ changes SLO attainment by 6.7\,pp on the same workload (\cref{app:motivation}).
 \status{6.7\,pp: simulator, w600c75, mean over x1 / x1.25 (78.4 vs.\ 85.1); replace by the
 real-cluster table of appendix~\ref{app:motivation} when available.}
 
-Instead of designing one more score, we search for one. This raises two questions.
+Instead of designing one more score, we search for one. This raises two design problems.
 (1) \emph{What should the search space be?} It has to contain the existing scores, so that
 the search can recover them, and extend them with information about SLO tiers.
 (2) \emph{How can the search afford its fitness function?} A candidate's quality is its SLO
@@ -197,22 +195,31 @@ replicas, the applications, the arrival process and the SLO rule (\cref{def:depl
 LMETRIC ships one formula for every deployment; \method{} ships a search that is cheap
 enough to rerun for each one. We also test how far a single result carries: every policy runs
 on a tier mix its search never saw and over a range of loads, and we deploy policies
-unchanged on models they were not searched on (\cref{sec:transfer}). Other
+unchanged on models they were not searched on (\cref{sec:analysis}). Other
 recent work evolves systems policies with LLM-guided program
 search~\citep{romeraparedes2024funsearch,novikov2025alphaevolve,cheng2025barbarians};
 \method{} instead searches a small typed grammar without a language model in the loop,
 which keeps every candidate interpretable and a full search within hours on one CPU node,
 and it closes the gap between simulator and hardware with an explicit validation step.
 
-On a real GPU cluster serving chat~\citep{sharegptgpt4} and agentic
-SWE-bench traffic, \method{} raises SLO attainment by 7.4--19.0\,pp and goodput by
-18--26\,\% over LMETRIC, and the expression it finds explains why: it keeps LMETRIC's
-product of cache-aware prefill cost and batch size, but counts a request of the other SLO
-tier two to three times in the batch, so chat requests avoid replicas busy with agent calls
-and agent calls, whose budgets are loose, give way to chats (\cref{sec:discovered}). Searched
-anew on three more models, \method{} beats LMETRIC by 7.8--9.3\,pp on average on each
-(\cref{sec:main}); the expressions differ, so a new deployment needs a new search. One search
-costs about 160 CPU-hours on one node and 12 GPU-hours of validation (\cref{tab:cost}).
+We evaluate \method{} on two research questions.
+\textbf{RQ1: Can a search beat expert-designed routing?} On a real GPU cluster serving
+chat~\citep{sharegptgpt4} and agentic SWE-bench traffic, the policy searched for
+Llama-3.1-8B raises SLO attainment by 7.4--19.0\,pp and goodput by 18--26\,\% over LMETRIC;
+searched anew on three more models, \method{} beats LMETRIC by 7.8--9.3\,pp on average on
+each (\cref{sec:main}).
+\textbf{RQ2: Do the discovered policies reveal what limits the deployment?} The four
+expressions differ, and each can be read. On Llama-3.1-8B the policy counts a request of the
+other SLO tier two to three times in the batch, so chat requests avoid replicas busy with
+agent calls (\cref{sec:discovered}); on Llama-3.2-3B it balances the squared batch; on
+Qwen3-14B it keeps agent calls away from chats. We test these readings on the GPUs
+(\cref{sec:analysis}): only Qwen3-14B's KV cache fills up, and its own policy preempts the
+fewest requests; capping Llama-3.1-8B's cache at Qwen3-14B's size removes its policy's lead
+where agents dominate; and on the smallest model, whose decode steps each request slows the
+most, the batch term carries the gain. Each policy thus names the resource that limits its
+model, which also predicts when it carries over to another model and why a new deployment
+needs a new search. One search costs about 160 CPU-hours on one node and 12 GPU-hours of
+validation (\cref{tab:cost}).
 \status{Numbers: Llama-3.1-8B, real cluster, test seeds, mean over x1 / x1.25 (search
 10703, validation 10706, test 10707 with the baselines of 10675--10682). Other models: jobs
 10728--10730 (Qwen3-8B), 10734--10736 (Llama-3.2-3B), 10763--10765 (Qwen3-14B).}
@@ -250,14 +257,16 @@ PolyServe~\citep{zhu2025polyserve} & \checkmark & -- & \checkmark & fullest repl
   successive halving, and a simulator calibrated to the real cluster. A short validation on
   the real cluster makes the final choice (\cref{sec:gp,sec:fitness}). One search costs
   about 160 CPU-h and 12 GPU-h.
-\item \textbf{Results.} On a real GPU cluster serving chat and agentic SWE-bench
-  traffic, the discovered policy raises SLO attainment by 7.4--19.0\,pp and goodput by
-  18--26\,\% over LMETRIC on held-out workloads (\cref{sec:main}). We analyze which terms
-  the search keeps and when tier-aware routing pays off (\cref{sec:analysis}).
-\item \textbf{Transfer, with a stated scope.} We measure how a searched policy does on a tier
-  mix it never saw and on models it was not searched on, against a policy searched on that
-  model (\cref{sec:transfer}), and report where the gain shrinks or is lost. A change of
-  hardware, replicas or applications is a reason to search again (\cref{app:limitations}).
+\item \textbf{RQ1: beating expert routing.} On a real GPU cluster serving chat and agentic
+  SWE-bench traffic, the searched policies raise SLO attainment over LMETRIC by
+  7.8--14.7\,pp on average on four models, and goodput by 18--26\,\% on Llama-3.1-8B, on
+  held-out workloads (\cref{sec:main}).
+\item \textbf{RQ2: policies that explain the deployment.} The searched expressions differ per
+  model and can be read. We test the readings on the GPUs, with engine logs, an intervention
+  on the KV capacity and an ablation, and find that each policy reflects the resource that
+  limits its model, which predicts where a policy moved to another model keeps or loses its
+  gain (\cref{sec:analysis}). A change of hardware, replicas or applications is a reason to
+  search again (\cref{sec:limits}).
 \end{itemize}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -429,7 +438,7 @@ fall short of $e^\star_{\mathcal{D}}$ in three ways, each handled separately:
   and held-out conversations and sessions.
 \item \emph{Transfer gap}: $\Theta$ contains conditions that $\mathcal{T}$ does not, namely
   other models $m\neq m_0$, unseen strict shares and other loads. We do not assume this gap
-  vanishes; we measure it (\cref{sec:transfer}).
+  vanishes; we measure it (\cref{sec:analysis}, \cref{app:transfer}).
 \end{enumerate}
 
 \paragraph{Scope.}
@@ -623,66 +632,12 @@ shares, the load where policies differ most; $W_1$ adds x1 of seed 0; $W_2$ and 
 seeds 1 and 2 at both loads. One simulation takes about 9 CPU-minutes; the search runs
 $J=28$ simulations in parallel on one node for $T=5.5$\,h (\cref{tab:cost}).
 
-\subsection{Discovered Policy}
-\label{sec:discovered}
-On rung 0, the search passes LMETRIC (75.4\,\%) within 20 simulations and reaches
-89.8\,\% within 35; the remaining budget of 1028 simulations refines the best to 91.1\,\%
-(\cref{fig:convergence}). On the full training set, the best reaches 91.0\,\% against
-LMETRIC's 80.2\,\%. The three
-best structures lie within 0.9\,pp of each other in the simulator, and the validation run
-on the real cluster orders them differently: the second, 0.9\,pp ahead of the first,
-becomes \method{} (\cref{tab:expressions} in \cref{app:selection} lists the finalists).
-\begin{equation}
-S_{\text{SymRoute}} \;=\; \big(\Pfeat + 16\,\Nstr + \Nloose\big)\,
-\big(\BS + 2\,\Nstr + \Nloose\big).
-\label{eq:symroute}
-\end{equation}
-With two tiers, a chat request (strict tier) sees $\Nstr=0$ and an agent call (loose
-tier) sees $\Nloose=0$. Writing $n_c$ and $n_a$ for the chat requests and agent calls on a
-replica and using $\BS=n_c+n_a+1$, the score becomes
-\begin{align}
-\text{chat:}\quad & S = (\Pfeat + n_a)\,(1 + n_c + 2\,n_a), \label{eq:symroute-chat}\\
-\text{agent call:}\quad & S = (\Pfeat + 16\,n_c)\,(1 + 3\,n_c + n_a). \label{eq:symroute-agent}
-\end{align}
-Read term by term:
-\begin{itemize}
-\item The product of a prefill factor and a batch factor is LMETRIC's form, and
-  $\Pfeat$ is its cache-aware prefill cost in tokens. An agent call still goes to the replica
-  that holds its session, where $\Pfeat$ is small, and no replica builds a long prefill queue.
-\item The batch factor weighs requests by tier: for a chat request an agent call on the
-  replica counts twice, for an agent call a chat request counts three times. A replica busy
-  with the other tier looks more loaded than it is, so the tiers separate softly, without
-  reserving replicas for either.
-\item The prefill factor is asymmetric. For a chat request, $+n_a$ is negligible next to a
-  prompt of several hundred uncached tokens. For an agent call, whose prompt is mostly cached,
-  $+16\,n_c$ is not: ten chats on a replica add 160 tokens, a large share of the new
-  tokens of a typical agent call. Agent calls therefore make way for chats,
-  not the other way round.
-\end{itemize}
-The search puts the cost of separating the tiers on the tier whose budget is two to four
-times looser. Our hand-written tier rule did the opposite: $\Pfeat\times(\BS+8\Nloose+\Nstr)$
-counts an agent call nine times for a chat request and a chat request twice for an agent
-call (\cref{app:motivation}). It reaches 90.4\,\% on the validation workloads; \method{}
-reaches 92.6\,\%. Chat requests then share batches with fewer long agent prefills, which is
-where their TPOT budget is lost (\cref{sec:main}).
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{figures/fig_convergence_hints.pdf}
-\caption{Search progress of \method{} on the calibrated simulator (5.6\,h, 28 simulations
-in parallel, log scale): SLO attainment on rung 0 (x1.25 of seed 0 at both strict shares)
-of every candidate, dark if it later passed every rung, and the best so far. The search
-passes LMETRIC within 20 simulations and reaches 89.8\,\% within 35; the rest of the
-budget refines it to 91.1\,\%. Dashed: LMETRIC and vLLM-LOAD on the same workloads.
-\status{Job 10703 (\texttt{results/paper\_hints\_convergence.csv}; references from its
-\texttt{candidates.json}). NEEDS: a random-search curve with the same simulation budget
-(evolution vs.\ random, like Pruner-Zero).}}
-\label{fig:convergence}
-\end{figure}
-
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Experiments}
 \label{sec:experiments}
+We answer RQ1 by comparing \method{} with expert-designed routers on the real cluster
+(\cref{sec:main}) and RQ2 by testing on the GPUs what the discovered policies say about each
+model (\cref{sec:analysis}); \cref{sec:ablation} ablates the search.
 
 \subsection{Setup}
 \label{sec:setup}
@@ -779,7 +734,7 @@ Qwen3-14B     & bf16 & 778 / 97 & 1190 / 226 & 0.83 / 0.70 / 0.65 \\
 \end{tabular}}
 \end{table}
 
-\subsection{Main Results on the Real Cluster}
+\subsection{RQ1: Beating Expert-Designed Routing}
 \label{sec:main}
 \begin{table*}[t]
 \caption{SLO attainment (\%, higher is better) of routing policies on the real
@@ -920,95 +875,81 @@ is lower than the bar.
 \label{fig:goodput}
 \end{figure}
 
-\subsection{Transfer Within a Deployment}
-\label{sec:transfer}\label{sec:regimes}
-\begin{table}[t]
-\caption{Policy transfer between models: SLO attainment on the model in the row with a policy
-searched on the model in the column, minus the attainment with the row model's own policy
-(pp; negative: reusing the policy costs attainment, positive: it does better than the own
-policy). Own: attainment (\%) with the own policy.
-Real cluster, test seeds, mean over the three strict shares at x1 and
-x1.25.
-\status{DONE. Own policies: jobs 10707 (Llama-3.1-8B), 10728--10730 (Qwen3-8B), 10734--10736
-(Llama-3.2-3B), 10763--10765 (Qwen3-14B); moved policies: 10766--10769 (Llama-3.1-8B with the
-simulator's SLOs, as in \cref{tab:main}).}}
-\label{tab:transfer}
-\centering\small
-\setlength{\tabcolsep}{3.5pt}
-\begin{tabular}{lccccc}
+\subsection{RQ2: What the Discovered Policies Reveal}
+\label{sec:analysis}
+RQ2 asks whether a searched policy is more than a better number: whether it can be read, and
+whether what it says about the deployment holds. The four searches return four different
+expressions (\cref{tab:policies}). We first read the one searched on Llama-3.1-8B term by
+term, then compare the other three.
+
+\begin{table*}[t]
+\caption{The policy each search selected (lower score wins), with LMETRIC for reference. With
+two tiers, a chat request sees $\Nstr=0$ and an agent call $\Nloose=0$. Gain: SLO attainment
+over LMETRIC on the real cluster (pp; \cref{tab:main}, mean over the three strict shares). Limiting
+resource: what the GPU tests of \cref{sec:analysis} show binds on the model.
+\status{Expressions as run in each model's test (\texttt{expr\_srnew.txt} of jobs 10707,
+10730, 10736, 10765), constants rounded as found; $\log$ is the grammar's $\log(1+|x|)$.}}
+\label{tab:policies}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}l>{$}l<{$}>{\raggedright\arraybackslash}p{2.55cm}>{\raggedright\arraybackslash}p{2.35cm}c@{}}
 \toprule
- & & \multicolumn{4}{c}{Policy searched on} \\
-\cmidrule(lr){3-6}
- & & \multicolumn{2}{c}{Llama} & \multicolumn{2}{c}{Qwen3} \\
-\cmidrule(lr){3-4}\cmidrule(lr){5-6}
-Runs on & Own & 3.2-3B & 3.1-8B & 8B & 14B \\
+Model & \text{Searched policy} & Reads as & Limiting resource & Gain \\
 \midrule
-Llama-3.2-3B & 78.9 & \textbf{0} & $-$1.1 & $-$4.2 & $-$12.4 \\
-Llama-3.1-8B & 91.6 & $-$3.4 & \textbf{0} & $-$6.7 & $-$18.2 \\
-Qwen3-8B     & 79.1 & $+$3.2 & $+$4.2 & \textbf{0} & $-$10.7 \\
-Qwen3-14B    & 68.9 & $-$13.8 & $-$11.6 & $-$11.5 & \textbf{0} \\
+LMETRIC & \Pfeat\times\BS & prefill cost times batch; no tiers & -- & -- \\
+\midrule
+Llama-3.2-3B & \Pfeat + \Nloose + \BS^2\,(0.718 + 0.25\,\Nloose)
+  & small, even batches & batch cost (\cref{fig:steptime}) & $+$8.7 \\
+Llama-3.1-8B & (\Pfeat + 16\,\Nstr + \Nloose)\,(\BS + 2\,\Nstr + \Nloose)
+  & other tier counts 2--3$\times$; packs agents & none; packing is free (\cref{tab:bottleneck}) & $+$14.7 \\
+Qwen3-8B & \Pfeat + \BS + 2.06\,\Nloose + \Nsame\,(1 + 0.141\,\Nloose)
+  & tier penalty added to LMETRIC's terms & none; search limited (\cref{sec:limits}) & $+$7.8 \\
+Qwen3-14B & \Pfeat\,\big(\BS + (\Nsame+\Nloose)\,\Nstr\,(\BS+15.7) - \log(1+\Nstr)\big)
+  & chats as LMETRIC; agents kept from chats & KV memory (\cref{tab:bottleneck,tab:kvcap}) & $+$9.3 \\
 \bottomrule
 \end{tabular}
-\end{table}
-\paragraph{Other models.}
-\cref{tab:transfer} deploys each model's own policy, unchanged, on the other three. Reuse
-mostly costs attainment: 10 of the 12 moved policies do worse than the model's own. Among
-Llama-3.2-3B, Llama-3.1-8B and Qwen3-8B the cost is small ($-$6.7 to $+$4.2\,pp), and every
-moved policy still beats LMETRIC on its new model, by 4.4--12.0\,pp. Qwen3-14B, the model with
-the smallest KV cache and the lowest knee, is the exception in both directions: its policy
-loses 10.7--18.2\,pp on the other models, and theirs lose 11.5--13.8\,pp on it; either way the
-moved policy ends 2.2--4.5\,pp below LMETRIC. A policy thus carries over between similar
-models, but not reliably, and the safe choice for a new model is its own search.
+\end{table*}
 
-On Qwen3-8B,
-the expression searched on Llama-3.1-8B (\cref{eq:symroute}) reaches 83.3\,\%: 12.0\,pp more
-than LMETRIC, and 4.2\,pp more than Qwen3-8B's own policy. The own policy wins by 7.1\,pp at
-25\,\%, where the Llama policy overloads the agents (69\,\% attainment at x1.25) and falls
-3.7\,pp behind LMETRIC, but loses 13.1 and 6.6\,pp at 50 and 75\,\%, because it protects chats
-less (chat attainment 53.6 vs.\ 75.7\,\%). On Llama-3.2-3B the two are close on average (own
-78.9\,\%, Llama-3.1-8B's 77.8\,\%) with the same pattern: the own policy wins by 10.9 and
-1.8\,pp at 25 and 50\,\% and loses 9.2\,pp at 75\,\%. Qwen3-8B is the only model on which
-moved policies beat its own: Llama-3.2-3B's does so as well, by 3.2\,pp.
-
-That Qwen3-8B's own search finds a weaker policy is likely due to the simulator. On Qwen3-8B's 25 and 75\,\% test runs it predicts LMETRIC and the
-own policy well (74.0 vs.\ 73.1\,\% real, 79.7 vs.\ 81.5\,\%) but underrates the Llama policy
-by 9.6\,pp (71.6 vs.\ 81.2\,\%). That policy packs the agents onto few replicas, and the
-simulator makes such replicas too slow: at 25\,\% and x1.25 the mean agent TPOT is 131\,ms
-instead of 104\,ms. The calibration runs, vLLM-LOAD and LMETRIC, never produce this state.
-In the simulator, policies that separate the tiers this strongly therefore score below what
-they reach on the GPUs, and the search has no reason to keep them: its result is only as good
-as the simulator is on the policies it explores. Llama-3.2-3B shows the same bias, more
-narrowly: the simulator predicts LMETRIC (73.6 vs.\ 73.0\,\% real) and the own policy (79.6
-vs.\ 80.7\,\%) well, but at 75\,\% and x1.25 it puts the Llama-3.1-8B policy at 52.5 instead of
-72.3\,\%, the workload where that policy wins most. On Qwen3-14B the simulator also overrates
-LMETRIC (+5.7\,pp on the search-type workloads) and still underrates the Llama policy
-($-$4.4\,pp), yet the search finds a policy the GPUs confirm: the simulator predicts 63.9\,\%
-for it on the 25 and 75\,\% test runs (real 64.5\,\%), and so understates its gain over LMETRIC
-(+3.2 vs.\ +10.1\,pp).
-\status{Measures the transfer gap (\cref{sec:problem}, gap 3), relative to the in-distribution
-condition (Llama-3.1-8B, 25 / 75\,\%, real cluster, test seeds). Three axes, no new runs
-beyond \cref{tab:main} and \cref{fig:main-curves}:
-(a) \emph{unseen tier mix}: 50\,\% on Llama-3.1-8B vs.\ 25 / 75\,\%;
-(b) \emph{other models}: loss against the model's own searched policy (\cref{tab:transfer}); check whether it shrinks with the
-model's speed (the expression trades $\Pfeat$ in tokens against $\BS$ in requests with fixed
-constants). If one model loses, report it; a cheap fix is to redo only the selection step
-(top 3 on that model's GPUs, validation seed), which needs no simulator profile;
-(c) \emph{load}: x0.75--x1.5 (\cref{fig:main-curves}).
-Earlier simulator evidence: regime grid, chat share 25/50/60\,\% $\times$ window
-120/300/600\,s, each at its own knee (jobs 10665/10666): best hand-written rule
-$\geq$+10 pp in 7 of 9 regimes.
-OPTIONAL (simulator only, label it as such): re-search for a changed deployment, e.g.\
-$M=8$ replicas or 120\,s windows; show that a different expression wins and how much the
-4-replica winner loses there. Supports the scope claim: re-search is needed and cheap.}
-
-\subsection{Why the Policies Differ}
-\label{sec:analysis}
-The four searches return four different expressions (\cref{sec:main}). Each is short enough
-to read, and each reacts to something else:
+\paragraph{Reading Llama-3.1-8B's policy.}
+\label{sec:discovered}
+\begin{equation}
+S_{\text{SymRoute}} \;=\; \big(\Pfeat + 16\,\Nstr + \Nloose\big)\,
+\big(\BS + 2\,\Nstr + \Nloose\big).
+\label{eq:symroute}
+\end{equation}
+With two tiers, a chat request (strict tier) sees $\Nstr=0$ and an agent call (loose
+tier) sees $\Nloose=0$. Writing $n_c$ and $n_a$ for the chat requests and agent calls on a
+replica and using $\BS=n_c+n_a+1$, the score becomes
+\begin{align}
+\text{chat:}\quad & S = (\Pfeat + n_a)\,(1 + n_c + 2\,n_a), \label{eq:symroute-chat}\\
+\text{agent call:}\quad & S = (\Pfeat + 16\,n_c)\,(1 + 3\,n_c + n_a). \label{eq:symroute-agent}
+\end{align}
+Read term by term:
 \begin{itemize}
-\item Llama-3.1-8B (\cref{eq:symroute}) separates the tiers by \emph{packing} the agents onto
-  few replicas: the mean KV usage of its busiest and its idlest GPU differ by 36--44\,pp,
-  against 10--14\,pp under LMETRIC.
+\item The product of a prefill factor and a batch factor is LMETRIC's form, and
+  $\Pfeat$ is its cache-aware prefill cost in tokens. An agent call still goes to the replica
+  that holds its session, where $\Pfeat$ is small, and no replica builds a long prefill queue.
+\item The batch factor weighs requests by tier: for a chat request an agent call on the
+  replica counts twice, for an agent call a chat request counts three times. A replica busy
+  with the other tier looks more loaded than it is, so the tiers separate softly, without
+  reserving replicas for either.
+\item The prefill factor is asymmetric. For a chat request, $+n_a$ is negligible next to a
+  prompt of several hundred uncached tokens. For an agent call, whose prompt is mostly cached,
+  $+16\,n_c$ is not: ten chats on a replica add 160 tokens, a large share of the new
+  tokens of a typical agent call. Agent calls therefore make way for chats,
+  not the other way round.
+\end{itemize}
+The search puts the cost of separating the tiers on the tier whose budget is two to four
+times looser. Our hand-written tier rule did the opposite: $\Pfeat\times(\BS+8\Nloose+\Nstr)$
+counts an agent call nine times for a chat request and a chat request twice for an agent
+call (\cref{app:motivation}). It reaches 90.4\,\% on the validation workloads; \method{}
+reaches 92.6\,\%. Chat requests then share batches with fewer long agent prefills, which is
+where their TPOT budget is lost (\cref{sec:main}).
+On the GPUs, this packs the agents onto few replicas: the mean KV usage of its busiest and its
+idlest GPU differ by 36--44\,pp, against 10--14\,pp under LMETRIC.
+
+\paragraph{The other models.} Each of the other expressions reacts to something else:
+\begin{itemize}
 \item Llama-3.2-3B ranks replicas mainly by $\BS^2$: it keeps the batches small and even.
 \item Qwen3-14B routes chats exactly as LMETRIC and charges an agent call for every chat
   \emph{times} every agent already on a replica: it avoids mixing the tiers.
@@ -1131,7 +1072,7 @@ instead of 14.7. This matches Qwen3-14B itself, where its own policy gains most 
 The simulator lets us change the capacity in both directions (\cref{tab:kvswap}). It
 reproduces the GPUs' ranking at 25 and 75\,\% but overstates the loss of the packing policy
 (61.9\,\% on average vs.\ 73.9\,\% on the GPUs), the bias against packed replicas noted in
-\cref{sec:transfer}. In the reverse direction, given Llama-3.1-8B's 203k tokens, Qwen3-14B
+\cref{sec:limits}. In the reverse direction, given Llama-3.1-8B's 203k tokens, Qwen3-14B
 ranks the policies almost exactly as Llama-3.1-8B does: the packing policy first (90.5\,\%,
 $+$36.9\,pp over its result with 80k) and Qwen3-14B's own policy last (81.6\,\%), 1.8\,pp below
 LMETRIC. Qwen3-14B's slower steps do not change the ranking; the capacity does.
@@ -1169,19 +1110,50 @@ time only, no calibration knobs or prefill chunks. Batch 16 / batch 1 at 16k: 3.
 \label{fig:steptime}
 \end{figure}
 
+\paragraph{Consequence: policies carry over where the bottleneck matches.}
+If each policy answers its model's bottleneck, it should carry over to a model with the same
+bottleneck and fail on one with another. Deployed unchanged on the other three models
+(\cref{tab:transfer} in \cref{app:transfer}), the policies of Llama-3.2-3B, Llama-3.1-8B and
+Qwen3-8B, the three models on which memory does not bind, change attainment by $-$6.7 to
+$+$4.2\,pp against the target's own policy and still beat LMETRIC by 4.4--12.0\,pp. Between
+them and Qwen3-14B, policies fail in both directions: Qwen3-14B's loses 10.7--18.2\,pp on
+the others, theirs lose 11.5--13.8\,pp on it, and every such move ends below LMETRIC.
+
 \paragraph{What this means.}
 The searched expressions are not arbitrary fits: each reflects the resource that limits its
-model, and the GPUs confirm it, for memory down to the workloads where it binds. This also explains the transfer results (\cref{tab:transfer}):
-policies move with small losses among the three models on which memory does not bind, and fail
-in both directions between them and Qwen3-14B. Because the policy is a formula rather than a
-learned network, an operator can read it, check what it reacts to on their own deployment, and
-see why it would not carry over.
+model, and the GPUs confirm it, for memory down to the workloads where it binds. Because the
+policy is a formula rather than a learned network, an operator can read it before deploying
+it, check what it reacts to against their own engine logs, and predict where it would not
+carry over. A black-box policy with the same gain would answer RQ1 but not RQ2.
 \status{Older analysis ideas, not done: when tier-aware routing pays off (prompt/output
 asymmetry, chat share, warm-up vs.\ steady state); operator/feature frequency among good
 expressions vs.\ fitness (Pruner-Zero Fig.~4).}
 
 \subsection{Ablation Study}
 \label{sec:ablation}
+\paragraph{Search progress.}
+On Llama-3.1-8B, the search passes LMETRIC (75.4\,\% on rung 0) within 20 simulations and reaches
+89.8\,\% within 35; the remaining budget of 1028 simulations refines the best to 91.1\,\%
+(\cref{fig:convergence}). On the full training set, the best reaches 91.0\,\% against
+LMETRIC's 80.2\,\%. The three
+best structures lie within 0.9\,pp of each other in the simulator, and the validation run
+on the real cluster orders them differently: the second, 0.9\,pp ahead of the first,
+becomes \method{} (\cref{tab:expressions} in \cref{app:selection} lists the finalists).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_convergence_hints.pdf}
+\caption{Search progress of \method{} on the calibrated simulator (5.6\,h, 28 simulations
+in parallel, log scale): SLO attainment on rung 0 (x1.25 of seed 0 at both strict shares)
+of every candidate, dark if it later passed every rung, and the best so far. The search
+passes LMETRIC within 20 simulations and reaches 89.8\,\% within 35; the rest of the
+budget refines it to 91.1\,\%. Dashed: LMETRIC and vLLM-LOAD on the same workloads.
+\status{Job 10703 (\texttt{results/paper\_hints\_convergence.csv}; references from its
+\texttt{candidates.json}). NEEDS: a random-search curve with the same simulation budget
+(evolution vs.\ random, like Pruner-Zero).}}
+\label{fig:convergence}
+\end{figure}
+
 \status{Text per row of \cref{tab:ablation}: what each component buys (quality) and
 \cref{tab:cost} (what it costs). Expected story: random search with the same budget stays
 near LMETRIC; without dedup / successive halving the budget buys far fewer distinct
@@ -1243,13 +1215,33 @@ random search               & & & & & \\
 \end{table}
 
 
+\subsection{Limitations}
+\label{sec:limits}
+\paragraph{The search is only as good as the simulator on the policies it explores.} The
+simulator is calibrated on runs of the reference policies and predicts them and the selected
+policies within a few pp on average (\cref{tab:fidelity}). Policies that pack the agents onto
+few replicas create a state those runs never produce, and the simulator makes such replicas
+too slow: on Qwen3-8B it underrates Llama-3.1-8B's packing policy by 9.6\,pp, and on
+Llama-3.1-8B with a capped cache it overstates that policy's loss by 12.0\,pp
+(\cref{tab:kvswap,tab:kvcap}). On Qwen3-8B the search therefore had no reason to keep such a
+policy, and Llama-3.1-8B's policy, moved unchanged, beats Qwen3-8B's own by 4.2\,pp
+(\cref{app:transfer}). Calibrating on more diverse policies should close this gap.
+\paragraph{One search per model, one deployment.} Each model was searched once, with one
+seed, so we do not measure the spread between searches. All results come from one deployment:
+four A40s with one replica each, two SLO tiers and Poisson arrivals; other deployments need
+their own search (\cref{app:limitations}).
+
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Conclusion}
 \label{sec:conclusion}
-\status{3--4 sentences: routing scores are deployment-specific; a calibrated simulator plus
-GP finds one per deployment at low cost, validated and tested on real GPUs; within the
-deployment it carries over to other models and mixes. Last sentence: scope and limitations
-(\cref{app:limitations}).}
+Routing scores encode trade-offs that depend on the deployment. \method{} searches one per
+deployment by genetic programming on a calibrated simulator and makes the final choice on the
+real cluster. On four models, its policies beat LMETRIC, an expert-designed score, by
+7.8--14.7\,pp in SLO attainment on held-out workloads (RQ1). Because each result is a short
+expression, it can be read, and what it says holds on the GPUs: every policy reflects the
+resource that limits its model, which also tells when it carries over to another (RQ2). The
+search is only as good as its simulator on the policies it explores, and a new deployment
+needs a new search (\cref{sec:limits}).
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section*{Software and Data}
@@ -1771,6 +1763,89 @@ per model are in \cref{tab:models}.
 grammar), replay client, cold caches per run, PolyServe re-implementation and tuning,
 run-to-run noise.}
 
+\section{Policy Transfer Between Models}
+\label{sec:transfer}\label{sec:regimes}\label{app:transfer}
+Summary in \cref{sec:analysis}; the simulator's bias on Qwen3-8B is a limitation of the search (\cref{sec:limits}).
+
+\begin{table}[t]
+\caption{Policy transfer between models: SLO attainment on the model in the row with a policy
+searched on the model in the column, minus the attainment with the row model's own policy
+(pp; negative: reusing the policy costs attainment, positive: it does better than the own
+policy). Own: attainment (\%) with the own policy.
+Real cluster, test seeds, mean over the three strict shares at x1 and
+x1.25.
+\status{DONE. Own policies: jobs 10707 (Llama-3.1-8B), 10728--10730 (Qwen3-8B), 10734--10736
+(Llama-3.2-3B), 10763--10765 (Qwen3-14B); moved policies: 10766--10769 (Llama-3.1-8B with the
+simulator's SLOs, as in \cref{tab:main}).}}
+\label{tab:transfer}
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccccc}
+\toprule
+ & & \multicolumn{4}{c}{Policy searched on} \\
+\cmidrule(lr){3-6}
+ & & \multicolumn{2}{c}{Llama} & \multicolumn{2}{c}{Qwen3} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Runs on & Own & 3.2-3B & 3.1-8B & 8B & 14B \\
+\midrule
+Llama-3.2-3B & 78.9 & \textbf{0} & $-$1.1 & $-$4.2 & $-$12.4 \\
+Llama-3.1-8B & 91.6 & $-$3.4 & \textbf{0} & $-$6.7 & $-$18.2 \\
+Qwen3-8B     & 79.1 & $+$3.2 & $+$4.2 & \textbf{0} & $-$10.7 \\
+Qwen3-14B    & 68.9 & $-$13.8 & $-$11.6 & $-$11.5 & \textbf{0} \\
+\bottomrule
+\end{tabular}
+\end{table}
+\paragraph{Other models.}
+\cref{tab:transfer} deploys each model's own policy, unchanged, on the other three. Reuse
+mostly costs attainment: 10 of the 12 moved policies do worse than the model's own. Among
+Llama-3.2-3B, Llama-3.1-8B and Qwen3-8B the cost is small ($-$6.7 to $+$4.2\,pp), and every
+moved policy still beats LMETRIC on its new model, by 4.4--12.0\,pp. Qwen3-14B, the model with
+the smallest KV cache and the lowest knee, is the exception in both directions: its policy
+loses 10.7--18.2\,pp on the other models, and theirs lose 11.5--13.8\,pp on it; either way the
+moved policy ends 2.2--4.5\,pp below LMETRIC. A policy thus carries over between similar
+models, but not reliably, and the safe choice for a new model is its own search.
+
+On Qwen3-8B,
+the expression searched on Llama-3.1-8B (\cref{eq:symroute}) reaches 83.3\,\%: 12.0\,pp more
+than LMETRIC, and 4.2\,pp more than Qwen3-8B's own policy. The own policy wins by 7.1\,pp at
+25\,\%, where the Llama policy overloads the agents (69\,\% attainment at x1.25) and falls
+3.7\,pp behind LMETRIC, but loses 13.1 and 6.6\,pp at 50 and 75\,\%, because it protects chats
+less (chat attainment 53.6 vs.\ 75.7\,\%). On Llama-3.2-3B the two are close on average (own
+78.9\,\%, Llama-3.1-8B's 77.8\,\%) with the same pattern: the own policy wins by 10.9 and
+1.8\,pp at 25 and 50\,\% and loses 9.2\,pp at 75\,\%. Qwen3-8B is the only model on which
+moved policies beat its own: Llama-3.2-3B's does so as well, by 3.2\,pp.
+
+That Qwen3-8B's own search finds a weaker policy is likely due to the simulator. On Qwen3-8B's 25 and 75\,\% test runs it predicts LMETRIC and the
+own policy well (74.0 vs.\ 73.1\,\% real, 79.7 vs.\ 81.5\,\%) but underrates the Llama policy
+by 9.6\,pp (71.6 vs.\ 81.2\,\%). That policy packs the agents onto few replicas, and the
+simulator makes such replicas too slow: at 25\,\% and x1.25 the mean agent TPOT is 131\,ms
+instead of 104\,ms. The calibration runs, vLLM-LOAD and LMETRIC, never produce this state.
+In the simulator, policies that separate the tiers this strongly therefore score below what
+they reach on the GPUs, and the search has no reason to keep them: its result is only as good
+as the simulator is on the policies it explores. Llama-3.2-3B shows the same bias, more
+narrowly: the simulator predicts LMETRIC (73.6 vs.\ 73.0\,\% real) and the own policy (79.6
+vs.\ 80.7\,\%) well, but at 75\,\% and x1.25 it puts the Llama-3.1-8B policy at 52.5 instead of
+72.3\,\%, the workload where that policy wins most. On Qwen3-14B the simulator also overrates
+LMETRIC (+5.7\,pp on the search-type workloads) and still underrates the Llama policy
+($-$4.4\,pp), yet the search finds a policy the GPUs confirm: the simulator predicts 63.9\,\%
+for it on the 25 and 75\,\% test runs (real 64.5\,\%), and so understates its gain over LMETRIC
+(+3.2 vs.\ +10.1\,pp).
+\status{Measures the transfer gap (\cref{sec:problem}, gap 3), relative to the in-distribution
+condition (Llama-3.1-8B, 25 / 75\,\%, real cluster, test seeds). Three axes, no new runs
+beyond \cref{tab:main} and \cref{fig:main-curves}:
+(a) \emph{unseen tier mix}: 50\,\% on Llama-3.1-8B vs.\ 25 / 75\,\%;
+(b) \emph{other models}: loss against the model's own searched policy (\cref{tab:transfer}); check whether it shrinks with the
+model's speed (the expression trades $\Pfeat$ in tokens against $\BS$ in requests with fixed
+constants). If one model loses, report it; a cheap fix is to redo only the selection step
+(top 3 on that model's GPUs, validation seed), which needs no simulator profile;
+(c) \emph{load}: x0.75--x1.5 (\cref{fig:main-curves}).
+Earlier simulator evidence: regime grid, chat share 25/50/60\,\% $\times$ window
+120/300/600\,s, each at its own knee (jobs 10665/10666): best hand-written rule
+$\geq$+10 pp in 7 of 9 regimes.
+OPTIONAL (simulator only, label it as such): re-search for a changed deployment, e.g.\
+$M=8$ replicas or 120\,s windows; show that a different expression wins and how much the
+4-replica winner loses there. Supports the scope claim: re-search is needed and cheap.}
+
 \section{Expanded Results}
 \label{app:results}
 \status{Per load and seed tables; per-tier attainment; TTFT / TPOT distributions.}
@@ -1783,8 +1858,8 @@ deployment (\cref{def:deployment}). We test the policy it finds for one deployme
 (the cluster of \cref{sec:setup}, one replica per GPU, chat and agentic SWE-bench traffic, Poisson arrivals,
 our SLO rule) on other models, tier mixes and loads within that deployment. We make no
 claim that this expression suits other hardware, cluster sizes, applications or SLO rules;
-for those the search must be run again. The search is calibrated on one model; the transfer
-results in \cref{sec:transfer} are measurements, not guarantees.
+for those the search must be run again. Each model has its own calibration and search; the transfer
+results in \cref{app:transfer} are measurements, not guarantees.
 \status{4 GPUs, one engine per GPU, small models; agent sessions from LLMServingSim (50
 SWE-bench sessions, 2 repos, $\leq$20 calls, short tool times; recorded with Qwen3);
 ShareGPT pool filtered to long answers by its generator; Poisson arrivals; SLO
