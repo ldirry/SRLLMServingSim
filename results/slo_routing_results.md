@@ -1876,3 +1876,12 @@ SLO attainment minus the row model's own policy (pp); in brackets: vs LMETRIC on
 - Per share (25 / 50 / 75 %): on Llama-3.2-3B q8b 82.1 / 70.0 / 71.9, q14b 76.0 / 62.9 / 60.6; on Llama-3.1-8B l3b 91.1 / 87.7 / 85.8, q8b 88.2 / 82.2 / 84.4, q14b 85.2 / 71.2 / 63.8; on Qwen3-8B l3b 83.3 / 82.0 / 81.5, q14b 79.7 / 65.8 / 59.6; on Qwen3-14B l3b 37.4 / 60.4 / 67.7, q8b 41.3 / 65.7 / 65.2.
 - Among the three smaller models, moving costs -6.7 to +4.2 pp and always beats LMETRIC (+4.4 to +12.0). To and from Qwen3-14B it costs 10.7-18.2 pp and ends below LMETRIC.
 - q14b protects chats less on the other models (chat 49.6 % on Llama-3.1-8B vs 90.5 with #188): it leaves chats to LMETRIC's P*BS.
+
+## Bottleneck checks (jobs 10770-10772, 2026-12-23)
+
+- Check 1 (real engine logs, x1/x1.25, seeds 3-4): only Qwen3-14B is memory-bound (LMETRIC x1.25: KV 72.9 %, full 26.3 % of samples, 3,488 preemptions; own 2,168; Llama-3.1-8B's 3,925). Preemptions of Llama-3.1-8B's policy at x1.25: 3B 0, L8B 21, Q8B 157, Q14B 3,925.
+- Check 2 (simulator, x1/x1.25 mean, seed 3; LMETRIC / L8B's / 3B's / Q8B's / Q14B's):
+  - Llama-3.1-8B 203k: 77.4 / 90.8 / 87.4 / 87.8 / 77.1; with 80k: 71.5 / 61.9 / 72.4 / 73.2 / 72.6.
+  - Qwen3-14B 80k: 65.8 / 53.6 / 57.2 / 59.8 / 66.3; with 203k (job 10772, 60 GiB simulated GPU): 83.4 / 90.5 / 89.6 / 87.1 / 81.6.
+  - The ranking follows the cache size, not the model.
+- Check 3 (real, Llama-3.2-3B, job 10771): own 78.9, BS^2 -> 16*BS 77.6, P + N_looser 57.2, LMETRIC 70.2.

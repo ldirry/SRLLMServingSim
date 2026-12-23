@@ -1066,40 +1066,45 @@ only preemptions of any policy (33 and 61 at x1 and x1.25).
 
 \begin{table}[t]
 \caption{Changing only the KV capacity (simulator). SLO attainment (\%, mean over x1 and
-x1.25, seed 3, three strict shares) of each model's policy on Llama-3.1-8B with its own cache
-and with Qwen3-14B's, and on Qwen3-14B with its own. Everything else (step latencies,
-calibration, workloads) stays the model's.
+x1.25, seed 3, three strict shares) of each model's policy on Llama-3.1-8B and Qwen3-14B, each
+with its own KV cache and with the other's. Everything else (step latencies, calibration,
+workloads) stays the model's; Qwen3-14B with 203k tokens is a GPU with more memory than an A40
+(as on an 80\,GB GPU).
 \status{Job 10770 (\texttt{submit\_bottleneck.sh}, stage \texttt{eval}). At its own capacity the
 simulator reproduces the real Llama-3.1-8B result (own 90.8 vs.\ 91.6\,\% real, LMETRIC 77.4
-vs.\ 76.9\,\%). TODO: Qwen3-14B with 203k tokens failed (all sims); rerun with the largest
-cache that fits. NEXT: the Llama 80k column on the real cluster (vLLM
+vs.\ 76.9\,\%). Qwen3-14B with 203k: job 10772 (simulated GPU memory 60\,GiB, same bandwidth and step
+latencies). NEXT: the Llama 80k column on the real cluster (vLLM
 \texttt{--num-gpu-blocks-override}).}}
 \label{tab:kvswap}
 \centering\small
 \setlength{\tabcolsep}{4pt}
-\begin{tabular}{lccc}
+\begin{tabular}{lcccc}
 \toprule
- & \multicolumn{2}{c}{Llama-3.1-8B} & Qwen3-14B \\
-\cmidrule(lr){2-3}\cmidrule(lr){4-4}
-Policy & 203k & 80k & 80k \\
+ & \multicolumn{2}{c}{Llama-3.1-8B} & \multicolumn{2}{c}{Qwen3-14B} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Policy & 203k & 80k & 80k & 203k \\
 \midrule
-LMETRIC                 & 77.4 & 71.5 & 65.8 \\
-Llama-3.1-8B's (packs)  & \textbf{90.8} & 61.9 & 53.6 \\
-Llama-3.2-3B's          & 87.4 & 72.4 & 57.2 \\
-Qwen3-8B's              & 87.8 & \textbf{73.2} & 59.8 \\
-Qwen3-14B's             & 77.1 & 72.6 & \textbf{66.3} \\
+LMETRIC                 & 77.4 & 71.5 & 65.8 & 83.4 \\
+Llama-3.1-8B's (packs)  & \textbf{90.8} & 61.9 & 53.6 & \textbf{90.5} \\
+Llama-3.2-3B's          & 87.4 & 72.4 & 57.2 & 89.6 \\
+Qwen3-8B's              & 87.8 & \textbf{73.2} & 59.8 & 87.1 \\
+Qwen3-14B's             & 77.1 & 72.6 & \textbf{66.3} & 81.6 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\paragraph{Shrinking the cache reverses the ranking.}
+\paragraph{The cache size alone sets the ranking.}
 To test whether memory is the cause, we change only the KV capacity, in the simulator
 (\cref{tab:kvswap}): Llama-3.1-8B keeps its step latencies, calibration and
 workloads and gets Qwen3-14B's 80k tokens per GPU. Its own policy falls from the best to the
 worst (90.8 to 61.9\,\%, $-$28.9\,pp), far more than LMETRIC ($-$5.9\,pp) and far beyond the
 simulator's error on this model (\cref{tab:fidelity}). Qwen3-14B's policy, 13.7\,pp behind it
-with the large cache, ends 10.7\,pp ahead with the small one; it loses only 4.5\,pp. With the
-small cache, Llama-3.1-8B ranks the packing policy last, as Qwen3-14B does.
+with the large cache, ends 10.7\,pp ahead with the small one; it loses only 4.5\,pp. The reverse holds as
+well: given Llama-3.1-8B's 203k tokens, Qwen3-14B ranks the policies almost exactly as
+Llama-3.1-8B does, with the packing policy first (90.5\,\%, $+$36.9\,pp) and its own policy
+last (81.6\,\%), 1.8\,pp below LMETRIC. Qwen3-14B's slower steps do not change the ranking;
+the cache size does. With 80k tokens the packing policy is last on both models, with 203k
+first on both.
 
 \paragraph{On Llama-3.2-3B, the batch term carries the gain.}
 We run two variants of Llama-3.2-3B's policy on the real cluster (x1 and x1.25, seeds 3--4,
