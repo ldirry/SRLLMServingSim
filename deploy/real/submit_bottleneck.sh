@@ -24,6 +24,10 @@
 #   bash deploy/real/submit_bottleneck.sh submit    # checks 2 and 3 (needs check 1 for C, or MATCH_BS=<C>)
 #   bash deploy/real/submit_bottleneck.sh resim     # rerun only Qwen3-14B with Llama's KV (more than an
 #                                                   # A40 holds: the simulated GPU gets more memory)
+#   bash deploy/real/submit_bottleneck.sh kvcap     # check 2 on the GPUs (~8 h): Llama-3.1-8B with its KV
+#                                                   # cache capped at Qwen3-14B's (vLLM --num-gpu-blocks-override),
+#                                                   # LMETRIC, its own policy (symroute) and Qwen3-14B's (q14b),
+#                                                   # x1 / x1.25, seeds 3-4, every share (36 runs, all new)
 #   bash deploy/real/submit_bottleneck.sh collect   # paste the output
 set -euo pipefail
 REPO=${REPO:-$HOME/SRLLMServingSim}
@@ -174,12 +178,52 @@ resim() {  # rerun only Qwen3-14B with Llama-3.1-8B's KV (job S: mem_util > 1 wa
   echo "CPU job $R: $name only ($(echo $loads_wl | wc -w) workloads x 5 policies); results: bash $0 collect"
 }
 
+kvcap() {  # check 2 on the real cluster: only the capacity changes, so every policy runs anew
+  local kq blocks K
+  [ -z "$(job_of K "$OUT/jobs.txt")" ] || [ "${FORCE:-0}" = 1 ] || {
+    echo "already submitted: job $(job_of K "$OUT/jobs.txt") (FORCE=1 to resubmit; finished shares are skipped)" >&2; exit 1; }
+  kq=$(kv_of "$(final_of qwen3-14b w600c25)")
+  [ -n "$kq" ] || { echo "no KV size in the Qwen3-14B engine logs" >&2; exit 1; }
+  blocks=$(( kq / 16 ))
+  [ -s outputs/sr_hints/symroute_final.txt ] && [ -s outputs/transfer/q14b.txt ] \
+    || { echo "missing outputs/sr_hints/symroute_final.txt or outputs/transfer/q14b.txt" >&2; exit 1; }
+  [ -x "$WORK/bin/router-srnew" ] || { echo "no $WORK/bin/router-srnew" >&2; exit 1; }
+  mkdir -p "$OUT"
+  # as the Llama-3.1-8B test (job 10707) and its transfer job: the script's default model, SLOs
+  # (simulator's isolated-latency model) and workloads; no latency fit, no copied baselines
+  K=$(env TARGET=llama3.1-8b XPOLICIES="lmetric symroute q14b" JOB_KIND=kvcap NO_BASE=1 \
+        STATE_DIR="$WORK/bottleneck/llama3.1-8b-kv$kq" KV_BLOCKS="$blocks" CALIBRATE=0 WL_SET=paper \
+        SYMROUTE_EXPR_FILE="$REPO/outputs/sr_hints/symroute_final.txt" Q14B_EXPR_FILE="$REPO/outputs/transfer/q14b.txt" \
+        PAPER_CHAT_POOL="$HOME/sr_sim/src/sharegpt-llama-3.1-8b-4000.jsonl" \
+        sbatch --parsable --export=ALL --job-name=kvcap-llama8b --time="${TIME_GPU:-12:00:00}" \
+        --output="sr_kvcap_%j.out" --error="sr_kvcap_%j.err" deploy/real/run_transfer.sh)
+  echo "K $K" >> "$OUT/jobs.txt"; echo "kv $kq" > "$OUT/kvcap.txt"
+  echo "GPU job $K: Llama-3.1-8B with $blocks KV blocks ($kq tokens) per GPU; lmetric symroute q14b, 36 runs"
+  echo "results: bash $0 collect"
+}
+
 collect() {
   [ -s "$OUT/jobs.txt" ] || { echo "nothing submitted" >&2; exit 1; }
-  local S G R rg r
-  S=$(job_of S "$OUT/jobs.txt"); G=$(job_of G "$OUT/jobs.txt"); R=$(job_of R "$OUT/jobs.txt")
+  local S G R K kq rg r args=()
+  S=$(job_of S "$OUT/jobs.txt"); G=$(job_of G "$OUT/jobs.txt"); R=$(job_of R "$OUT/jobs.txt"); K=$(job_of K "$OUT/jobs.txt")
   echo "# bottleneck checks, collected $(date '+%F %T')"
   sacct -X -j "$S,$G${R:+,$R}" --format=JobID,JobName%18,State,Elapsed,ExitCode 2>/dev/null || squeue -u "$USER"
+  [ -z "$K" ] || sacct -X -j "$K" --noheader --format=JobID,JobName%18,State,Elapsed,ExitCode 2>/dev/null || true
+  if [ -n "$K" ]; then
+    kq=$(awk '{print $2}' "$OUT/kvcap.txt" 2>/dev/null)
+    echo; echo "## check 2 on the GPUs: Llama-3.1-8B with ${kq:-?} KV tokens per GPU (job $K)"
+    grep -E '^(==|!!|kvcap)|KV cache capped|engine [0-9]: KV' "sr_kvcap_$K.out" 2>/dev/null | sort -u | head -20 || echo "(not started)"
+    while read -r rg r; do
+      [ -s "$r/report.md" ] || continue
+      args+=("llama3.1-8b-kv$kq=$r")
+      echo; echo "### $rg: $r"
+      awk '/^## SLOs from/{if (f) exit; f=1; print; next} f && /^## /{exit} f' "$r/report.md"
+    done < <(cat "$WORK/bottleneck/llama3.1-8b-kv$kq/state.txt" 2>/dev/null)
+    if [ ${#args[@]} -gt 0 ]; then
+      echo; echo "### KV pressure in these runs"
+      python3 scripts/engine_log_stats.py "${args[@]}" || true
+    fi
+  fi
   if [ -n "$R" ]; then
     echo; echo "## check 2, rerun: Qwen3-14B with Llama-3.1-8B's KV (job $R)"
     if [ -s "outputs/cluster/$R/eval.txt" ]; then cat "outputs/cluster/$R/eval.txt"
@@ -203,6 +247,7 @@ case $MODE in
   logs) logs ;;
   submit) submit ;;
   resim) resim ;;
+  kvcap) kvcap ;;
   collect) collect ;;
-  *) echo "usage: $0 [logs|submit|resim|collect]" >&2; exit 1 ;;
+  *) echo "usage: $0 [logs|submit|resim|kvcap|collect]" >&2; exit 1 ;;
 esac

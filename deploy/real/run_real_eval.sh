@@ -119,6 +119,9 @@ NUM_GPUS=${NUM_GPUS:-4}
 BASE_PORT=${BASE_PORT:-50180}
 ROUTER_PORT=${ROUTER_PORT:-3000}
 ENGINE_START_TIMEOUT=${ENGINE_START_TIMEOUT:-1200}
+# KV_BLOCKS: cap each engine's KV cache at this many 16-token blocks (vLLM --num-gpu-blocks-override;
+# the bottleneck check runs Llama-3.1-8B with Qwen3-14B's capacity). Empty = what fits in 90 %.
+KV_BLOCKS=${KV_BLOCKS:-}
 
 VENV=$WORK/venv
 PY=$VENV/bin/python
@@ -340,6 +343,7 @@ try_start_engines() {  # logdir
         --max-num-seqs 128 --max-num-batched-tokens 2048 \
         --enable-prefix-caching --enable-chunked-prefill \
         --gpu-memory-utilization 0.90 --max-model-len "$MAX_MODEL_LEN" \
+        ${KV_BLOCKS:+--num-gpu-blocks-override $KV_BLOCKS} \
         > "$1/engine$i.log" 2>&1 &
     ENGINE_PIDS+=($!)
     uris+=("\"http://127.0.0.1:$port\"")
@@ -357,6 +361,15 @@ try_start_engines() {  # logdir
     done
   done
   log "   $NUM_GPUS engines up ($((SECONDS - t0))s)"
+  if [ -n "$KV_BLOCKS" ]; then   # the cap must hold on every engine, else the run measures nothing
+    local want kv
+    want=$(printf "%'d" $((KV_BLOCKS * 16)) 2>/dev/null || echo $((KV_BLOCKS * 16)))
+    for ((i = 0; i < NUM_GPUS; i++)); do
+      kv=$(grep -ohE "GPU KV cache size: [0-9,]+ tokens" "$1/engine$i.log" | tail -1 | tr -cd '0-9')
+      [ "$kv" = $((KV_BLOCKS * 16)) ] || { log "   engine $i: KV cache ${kv:-?} tokens, not $want"; return 1; }
+    done
+    log "   KV cache capped at $want tokens per engine"
+  fi
 }
 
 start_router() {  # policy logdir

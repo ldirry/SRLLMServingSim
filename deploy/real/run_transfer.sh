@@ -30,7 +30,7 @@ TW=${STATE_DIR:-$WORK/transfer/$TARGET}   # submit_bottleneck.sh: its own state 
 STATE=$TW/state.txt
 mkdir -p "$TW"; touch "$STATE"
 echo "${JOB_KIND:-transfer} on $TARGET ($(hostname), $(date)): ${MODEL_ID:-meta-llama/Llama-3.1-8B}"
-for p in $XPOLICIES; do v=${p^^}_EXPR_FILE; echo "   $p = $(head -1 "${!v:?$v required}")"; done
+for p in $XPOLICIES; do case $p in load|lmetric|polyserve) continue ;; esac; v=${p^^}_EXPR_FILE; echo "   $p = $(head -1 "${!v:?$v required}")"; done
 
 rc=0
 newest_run() { ls -td "$WORK"/runs/*-"${SLURM_JOB_ID:-local}" 2>/dev/null | head -1; }
@@ -38,9 +38,11 @@ for rg in $REGIMES; do
   d=$(sed -n "s/^$rg //p" "$STATE" | tail -1)
   if [ -n "$d" ]; then echo "== $rg: done ($d)"; continue; fi
   v=BASE_$rg
-  echo "== $rg x1 / x1.25 seeds 3-4, baselines from ${!v:?$v required} ($(date +%T))"
+  # NO_BASE=1: every policy runs here (bottleneck KV cap: other runs have another capacity)
+  [ "${NO_BASE:-0}" = 1 ] || : "${!v:?$v required}"
+  echo "== $rg x1 / x1.25 seeds 3-4, baselines from ${!v:-none} ($(date +%T))"
   before=$(newest_run)
-  if env PAPER_REGIME="$rg" POLICIES="$XPOLICIES" LOADS="1 1.25" SEEDS="3 4" BASE_RUN="${!v}" \
+  if env PAPER_REGIME="$rg" POLICIES="$XPOLICIES" LOADS="1 1.25" SEEDS="3 4" BASE_RUN="${!v:-}" \
        bash deploy/real/run_real_eval.sh run; then
     r=$(newest_run)
     [ -n "$r" ] && [ "$r" != "$before" ] && echo "$rg $r" >> "$STATE"
