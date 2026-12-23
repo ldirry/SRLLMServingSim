@@ -436,7 +436,7 @@ stage_sr() {
     --cluster-config "$CLUSTER_CONFIG" --budget-min "$SR_BUDGET_MIN" --jobs "$JOBS" \
     --stagger-s "$STAGGER_S" --timeout "$SR_TIMEOUT_S" --max-rss-gb "$SR_MAX_RSS_GB" --min-avail-gb 8 \
     --finalists 3 --seed-set "$SR_SEED_SET" --seed "$SR_SEED" ${SR_N_RANDOM:+--n-random "$SR_N_RANDOM"} \
-    ${refs[@]+"${refs[@]}"} \
+    ${refs[@]+"${refs[@]}"} ${SR_EXTRA_ARGS:-} \
     > "$OUT/sr_stdout.txt" 2>&1 \
     || { tail -30 "$OUT/sr_stdout.txt"; die "SR search failed"; }
   cexec python3 scripts/plot_sr_convergence.py "$OUT_REL/sr" || log "   convergence plot failed"

@@ -1153,37 +1153,35 @@ budget refines it to 91.1\,\%. Dashed: LMETRIC and vLLM-LOAD on the same workloa
 \label{fig:convergence}
 \end{figure}
 
-\status{Text per row of \cref{tab:ablation}: what each component buys (quality) and
-\cref{tab:cost} (what it costs). Expected story: random search with the same budget stays
-near LMETRIC; without dedup / successive halving the budget buys far fewer distinct
-candidates; $\{\Pfeat,\BS\}$ only finds P+BS-like rules and misses the chat gain;
-$\{\Pfeat,\BS,\Nloose\}$ $\approx$ full (redundancy, \cref{sec:space}); the uncalibrated
-simulator picks a worse winner (evaluated on the real cluster).
-SLO tightness $k$ (rescoring) and robustness (unfiltered ShareGPT, Gamma arrivals, third
-tier): appendix~\ref{app:slo} / \ref{app:results}.}
+\status{Text per row of \cref{tab:ablation} (quality) and \cref{tab:cost} (cost). Three
+variants of the Llama-3.1-8B search (job 10703), one component removed each, same budget
+(330\,min, 28 parallel), seeds, calibration and GP seed (\texttt{deploy/sim/submit\_ablation.sh}):
+random search (new candidates are random trees; dedup and halving kept), w/o semantic
+dedup (only identical expressions skipped), w/o successive halving (every candidate runs all
+12 training workloads). Expected: random search stays near LMETRIC; without dedup or
+halving the budget buys fewer distinct candidates and a weaker best. Random-search curve
+also goes into \cref{fig:convergence}.}
 
 \begin{table}[t]
-\caption{Ablation of the search. Held-out SLO attainment (\%, simulator, mean over x1 and
-x1.25) of the expression each variant selects, at 50\,\% (unseen) and 75\,\% strict share;
-$\Delta$: mean gain over LMETRIC. All variants get the same simulation budget.
-\status{TODO, CPU jobs (one search each, same budget and seeds as the main search). The uncalibrated row: search on the uncalibrated simulator, winner evaluated on the real
-cluster (Llama-3.1-8B), next to the calibrated winner.}}
+\caption{Ablation of the search (Llama-3.1-8B). SLO attainment (\%, simulator, held-out seeds
+3--4, mean over x1 and x1.25) of each variant's best expression at the two training shares;
+$\Delta$: mean gain over LMETRIC. All variants get the same budget: 330\,min with 28
+simulations in parallel.
+\status{TODO: jobs of \texttt{submit\_ablation.sh}; full = job 10703 (its top-1 by training
+fitness, as for the variants; the GPU-selected \#188 is a reference row in every held-out
+table).}}
 \label{tab:ablation}
 \centering\small
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{lccc}
 \toprule
-Variant & 50\,\% & 75\,\% & $\Delta$ (pp) \\
+Variant & 25\,\% & 75\,\% & $\Delta$ (pp) \\
 \midrule
 \method{} (full)                         & & & \\
 \midrule
-random search, same budget               & & & \\
+random search                            & & & \\
 w/o semantic deduplication               & & & \\
 w/o successive halving                   & & & \\
-features $\{\Pfeat,\BS\}$ only           & & & \\
-features $\{\Pfeat,\BS,\Nloose\}$         & & & \\
-w/o structural operators                 & & & \\
-uncalibrated simulator                   & & & \\
 \midrule
 LMETRIC (reference)                      & & & -- \\
 \bottomrule

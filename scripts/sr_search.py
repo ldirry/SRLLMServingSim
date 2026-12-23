@@ -15,6 +15,9 @@ most of a few dozen of them:
 * Asynchronous successive halving (ASHA): a candidate first runs one workload
   (rung 0); only the top 1/ETA of each rung gets the next rung's workloads.
   Workers never wait for a generation barrier.
+* Ablations (paper): --no-dedup simulates every new expression string (only exact
+  repeats are skipped), --no-halving runs every candidate on all rungs at once, and
+  --random-search replaces the variation operators by fresh random trees.
 * Held-out check: after the time budget, the best expressions and the baselines
   run on seeds the search never saw.
 
@@ -372,6 +375,7 @@ class Search:
         self.slos = {}
         self.cands: list[Cand] = []
         self.by_sig: dict[tuple, Cand] = {}
+        self.seen: set = set()     # dedup keys: the signature, or (--no-dedup) the expression
         self.queue: list[tuple[Cand, str]] = []    # promoted tasks waiting for a worker
         # --seed-set none: start from random trees only; LMETRIC and LOAD are
         # simulated on every rung as references but never enter the population.
@@ -401,6 +405,8 @@ class Search:
              "budget_min": args.budget_min, "jobs": args.jobs, "eta": args.eta,
              "rungs": RUNGS, "vars": VARS, "ops": self.ops, "parsimony": 0.02,
              "max_size": MAX_SIZE, "max_depth": MAX_DEPTH,
+             "dedup": not args.no_dedup, "halving": not args.no_halving,
+             "random_search": args.random_search,
              "calibration": os.environ.get("SIM_CALIBRATION") or None,
              "cluster_config": args.cluster_config}, indent=1))
 
@@ -432,12 +438,16 @@ class Search:
         if sig is None:
             self.n_rejected += 1
             return None
-        if sig in self.by_sig:
-            self.n_dup += 1      # same routing decisions as an earlier candidate
+        # semantic dedup: same routing decisions as an earlier candidate; without it
+        # (ablation) only an identical expression string, which would reuse its CSVs
+        key = ("expr", to_str(tree)) if self.args.no_dedup else sig
+        if key in self.seen:
+            self.n_dup += 1
             return None
         c = Cand(len(self.cands), tree, origin, sig)
         self.cands.append(c)
-        self.by_sig[sig] = c
+        self.seen.add(key)
+        self.by_sig.setdefault(sig, c)
         return c
 
     def csv_for(self, c: Cand, wl: str) -> Path:
@@ -529,10 +539,20 @@ class Search:
                 c = self.add_cand(rand_tree(self.rng, self.rng.choice([3, 4, 5])), "random-init")
                 if c:
                     break
+        if c is None and self.args.random_search:   # ablation: no variation, fresh random trees
+            for _ in range(200):
+                c = self.add_cand(rand_tree(self.rng, self.rng.choice([3, 4, 5])), "random")
+                if c:
+                    break
         if c is None:
             c = self.offspring()
         if c is None:
             return None
+        if self.args.no_halving:   # ablation: every candidate runs the whole training set
+            c.promoted_to = len(RUNGS) - 1
+            rest = sum(RUNGS, [])
+            self.queue += [(c, wl) for wl in rest[1:]]
+            return c, rest[0]
         # every rung-0 workload, not just the first: with several (one per regime, e.g.
         # w600c25 + w600c75) a candidate otherwise never completes rung 0, is never ranked
         # or bred, and the search stops once the initial population is simulated (job 10680)
@@ -872,6 +892,12 @@ def main():
                         "tierfree = same, but the search may only use P and BS; "
                         "hints = lmetric + the structural operators template "
                         "(P*(BS + f(tier counts))) and augment (insert c*N_tier)")
+    p.add_argument("--no-dedup", action="store_true",
+                   help="ablation: no semantic deduplication (only identical expressions skipped)")
+    p.add_argument("--no-halving", action="store_true",
+                   help="ablation: no successive halving, every candidate runs every rung")
+    p.add_argument("--random-search", action="store_true",
+                   help="ablation: new candidates are random trees instead of offspring")
     p.add_argument("--n-random", type=int, default=None,
                    help="random initial trees (none/lmetric/tierfree); default: --jobs for "
                         "none (one per worker), 10 otherwise")
