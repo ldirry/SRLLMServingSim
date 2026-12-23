@@ -58,18 +58,26 @@ def main():
     tpl = json.loads((REPO / a.template).read_text())
     w, kv = weight_bytes(cfg), kv_bytes_per_token(cfg)
     out = copy.deepcopy(tpl)
-    utils = []
+    utils, sizes = [], []
     for node in out["nodes"]:
         for inst in node["instances"]:
+            need = a.kv_tokens * kv + w
+            if need > inst["npu_mem"]["mem_size"] * GIB:
+                # does not fit (e.g. Qwen3-14B with Llama-3.1-8B's KV): a hypothetical GPU with
+                # more memory. mem_size only sizes the KV cache in the simulator; mem_bw and the
+                # step latencies stay the template's, so only the capacity changes.
+                inst["npu_mem"]["mem_size"] = -(-need // GIB) + 1
             mem = inst["npu_mem"]["mem_size"] * GIB
-            u = (a.kv_tokens * kv + w) / mem
-            u = round(u + 5e-5, 4)              # round up: never fewer blocks than vLLM
+            u = round(need / mem + 5e-5, 4)     # round up: never fewer blocks than vLLM
             inst["model_name"] = a.model
             inst["npu_mem"]["mem_util"] = u
             utils.append(u)
+            sizes.append(inst["npu_mem"]["mem_size"])
     (REPO / a.out).write_text(json.dumps(out, indent=2) + "\n")
-    tokens = int((utils[0] * tpl["nodes"][0]["instances"][0]["npu_mem"]["mem_size"] * GIB - w) // kv)
-    print(f"{a.model}: weights {w / GIB:.2f} GiB, KV {kv} B/token, mem_util {utils[0]} "
+    tokens = int((utils[0] * sizes[0] * GIB - w) // kv)
+    grown = sizes[0] != tpl["nodes"][0]["instances"][0]["npu_mem"]["mem_size"]
+    print(f"{a.model}: weights {w / GIB:.2f} GiB, KV {kv} B/token, mem_util {utils[0]}"
+          f"{f' of {sizes[0]} GiB (enlarged)' if grown else ''} "
           f"-> {tokens} KV tokens per GPU (target {a.kv_tokens}); wrote {a.out}")
 
 

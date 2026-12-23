@@ -22,6 +22,8 @@
 #
 #   bash deploy/real/submit_bottleneck.sh logs      # check 1; prints the table
 #   bash deploy/real/submit_bottleneck.sh submit    # checks 2 and 3 (needs check 1 for C, or MATCH_BS=<C>)
+#   bash deploy/real/submit_bottleneck.sh resim     # rerun only Qwen3-14B with Llama's KV (more than an
+#                                                   # A40 holds: the simulated GPU gets more memory)
 #   bash deploy/real/submit_bottleneck.sh collect   # paste the output
 set -euo pipefail
 REPO=${REPO:-$HOME/SRLLMServingSim}
@@ -154,12 +156,35 @@ print(round(sum(r[L]['bs'] for L in ('1','1.25'))/2))" "$OUT/logs.json")
   echo "results: bash $0 collect"
 }
 
+resim() {  # rerun only Qwen3-14B with Llama-3.1-8B's KV (job S: mem_util > 1 was rejected)
+  [ -s "$OUT/conditions.txt" ] || { echo "no $OUT/conditions.txt (submit first)" >&2; exit 1; }
+  local cond name cc kl pol p rg loads_wl="" R
+  cond=$(sed 's/^ *//' "$OUT/conditions.txt" | awk -F'|' '$1 ~ /^q14b-kv/ && $2 ~ /bottleneck_/' | head -1)
+  [ -n "$cond" ] || { echo "no swapped Qwen3-14B condition in $OUT/conditions.txt" >&2; exit 1; }
+  name=${cond%%|*}; kl=${name#q14b-kv}; cc=$(echo "$cond" | cut -d'|' -f2)
+  python3 scripts/make_cluster_config.py --model Qwen/Qwen3-14B --kv-tokens "$kl" \
+    --template configs/cluster/A40_4_instances_qwen3-14b_realkv.json --out "$cc"
+  for rg in $REGIMES; do for p in $SIM_LOADS; do loads_wl="$loads_wl $rg-L$p-s3"; done; done
+  pol="lmetric=LMETRIC; sr188=CUSTOM:$(head -1 outputs/sr_hints/symroute_final.txt)"
+  for p in l3b q8b q14b; do pol="$pol; $p=CUSTOM:$(expr_of $p)"; done
+  R=$(STAGES=eval WL_SET=paper EVAL_CONDITIONS="$cond" EVAL_WORKLOADS="${loads_wl# }" EVAL_POLICIES="$pol" \
+      EVAL_JOBS="${SIM_JOBS:-24}" sbatch --parsable --export=ALL --job-name=kv-swap-q14b \
+      --time="${TIME_SIM:-04:00:00}" deploy/sim/run_sim_sr.sh)
+  echo "R $R" >> "$OUT/jobs.txt"
+  echo "CPU job $R: $name only ($(echo $loads_wl | wc -w) workloads x 5 policies); results: bash $0 collect"
+}
+
 collect() {
   [ -s "$OUT/jobs.txt" ] || { echo "nothing submitted" >&2; exit 1; }
-  local S G rg r
-  S=$(job_of S "$OUT/jobs.txt"); G=$(job_of G "$OUT/jobs.txt")
+  local S G R rg r
+  S=$(job_of S "$OUT/jobs.txt"); G=$(job_of G "$OUT/jobs.txt"); R=$(job_of R "$OUT/jobs.txt")
   echo "# bottleneck checks, collected $(date '+%F %T')"
-  sacct -X -j "$S,$G" --format=JobID,JobName%18,State,Elapsed,ExitCode 2>/dev/null || squeue -u "$USER"
+  sacct -X -j "$S,$G${R:+,$R}" --format=JobID,JobName%18,State,Elapsed,ExitCode 2>/dev/null || squeue -u "$USER"
+  if [ -n "$R" ]; then
+    echo; echo "## check 2, rerun: Qwen3-14B with Llama-3.1-8B's KV (job $R)"
+    if [ -s "outputs/cluster/$R/eval.txt" ]; then cat "outputs/cluster/$R/eval.txt"
+    else tail -n 5 "sr_sim_$R.out" "sr_sim_$R.err" 2>/dev/null || echo "(not started)"; fi
+  fi
   echo; echo "## check 2: KV swap in the simulator (job $S)"
   cat "$OUT/conditions.txt" 2>/dev/null | sed 's/^ */   /'
   if [ -s "outputs/cluster/$S/eval.txt" ]; then cat "outputs/cluster/$S/eval.txt"
@@ -177,6 +202,7 @@ collect() {
 case $MODE in
   logs) logs ;;
   submit) submit ;;
+  resim) resim ;;
   collect) collect ;;
-  *) echo "usage: $0 [logs|submit|collect]" >&2; exit 1 ;;
+  *) echo "usage: $0 [logs|submit|resim|collect]" >&2; exit 1 ;;
 esac

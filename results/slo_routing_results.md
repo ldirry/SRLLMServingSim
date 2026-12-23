@@ -1858,3 +1858,21 @@ SLO attainment %, mean of x1 / x1.25, seeds 3-4 (90 runs, 0 failed requests):
 - Goodput (req/s within SLO, x1 / x1.25): +16.4 %. The 90 % point barely moves (+3 / +4 / 0 %): the gain is above the knee.
 - vs PolyServe +19.3, vs #188 +11.6 pp on average. Transfer table: Llama-3.1-8B's policy on Qwen3-14B = -11.6 pp vs own.
 - Simulator (held-out seeds 3-4, 25 + 75 %, x1 / x1.25): own 63.9 (real 64.5), LMETRIC 60.7 (real 54.4). The simulator understates the gain (+3.2 vs +10.1 pp).
+
+## Policy transfer between models (jobs 10766-10769, 2026-12-21/22, 26 h 53 min in total, 0 failed requests)
+
+Each model's own policy, unchanged, on the other models: x1 / x1.25, seeds 3-4, all three shares (12 runs per cell), next to the target's finished runs. Labels: l3b = Llama-3.2-3B's #87, q8b = Qwen3-8B's #176, q14b = Qwen3-14B's #109; Llama-3.1-8B's #188 = symroute.
+Llama-3.1-8B uses the simulator's SLOs as in Table 3 (its reports also have a real-GPU-fit section; there: l3b -1.4, q8b -5.2, q14b -14.6 pp vs #188).
+
+SLO attainment minus the row model's own policy (pp); in brackets: vs LMETRIC on that model.
+
+| runs on \ searched on | own % | Llama-3.2-3B | Llama-3.1-8B | Qwen3-8B | Qwen3-14B |
+|---|---|---|---|---|---|
+| Llama-3.2-3B | 78.9 | 0 | -1.1 (+7.5) | -4.2 (+4.4) | -12.4 (-3.7) |
+| Llama-3.1-8B | 91.6 | -3.4 (+11.2) | 0 | -6.7 (+8.0) | -18.2 (-3.6) |
+| Qwen3-8B | 79.1 | +3.2 (+11.0) | +4.2 (+12.0) | 0 | -10.7 (-2.9) |
+| Qwen3-14B | 68.9 | -13.8 (-4.5) | -11.6 (-2.4) | -11.5 (-2.2) | 0 |
+
+- Per share (25 / 50 / 75 %): on Llama-3.2-3B q8b 82.1 / 70.0 / 71.9, q14b 76.0 / 62.9 / 60.6; on Llama-3.1-8B l3b 91.1 / 87.7 / 85.8, q8b 88.2 / 82.2 / 84.4, q14b 85.2 / 71.2 / 63.8; on Qwen3-8B l3b 83.3 / 82.0 / 81.5, q14b 79.7 / 65.8 / 59.6; on Qwen3-14B l3b 37.4 / 60.4 / 67.7, q8b 41.3 / 65.7 / 65.2.
+- Among the three smaller models, moving costs -6.7 to +4.2 pp and always beats LMETRIC (+4.4 to +12.0). To and from Qwen3-14B it costs 10.7-18.2 pp and ends below LMETRIC.
+- q14b protects chats less on the other models (chat 49.6 % on Llama-3.1-8B vs 90.5 with #188): it leaves chats to LMETRIC's P*BS.
